@@ -1,8 +1,8 @@
 """Baseline regressions for the existing warning collector and sensor contract."""
 
+import sys
 from copy import deepcopy
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -11,12 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from warning_replay import BASELINE_SCENARIOS, replay  # noqa: E402
-from custom_components.bureau_of_meteorology.const import (  # noqa: E402
+from warning_replay import BASELINE_SCENARIOS, replay
+
+from custom_components.bureau_of_meteorology.const import (
     ATTRIBUTION,
     WARNING_SENSOR_TYPES,
 )
-from custom_components.bureau_of_meteorology.sensor import WarningsSensor  # noqa: E402
+from custom_components.bureau_of_meteorology.sensor import WarningsSensor
 
 
 @pytest.mark.asyncio
