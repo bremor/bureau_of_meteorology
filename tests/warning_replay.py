@@ -201,17 +201,25 @@ ENRICHMENT_SCENARIOS = {
     "enrichment-coordinate-unsupported": [Frame(COORDINATE, COORDINATE)],
 }
 UNAVAILABLE = legacy(enriched(FLOOD, "unavailable"))
-BOTH_UNAVAILABLE = legacy(enriched(FLOOD, "unavailable"), enriched(STORM, "unavailable"))
+BOTH_UNAVAILABLE = legacy(
+    enriched(FLOOD, "unavailable"), enriched(STORM, "unavailable")
+)
 EXPIRED = legacy({**FLOOD, "expiry_time": "2026-01-01T00:10:00Z"})
 EXPIRED_ENRICHED = legacy(enriched(EXPIRED["data"][0], summary=FLOOD_SUMMARY))
 CACHE_SCENARIOS = {
     "cache-resolved-reappears": [FIRST, Frame(EMPTY, EMPTY), FIRST],
     "cache-expired": [
         Frame(EXPIRED, EXPIRED_ENRICHED, bulletins=(FLOOD_DETAIL,)),
-        Frame(EXPIRED, legacy(enriched(EXPIRED["data"][0], "not_applicable")), elapsed=600),
+        Frame(
+            EXPIRED, legacy(enriched(EXPIRED["data"][0], "not_applicable")), elapsed=600
+        ),
     ],
     "cache-duplicate-revision": [
-        Frame(legacy(FLOOD, FLOOD), legacy(FLOOD_ENRICHED, FLOOD_ENRICHED), bulletins=(FLOOD_DETAIL,)),
+        Frame(
+            legacy(FLOOD, FLOOD),
+            legacy(FLOOD_ENRICHED, FLOOD_ENRICHED),
+            bulletins=(FLOOD_DETAIL,),
+        ),
     ],
     "cache-revision-invalidation": [
         FIRST,
@@ -233,24 +241,59 @@ CACHE_SCENARIOS = {
         Frame(MULTIPLE, BOTH_UNAVAILABLE, elapsed=3600),
     ],
     "cache-rate-limit-retry-after": [
-        Frame(MULTIPLE, BOTH_UNAVAILABLE, bulletins=(detail(FLOOD, "", 429, {"Retry-After": "1800"}),)),
+        Frame(
+            MULTIPLE,
+            BOTH_UNAVAILABLE,
+            bulletins=(detail(FLOOD, "", 429, {"Retry-After": "1800"}),),
+        ),
         Frame(EMPTY, EMPTY, elapsed=900),
         Frame(MULTIPLE, BOTH_UNAVAILABLE, elapsed=899),
-        Frame(MULTIPLE, ENRICHED_MULTIPLE, bulletins=(FLOOD_DETAIL, STORM_DETAIL), elapsed=1),
+        Frame(
+            MULTIPLE,
+            ENRICHED_MULTIPLE,
+            bulletins=(FLOOD_DETAIL, STORM_DETAIL),
+            elapsed=1,
+        ),
     ],
     "cache-rate-limit-http-date": [
-        Frame(MULTIPLE, BOTH_UNAVAILABLE, bulletins=(detail(FLOOD, "", 429, {"Retry-After": "Thu, 01 Jan 2026 00:30:00 GMT"}),)),
+        Frame(
+            MULTIPLE,
+            BOTH_UNAVAILABLE,
+            bulletins=(
+                detail(
+                    FLOOD, "", 429, {"Retry-After": "Thu, 01 Jan 2026 00:30:00 GMT"}
+                ),
+            ),
+        ),
         Frame(MULTIPLE, BOTH_UNAVAILABLE, elapsed=1799),
-        Frame(MULTIPLE, ENRICHED_MULTIPLE, bulletins=(FLOOD_DETAIL, STORM_DETAIL), elapsed=1),
+        Frame(
+            MULTIPLE,
+            ENRICHED_MULTIPLE,
+            bulletins=(FLOOD_DETAIL, STORM_DETAIL),
+            elapsed=1,
+        ),
     ],
     "cache-service-unavailable-retry-after": [
-        Frame(MULTIPLE, BOTH_UNAVAILABLE, bulletins=(detail(FLOOD, "", 503, {"Retry-After": "1800"}),)),
+        Frame(
+            MULTIPLE,
+            BOTH_UNAVAILABLE,
+            bulletins=(detail(FLOOD, "", 503, {"Retry-After": "1800"}),),
+        ),
         Frame(MULTIPLE, BOTH_UNAVAILABLE, elapsed=1799),
-        Frame(MULTIPLE, ENRICHED_MULTIPLE, bulletins=(FLOOD_DETAIL, STORM_DETAIL), elapsed=1),
+        Frame(
+            MULTIPLE,
+            ENRICHED_MULTIPLE,
+            bulletins=(FLOOD_DETAIL, STORM_DETAIL),
+            elapsed=1,
+        ),
     ],
     "cache-hit-while-blocked": [
         FIRST,
-        Frame(MULTIPLE, legacy(FLOOD_ENRICHED, enriched(STORM, "unavailable")), bulletins=(detail(STORM, "", 403),)),
+        Frame(
+            MULTIPLE,
+            legacy(FLOOD_ENRICHED, enriched(STORM, "unavailable")),
+            bulletins=(detail(STORM, "", 403),),
+        ),
         Frame(MULTIPLE, legacy(FLOOD_ENRICHED, enriched(STORM, "unavailable"))),
     ],
     "cache-recover-after-list-failure": [
@@ -273,29 +316,117 @@ DETAIL_MESSAGE = (
     "<h3>Validity Period:</h3><p>Until tomorrow evening.</p>"
     f'<h3>Reference Links</h3><a href="{DETAIL_URL}">Full bulletin</a>'
 )
-DETAIL_EXPECTED = legacy(enriched(
-    DETAIL_WARNING,
-    summary="Flooding continues.",
-    warning_number=5,
-    details="Water levels are rising.\nExample River:\nFurther rises are possible.",
-    safety_advice="Stay out of flood water.",
-    next_issue="Tomorrow morning.",
-    validity_period="Until tomorrow evening.",
-    warning_url=DETAIL_URL,
-    reference_links=[DETAIL_REF],
-))
+DETAIL_EXPECTED = legacy(
+    enriched(
+        DETAIL_WARNING,
+        summary="Flooding continues.",
+        warning_number=5,
+        details="Water levels are rising.\nExample River:\nFurther rises are possible.",
+        safety_advice="Stay out of flood water.",
+        next_issue="Tomorrow morning.",
+        validity_period="Until tomorrow evening.",
+        warning_url=DETAIL_URL,
+        reference_links=[DETAIL_REF],
+    )
+)
 DETAIL_REVISED = {**DETAIL_WARNING, "issue_time": "2026-01-01T01:00:00Z"}
 DETAIL_REVISED_LIST = legacy(DETAIL_REVISED)
-DETAIL_REVISED_EXPECTED = legacy(enriched(DETAIL_REVISED, summary="Revised flood summary."))
+DETAIL_REVISED_EXPECTED = legacy(
+    enriched(DETAIL_REVISED, summary="Revised flood summary.")
+)
 ENRICHMENT_SCENARIOS["enrichment-extended-details"] = [
-    Frame(DETAIL_SINGLE, DETAIL_EXPECTED, bulletins=(detail(DETAIL_WARNING, DETAIL_MESSAGE),)),
+    Frame(
+        DETAIL_SINGLE,
+        DETAIL_EXPECTED,
+        bulletins=(detail(DETAIL_WARNING, DETAIL_MESSAGE),),
+    ),
     Frame(DETAIL_SINGLE, DETAIL_EXPECTED),
-    Frame(DETAIL_REVISED_LIST, DETAIL_REVISED_EXPECTED,
-          bulletins=(detail(DETAIL_REVISED, "Summary: Revised flood summary."),)),
+    Frame(
+        DETAIL_REVISED_LIST,
+        DETAIL_REVISED_EXPECTED,
+        bulletins=(detail(DETAIL_REVISED, "Summary: Revised flood summary."),),
+    ),
     Frame(DETAIL_REVISED_LIST, DETAIL_REVISED_EXPECTED),
     Frame(EMPTY, EMPTY),
 ]
-ENRICHMENT_SCENARIOS["enrichment-extended-single"] = ENRICHMENT_SCENARIOS["enrichment-extended-details"][:1]
+ENRICHMENT_SCENARIOS["enrichment-extended-single"] = ENRICHMENT_SCENARIOS[
+    "enrichment-extended-details"
+][:1]
+# Stage 6: river gauge observations, revision changes and cache reuse.
+RIVER_TABLE = (
+    "<h3>Latest River Heights:</h3><table><thead><tr><th>Location</th>"
+    "<th>Height of River (m)</th><th>Tendency</th>"
+    "<th>Date/Time of Observation</th></tr></thead><tbody>"
+    "<tr><td>Example River at Town</td><td>4.25</td><td>Rising</td>"
+    "<td>9:00 AM WED</td></tr>"
+    "<tr><td>Example Creek at Bridge</td><td>1.5</td><td>Steady</td>"
+    "<td>8:55 AM WED</td></tr></tbody></table>"
+)
+RIVER_MESSAGE = DETAIL_MESSAGE + RIVER_TABLE
+RIVER_OBSERVATIONS = [
+    {
+        "location": "Example River at Town",
+        "height": 4.25,
+        "unit": "m",
+        "tendency": "rising",
+        "observation_time": "9:00 AM WED",
+    },
+    {
+        "location": "Example Creek at Bridge",
+        "height": 1.5,
+        "unit": "m",
+        "tendency": "steady",
+        "observation_time": "8:55 AM WED",
+    },
+]
+RIVER_EXPECTED = legacy(
+    {**DETAIL_EXPECTED["data"][0], "river_heights": RIVER_OBSERVATIONS}
+)
+RIVER_REVISED_MESSAGE = "<p>Summary: Revised flood summary.</p>" + RIVER_TABLE.replace(
+    "4.25", "4.50"
+).replace("9:00 AM WED", "10:00 AM WED")
+RIVER_REVISED_EXPECTED = legacy(
+    enriched(
+        DETAIL_REVISED,
+        summary="Revised flood summary.",
+        river_heights=[
+            {
+                **RIVER_OBSERVATIONS[0],
+                "height": 4.5,
+                "observation_time": "10:00 AM WED",
+            },
+            RIVER_OBSERVATIONS[1],
+        ],
+    )
+)
+RIVER_NO_TABLE = {**DETAIL_REVISED, "issue_time": "2026-01-01T02:00:00Z"}
+RIVER_NO_TABLE_LIST = legacy(RIVER_NO_TABLE)
+RIVER_NO_TABLE_EXPECTED = legacy(
+    enriched(RIVER_NO_TABLE, summary="No observations available.")
+)
+ENRICHMENT_SCENARIOS["enrichment-river-heights"] = [
+    Frame(
+        DETAIL_SINGLE,
+        RIVER_EXPECTED,
+        bulletins=(detail(DETAIL_WARNING, RIVER_MESSAGE),),
+    ),
+    Frame(DETAIL_SINGLE, RIVER_EXPECTED),
+    Frame(
+        DETAIL_REVISED_LIST,
+        RIVER_REVISED_EXPECTED,
+        bulletins=(detail(DETAIL_REVISED, RIVER_REVISED_MESSAGE),),
+    ),
+    Frame(DETAIL_REVISED_LIST, RIVER_REVISED_EXPECTED),
+    Frame(
+        RIVER_NO_TABLE_LIST,
+        RIVER_NO_TABLE_EXPECTED,
+        bulletins=(detail(RIVER_NO_TABLE, "Summary: No observations available."),),
+    ),
+    Frame(EMPTY, EMPTY),
+]
+ENRICHMENT_SCENARIOS["enrichment-river-heights-single"] = ENRICHMENT_SCENARIOS[
+    "enrichment-river-heights"
+][:1]
 SCENARIOS = {**BASELINE_SCENARIOS, **ENRICHMENT_SCENARIOS, **CACHE_SCENARIOS}
 
 
@@ -316,13 +447,10 @@ class ReplayClock:
         return WarningBulletinCache(monotonic=self.monotonic, wall_time=self.wall_time)
 
 
-
 class Response:
     """Minimal aiohttp response context manager."""
 
-    def __init__(
-        self, payload=None, status=200, transport_failure=False, headers=None
-    ):
+    def __init__(self, payload=None, status=200, transport_failure=False, headers=None):
         self.payload = payload
         self.status = status
         self.transport_failure = transport_failure
@@ -362,7 +490,10 @@ class ReplaySession:
             ]
         )
         self.pending.extend(
-            (WARNING_URL, Response(frame.payload, frame.status, frame.transport_failure))
+            (
+                WARNING_URL,
+                Response(frame.payload, frame.status, frame.transport_failure),
+            )
             for _ in range(frame.warning_requests)
         )
         self.pending.extend(
@@ -401,7 +532,9 @@ class ReplaySession:
 async def replay(scenario):
     """Run production async_update for each frame and return recorded evidence."""
     collector = collector_module.Collector(-12.463763, 130.844398)
-    collector._warning_enrichment_enabled = scenario in ENRICHMENT_SCENARIOS or scenario in CACHE_SCENARIOS
+    collector._warning_enrichment_enabled = (
+        scenario in ENRICHMENT_SCENARIOS or scenario in CACHE_SCENARIOS
+    )
     clock = ReplayClock()
     collector._warning_bulletin_cache = clock.cache()
     results = []
@@ -427,7 +560,8 @@ async def replay(scenario):
             == frame.warning_requests,
             "bulletin_request_count_matches": sum(
                 url.startswith(BULLETIN_URL) for url in session.requests
-            ) == len(frame.bulletins),
+            )
+            == len(frame.bulletins),
             "cache_matches": (
                 collector._cache["warnings"]["data"] == frame.payload
                 if frame.success

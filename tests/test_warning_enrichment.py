@@ -22,6 +22,8 @@ from warning_replay import (
     FLOOD,
     FLOOD_DETAIL,
     FLOOD_ENRICHED,
+    RIVER_EXPECTED,
+    RIVER_MESSAGE,
     SINGLE,
     STORM,
     STORM_DETAIL,
@@ -75,7 +77,9 @@ async def test_existing_fields_and_raw_payload_are_preserved():
     original_before = deepcopy(original)
     session = ReplaySession(Frame(original, expected, bulletins=(FLOOD_DETAIL,)), False)
     session.pending = session.pending[-1:]
-    output = await warning_enrichment.async_enrich_warnings(session, original, ReplayClock().cache())
+    output = await warning_enrichment.async_enrich_warnings(
+        session, original, ReplayClock().cache()
+    )
     assert output == expected
     assert original == original_before
     assert output["data"][0]["extra"] is not warning["extra"]
@@ -98,7 +102,12 @@ async def test_missing_and_invalid_identity_do_not_request_bulletins():
     )
     session = ReplaySession(Frame(original, expected), False)
     session.pending.clear()
-    assert await warning_enrichment.async_enrich_warnings(session, original, ReplayClock().cache()) == expected
+    assert (
+        await warning_enrichment.async_enrich_warnings(
+            session, original, ReplayClock().cache()
+        )
+        == expected
+    )
     assert not session.requests
 
 
@@ -156,10 +165,13 @@ async def test_mismatched_bulletin_revision_is_not_attached():
     payload = deepcopy(payload)
     del payload["data"]["issue_time"]
     session = ReplaySession(
-        Frame(SINGLE, SINGLE, bulletins=((warning_id, payload, status, headers),)), False
+        Frame(SINGLE, SINGLE, bulletins=((warning_id, payload, status, headers),)),
+        False,
     )
     session.pending = session.pending[-1:]
-    output = await warning_enrichment.async_enrich_warnings(session, SINGLE, ReplayClock().cache())
+    output = await warning_enrichment.async_enrich_warnings(
+        session, SINGLE, ReplayClock().cache()
+    )
     assert output == legacy(enriched(FLOOD, "unavailable"))
     assert output != legacy(FLOOD_ENRICHED)
     assert not session.pending and not session.errors
@@ -187,16 +199,45 @@ async def test_nested_reference_links_are_isolated_from_cache(monkeypatch):
 async def test_existing_extended_fields_take_precedence(monkeypatch):
     """Preserve source warning fields, even when a bulletin supplies alternatives."""
 
-    fetch = AsyncMock(return_value=BulletinResult(
-        warning_enrichment.BulletinStatus.SUCCESS,
-        payload=bulletin(DETAIL_WARNING, DETAIL_MESSAGE),
-    ))
+    fetch = AsyncMock(
+        return_value=BulletinResult(
+            warning_enrichment.BulletinStatus.SUCCESS,
+            payload=bulletin(DETAIL_WARNING, DETAIL_MESSAGE),
+        )
+    )
     monkeypatch.setattr(warning_enrichment.WarningBulletinFetcher, "async_fetch", fetch)
     original = deepcopy(DETAIL_SINGLE)
     original["data"][0]["warning_number"] = 12
-    original["data"][0]["reference_links"] = [{"title": "Original", "url": "https://example.invalid"}]
+    original["data"][0]["reference_links"] = [
+        {"title": "Original", "url": "https://example.invalid"}
+    ]
     expected = deepcopy(DETAIL_EXPECTED)
     expected["data"][0].update(original["data"][0])
-    actual = await warning_enrichment.async_enrich_warnings(None, original, ReplayClock().cache())
+    actual = await warning_enrichment.async_enrich_warnings(
+        None, original, ReplayClock().cache()
+    )
     assert actual == expected
-    assert actual["data"][0]["reference_links"] is not original["data"][0]["reference_links"]
+    assert (
+        actual["data"][0]["reference_links"]
+        is not original["data"][0]["reference_links"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_nested_river_observations_are_isolated_from_cache(monkeypatch):
+    """A consumer cannot change cached gauge readings through returned attributes."""
+    cache = ReplayClock().cache()
+    payload = bulletin(DETAIL_WARNING, RIVER_MESSAGE)
+    fetch = AsyncMock(
+        return_value=BulletinResult(
+            warning_enrichment.BulletinStatus.SUCCESS, payload=payload
+        )
+    )
+    monkeypatch.setattr(warning_enrichment.WarningBulletinFetcher, "async_fetch", fetch)
+    first = await warning_enrichment.async_enrich_warnings(None, DETAIL_SINGLE, cache)
+    assert first == RIVER_EXPECTED
+    first["data"][0]["river_heights"][0]["height"] = 99.0
+    first["data"][0]["river_heights"].clear()
+    second = await warning_enrichment.async_enrich_warnings(None, DETAIL_SINGLE, cache)
+    assert second == RIVER_EXPECTED
+    assert fetch.await_count == 1
