@@ -179,3 +179,55 @@ def test_invalid_replacement_header_does_not_reuse_previous_columns():
         "<th>Location</th>", '<th colspan="2">Location</th>'
     )
     assert parse_river_heights(table(ROW + malformed_header + ROW)) == [EXPECTED]
+
+
+CURRENT_HEADERS = (
+    "<tr><th>Location</th><th>River Height</th>"
+    "<th>Tendency</th><th>Time of Observation</th></tr>"
+)
+
+
+@pytest.mark.parametrize("height", ["4.25 m", "4.25&nbsp;m", "4.25\u00a0m"])
+def test_current_layout(height):
+    """Support the observed live schema using synthetic readings."""
+    row = ROW.replace("4.25", height).replace(
+        TIME, "10:56&nbsp;AM&nbsp;SUN&nbsp;09/10/22"
+    )
+    message = "<h3>Latest River Heights:</h3>" + table(row, CURRENT_HEADERS)
+    assert parse_warning_bulletin(bulletin(message)) == {"river_heights": [EXPECTED]}
+
+
+@pytest.mark.parametrize(
+    "height",
+    [
+        "4.25",
+        "4.25 cm",
+        "4.25 mm",
+        "4.25 ft",
+        "4.25m",
+        "NaN m",
+        "N/A",
+        "9" * 400 + " m",
+    ],
+)
+def test_current_layout_requires_explicit_metres(height):
+    row = ROW.replace("4.25", height)
+    valid = ROW.replace("4.25", "4.25 m")
+    assert parse_river_heights(table(row + valid, CURRENT_HEADERS)) == [EXPECTED]
+
+
+def test_current_layout_reordered_columns():
+    headers = (
+        "<tr><th>Time of Observation</th><th>Tendency</th>"
+        "<th>River Height</th><th>Location</th></tr>"
+    )
+    row = f"<tr><td>{TIME}</td><td>Rising</td><td>4.25 m</td><td>Example River at Town</td></tr>"
+    assert parse_river_heights(table(row, headers)) == [EXPECTED]
+
+
+def test_units_do_not_leak_between_tables_or_replacement_headers():
+    assert parse_river_heights(table() + table(headers=CURRENT_HEADERS)) == [EXPECTED]
+    assert parse_river_heights(table(ROW + CURRENT_HEADERS + ROW)) == [EXPECTED]
+    assert parse_river_heights(table(ROW + HEADERS + ROW, CURRENT_HEADERS)) == [
+        EXPECTED
+    ]

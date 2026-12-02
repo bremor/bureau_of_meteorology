@@ -1,22 +1,15 @@
 """Extract structured, plain-text fields from a legacy warning bulletin."""
 
-import re
 from html.parser import HTMLParser
+import re
 from urllib.parse import urlsplit
 
 from .warning_river_heights import RiverHeight, parse_river_heights
 
 WarningFields = dict[str, str | int | list[dict[str, str]] | list[RiverHeight]]
 ENRICHMENT_FIELDS = (
-    "summary",
-    "weather_situation",
-    "details",
-    "safety_advice",
-    "next_issue",
-    "warning_number",
-    "validity_period",
-    "warning_url",
-    "reference_links",
+    "summary", "weather_situation", "details", "safety_advice", "next_issue",
+    "warning_number", "validity_period", "warning_url", "reference_links",
     "river_heights",
 )
 
@@ -24,46 +17,34 @@ _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _BLOCK_TAGS = _HEADINGS | {"p", "div", "section", "article", "li"}
 _IGNORED_TAGS = frozenset({"script", "style", "table", "svg", "template", "noscript"})
 _LABEL = re.compile(
-    r"^(warning summary|summary|weather situation)\s*(?::\s*(.*))?$", re.IGNORECASE
+    r"^(warning summary|summary|weather situation)\s*(?::\s*(.*))?$", re.I
 )
 _METADATA = re.compile(
-    r"^(issued\s+(?:at|on|by)\b|(?:\w+\s+)*warning number\s*:)", re.IGNORECASE
+    r"^(issued\s+(?:at|on|by)\b|(?:\w+\s+)*warning number\s*:)", re.I
 )
 _OTHER_SECTION = re.compile(
     r"^(?:.*\bsafety advice|next issue|latest river heights|warning details|"
     r"affected areas|locations (?:which|that|likely to)\b[^:]*|impact[s]?|"
     r"validity period|validity|valid for|reference links|further information)\s*(?::|$)",
-    re.IGNORECASE,
+    re.I,
 )
-_UNSAFE_TEXT = re.compile(
-    r"<\s*/?\s*[a-zA-Z][^>]*>|\bdata:[^\s]*;base64,", re.IGNORECASE
-)
+_UNSAFE_TEXT = re.compile(r"<\s*/?\s*[a-zA-Z][^>]*>|\bdata:[^\s]*;base64,", re.I)
 
 _EXTENDED_LABEL = re.compile(
     r"^(warning details|details|(?:[a-z ]+ )?safety advice|next issue|"
-    r"validity period|validity|valid for)\s*(?::\s*(.*))?$",
-    re.IGNORECASE,
+    r"validity period|validity|valid for)\s*(?::\s*(.*))?$", re.I
 )
-_WARNING_NUMBER = re.compile(
-    r"^(?:[a-z ]+ )?warning number\s*:\s*([0-9]{1,9})$", re.IGNORECASE
-)
+_WARNING_NUMBER = re.compile(r"^(?:[a-z ]+ )?warning number\s*:\s*([0-9]{1,9})$", re.I)
 _PRODUCT_ID = re.compile(r"ID[A-Z][0-9]{5}$")
 _PUBLIC_PATH = re.compile(r"/warning/[a-z0-9-]+/(ID[A-Z][0-9]{5})/?")
-_FLOOD_HEADING = re.compile(
-    r"\b(?:river|creek|brook|catchment|stream|tributar(?:y|ies))\b", re.IGNORECASE
-)
+_FLOOD_HEADING = re.compile(r"\b(?:river|creek|brook|catchment|stream|tributar(?:y|ies))\b", re.I)
 
 
 def _safe_url(value: object) -> str | None:
     """Accept only absolute web links without credentials or unsafe characters."""
-    if (
-        not isinstance(value, str)
-        or not value
-        or _UNSAFE_TEXT.search(value)
-        or any(
-            char.isspace() or ord(char) < 32 or ord(char) == 127 or char in '\\<>"'
-            for char in value
-        )
+    if not isinstance(value, str) or not value or _UNSAFE_TEXT.search(value) or any(
+        char.isspace() or ord(char) < 32 or ord(char) == 127 or char in '\\<>"'
+        for char in value
     ):
         return None
     try:
@@ -91,14 +72,9 @@ def _public_warning_url(value: object, warning_id: object) -> str | None:
     parts = urlsplit(url)
     path = _PUBLIC_PATH.fullmatch(parts.path)
     if (
-        product
-        and path
-        and product[0] == path[1]
-        and parts.scheme == "https"
-        and parts.hostname in {"bom.gov.au", "www.bom.gov.au"}
-        and parts.port in {None, 443}
-        and not parts.query
-        and not parts.fragment
+        product and path and product[0] == path[1]
+        and parts.scheme == "https" and parts.hostname in {"bom.gov.au", "www.bom.gov.au"}
+        and parts.port in {None, 443} and not parts.query and not parts.fragment
     ):
         return url
     return None
@@ -130,9 +106,7 @@ class _BulletinHTMLParser(HTMLParser):
     def _finish_link(self) -> None:
         label = " ".join("".join(self._link_parts).split())
         if (
-            self._link_url
-            and label
-            and not _UNSAFE_TEXT.search(label)
+            self._link_url and label and not _UNSAFE_TEXT.search(label)
             and not any(link["url"] == self._link_url for link in self.links)
         ):
             self.links.append({"title": label, "url": self._link_url})
@@ -191,9 +165,7 @@ def _label(text: str) -> tuple[str, str] | None:
     match = _LABEL.fullmatch(text)
     if not match:
         return None
-    field = (
-        "weather_situation" if match[1].lower() == "weather situation" else "summary"
-    )
+    field = "weather_situation" if match[1].lower() == "weather situation" else "summary"
     return field, match[2] or ""
 
 
@@ -227,11 +199,8 @@ def _extended_label(text: str) -> tuple[str, str] | None:
 
 def _section_boundary(kind: str, text: str) -> bool:
     return bool(
-        kind in _HEADINGS
-        or kind in {"metadata", "boundary"}
-        or _label(text)
-        or _extended_label(text)
-        or _METADATA.match(text)
+        kind in _HEADINGS or kind in {"metadata", "boundary"}
+        or _label(text) or _extended_label(text) or _METADATA.match(text)
         or _OTHER_SECTION.match(text)
         or text.casefold().startswith("for more emergency information,")
     )
@@ -239,7 +208,7 @@ def _section_boundary(kind: str, text: str) -> bool:
 
 def _section_text(blocks: list[tuple[str, str]], index: int, value: str) -> str:
     parts = [value] if value else []
-    for kind, text in blocks[index + 1 :]:
+    for kind, text in blocks[index + 1:]:
         if _section_boundary(kind, text):
             break
         if text:
@@ -250,14 +219,9 @@ def _section_text(blocks: list[tuple[str, str]], index: int, value: str) -> str:
 def _flood_details(blocks: list[tuple[str, str]], index: int) -> str:
     """Read the documented flood narrative and river subsections, not tables."""
     parts = []
-    for kind, text in blocks[index + 1 :]:
-        if (
-            kind in {"h3", "h4"}
-            and text.endswith(":")
-            and _FLOOD_HEADING.search(text)
-            and not (
-                _OTHER_SECTION.match(text) or _extended_label(text) or _label(text)
-            )
+    for kind, text in blocks[index + 1:]:
+        if kind in {"h3", "h4"} and text.endswith(":") and _FLOOD_HEADING.search(text) and not (
+            _OTHER_SECTION.match(text) or _extended_label(text) or _label(text)
         ):
             parts.append(text)
         elif _section_boundary(kind, text):
@@ -334,10 +298,8 @@ def parse_warning_bulletin(payload: object) -> WarningFields:
                 title_seen = kind in {"h1", "h2"} and "flood" in text.casefold()
             elif title_seen:
                 if (
-                    kind == "boundary"
-                    or _label(text)
-                    or _extended_label(text)
-                    or _OTHER_SECTION.match(text)
+                    kind == "boundary" or _label(text)
+                    or _extended_label(text) or _OTHER_SECTION.match(text)
                 ):
                     break
                 if kind == "p" and _is_body(kind, text):

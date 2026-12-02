@@ -362,7 +362,15 @@ RIVER_TABLE = (
     "<tr><td>Example Creek at Bridge</td><td>1.5</td><td>Steady</td>"
     "<td>8:55 AM WED</td></tr></tbody></table>"
 )
-RIVER_MESSAGE = DETAIL_MESSAGE + RIVER_TABLE
+# The current live schema identifies units in each cell, not in the header.
+RIVER_CURRENT_TABLE = (
+    RIVER_TABLE.replace("Height of River (m)", "River Height")
+    .replace("Date/Time of Observation", "Time of Observation")
+    .replace("<td>4.25</td>", "<td>4.25 m</td>")
+    .replace("<td>1.5</td>", "<td>1.5&nbsp;m</td>")
+    .replace("9:00 AM WED", "9:00&nbsp;AM&nbsp;WED")
+)
+RIVER_MESSAGE = DETAIL_MESSAGE + RIVER_CURRENT_TABLE
 RIVER_OBSERVATIONS = [
     {
         "location": "Example River at Town",

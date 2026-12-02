@@ -19,12 +19,15 @@ class RiverHeight(TypedDict):
 _HEADERS = {
     "location": "location",
     "height of river (m)": "height",
+    "river height": "height",
     "tendency": "tendency",
     "date/time of observation": "observation_time",
+    "time of observation": "observation_time",
 }
 _REQUIRED = frozenset(_HEADERS.values())
 _HIDDEN = frozenset({"script", "style", "template", "noscript", "svg"})
 _NUMBER = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")
+_METRE_VALUE = re.compile(r"([+-]?[0-9]+(?:\.[0-9]+)?) m")
 _UNSAFE = re.compile(r"<\s*/?\s*[a-zA-Z][^>]*>|\bdata:[^\s]*;base64,", re.IGNORECASE)
 _MISSING = frozenset({"", "-", "--", "—", "n/a", "na", "not available", "unknown"})
 
@@ -34,14 +37,21 @@ def _usable(text: str) -> bool:
     return text.casefold() not in _MISSING and not _UNSAFE.search(text)
 
 
-def _observation(cells: list[str], columns: list[str]) -> RiverHeight | None:
+def _observation(
+    cells: list[str], columns: list[str], metres_in_header: bool
+) -> RiverHeight | None:
     if len(cells) != len(columns):
         return None
     values = dict(zip(columns, cells, strict=True))
     location, height = values["location"], values["height"]
-    if not _usable(location) or not _NUMBER.fullmatch(height):
+    if not _usable(location):
         return None
-    number = float(height)
+    if match := _METRE_VALUE.fullmatch(height):
+        number = float(match.group(1))
+    elif metres_in_header and _NUMBER.fullmatch(height):
+        number = float(height)
+    else:
+        return None
     if not math.isfinite(number):
         return None
     result: RiverHeight = {"location": location, "height": number, "unit": "m"}
@@ -62,6 +72,7 @@ class _RiverTableParser(HTMLParser):
         self._depth = 0
         self._hidden: list[str] = []
         self._columns: list[str] = []
+        self._metres_in_header = False
         self._rows: list[RiverHeight] = []
         self._row: list[tuple[str, str]] | None = None
         self._cell: str | None = None
@@ -77,6 +88,7 @@ class _RiverTableParser(HTMLParser):
         if tag == "table":
             if not self._depth:
                 self._columns = []
+                self._metres_in_header = False
                 self._rows = []
                 self._row = None
                 self._cell = None
@@ -142,7 +154,9 @@ class _RiverTableParser(HTMLParser):
             return
         cells = [text for _, text in row]
         if all(tag == "th" for tag, _ in row):
-            columns = [_HEADERS.get(text.casefold(), "") for text in cells]
+            headers = [text.casefold() for text in cells]
+            columns = [_HEADERS.get(header, "") for header in headers]
+            self._metres_in_header = "height of river (m)" in headers
             self._columns = (
                 columns
                 if len(columns) == len(_REQUIRED) and set(columns) == _REQUIRED
@@ -151,7 +165,12 @@ class _RiverTableParser(HTMLParser):
         elif (
             self._columns
             and all(tag == "td" for tag, _ in row)
-            and (observation := _observation(cells, self._columns)) is not None
+            and (
+                observation := _observation(
+                    cells, self._columns, self._metres_in_header
+                )
+            )
+            is not None
         ):
             self._rows.append(observation)
 
