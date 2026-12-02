@@ -1,4 +1,4 @@
-name: Tests
+name: Test
 
 on:
   push:
@@ -26,13 +26,13 @@ jobs:
             homeassistant: "2023.9.0"
             experimental: false
             venv: .venv
-            coverage-artifact: coverage
+            primary: true
           - name: Tests (HA 2026.11.0 / Python 3.14)
             python: "3.14"
             homeassistant: "2026.11.0"
             experimental: true
-            venv: .venv-compat
-            coverage-artifact: coverage-python-3.14
+            venv: .venv-modern
+            primary: false
 
     env:
       PYTHON_VERSION: ${{ matrix.python }}
@@ -99,14 +99,13 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: printf '%s\n' "$PR_NUMBER" > pr-number.txt
-
+        run: printf '%s\n' "$PR_NUMBER" > pr_number.txt
       - name: Upload coverage artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
+        if: ${{ matrix.primary && !env.ACT && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # Keep the legacy artifact name for the existing PR coverage consumer.
-          name: ${{ matrix.coverage-artifact }}
+          name: coverage-report
           path: |
             coverage.xml
-            pr-number.txt
+            pr_number.txt
           if-no-files-found: error
