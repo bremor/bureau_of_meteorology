@@ -14,6 +14,10 @@ if str(ROOT) not in sys.path:
 
 from warning_replay import (
     BULLETIN_URL,
+    DETAIL_EXPECTED,
+    DETAIL_MESSAGE,
+    DETAIL_SINGLE,
+    DETAIL_WARNING,
     ENRICHMENT_SCENARIOS,
     FLOOD,
     FLOOD_DETAIL,
@@ -24,6 +28,7 @@ from warning_replay import (
     Frame,
     ReplayClock,
     ReplaySession,
+    bulletin,
     enriched,
     legacy,
     replay,
@@ -34,6 +39,9 @@ from custom_components.bureau_of_meteorology.PyBoM import (
 )
 from custom_components.bureau_of_meteorology.PyBoM import (
     warning_enrichment,
+)
+from custom_components.bureau_of_meteorology.PyBoM.warning_bulletin import (
+    BulletinResult,
 )
 
 
@@ -155,3 +163,40 @@ async def test_mismatched_bulletin_revision_is_not_attached():
     assert output == legacy(enriched(FLOOD, "unavailable"))
     assert output != legacy(FLOOD_ENRICHED)
     assert not session.pending and not session.errors
+
+
+@pytest.mark.asyncio
+async def test_nested_reference_links_are_isolated_from_cache(monkeypatch):
+    """Mutating returned list objects cannot affect future warning refreshes."""
+    cache = ReplayClock().cache()
+    payload = bulletin(DETAIL_WARNING, DETAIL_MESSAGE)
+    result = warning_enrichment.BulletinStatus.SUCCESS
+
+    fetch = AsyncMock(return_value=BulletinResult(result, payload=payload))
+    monkeypatch.setattr(warning_enrichment.WarningBulletinFetcher, "async_fetch", fetch)
+    first = await warning_enrichment.async_enrich_warnings(None, DETAIL_SINGLE, cache)
+    assert first == DETAIL_EXPECTED
+    first["data"][0]["reference_links"][0]["title"] = "Mutated"
+    first["data"][0]["reference_links"].clear()
+    second = await warning_enrichment.async_enrich_warnings(None, DETAIL_SINGLE, cache)
+    assert second == DETAIL_EXPECTED
+    assert fetch.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_existing_extended_fields_take_precedence(monkeypatch):
+    """Preserve source warning fields, even when a bulletin supplies alternatives."""
+
+    fetch = AsyncMock(return_value=BulletinResult(
+        warning_enrichment.BulletinStatus.SUCCESS,
+        payload=bulletin(DETAIL_WARNING, DETAIL_MESSAGE),
+    ))
+    monkeypatch.setattr(warning_enrichment.WarningBulletinFetcher, "async_fetch", fetch)
+    original = deepcopy(DETAIL_SINGLE)
+    original["data"][0]["warning_number"] = 12
+    original["data"][0]["reference_links"] = [{"title": "Original", "url": "https://example.invalid"}]
+    expected = deepcopy(DETAIL_EXPECTED)
+    expected["data"][0].update(original["data"][0])
+    actual = await warning_enrichment.async_enrich_warnings(None, original, ReplayClock().cache())
+    assert actual == expected
+    assert actual["data"][0]["reference_links"] is not original["data"][0]["reference_links"]

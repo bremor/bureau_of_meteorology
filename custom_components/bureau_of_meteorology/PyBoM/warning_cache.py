@@ -5,11 +5,13 @@ import logging
 import math
 import time
 from collections.abc import Callable
+from copy import deepcopy
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 
 from .warning_bulletin import BulletinResult, BulletinStatus
+from .warning_parser import WarningFields
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,7 +80,7 @@ class WarningBulletinCache:
         self.lock = asyncio.Lock()
         self.monotonic = monotonic
         self.wall_time = wall_time
-        self.fields: dict[Revision, dict[str, str]] = {}
+        self.fields: dict[Revision, WarningFields] = {}
         self.retry_at: dict[Revision, float] = {}
         self.blocked_until = 0.0
         self.access_denied = False
@@ -98,9 +100,9 @@ class WarningBulletinCache:
             and now >= self.retry_at.get(revision, 0.0)
         )
 
-    def store(self, revision: Revision, fields: dict[str, str]) -> None:
+    def store(self, revision: Revision, fields: WarningFields) -> None:
         """Store independent parsed fields for this exact revision."""
-        self.fields[revision] = fields.copy()
+        self.fields[revision] = deepcopy(fields)
         self.retry_at.pop(revision, None)
 
     def failed(self, revision: Revision, result: BulletinResult | None = None) -> None:

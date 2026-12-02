@@ -1,24 +1,19 @@
 """BOM data 'collector' that downloads the observation data."""
+import aiohttp
 import asyncio
 import copy
 import datetime
-import logging
 import time
+import logging
 
-import aiohttp
 from homeassistant.util import Throttle
 
 from .const import (
-    MAP_MDI_ICON,
-    URL_BASE,
-    URL_DAILY,
-    URL_HOURLY,
-    URL_OBSERVATIONS,
-    URL_WARNINGS,
+    MAP_MDI_ICON, URL_BASE, URL_DAILY,
+    URL_HOURLY, URL_OBSERVATIONS, URL_WARNINGS
 )
 from .helpers import (
-    flatten_dict,
-    geohash_encode,
+    flatten_dict, geohash_encode,
 )
 from .warning_cache import WarningBulletinCache
 from .warning_enrichment import async_enrich_warnings
@@ -39,7 +34,7 @@ def _get_current_hourly_row(hourly_data, now=None):
     if not rows:
         return None
     if now is None:
-        now = datetime.datetime.now(datetime.UTC)
+        now = datetime.datetime.now(datetime.timezone.utc)
 
     parsed_rows = []
     for row in rows:
@@ -115,7 +110,7 @@ class Collector:
                         _LOGGER.warning(
                             f"Error requesting API data from {url}: {response.status}"
                         )
-            except (TimeoutError, aiohttp.ClientError) as err:
+            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
                 wait_time = RETRY_DELAY_BASE ** attempt
                 _LOGGER.warning(
                     f"Attempt {attempt+1}/{MAX_RETRIES} failed: {err}. "
@@ -153,7 +148,7 @@ class Collector:
                 )
                 if data:
                     self.locations_data = data
-        except Exception as err:  # noqa: BLE001 - preserve existing collector error handling
+        except Exception as err:
             _LOGGER.error(f"Unexpected error in get_locations_data: {err}")
 
     async def format_daily_forecast_data(self):
@@ -163,7 +158,7 @@ class Collector:
             return
             
         days = len(self.daily_forecasts_data["data"])
-        for day in range(days):
+        for day in range(0, days):
             d = self.daily_forecasts_data["data"][day]
 
             flatten_dict(["amount"], d["rain"])
@@ -225,7 +220,7 @@ class Collector:
             return
             
         hours = len(self.hourly_forecasts_data["data"])
-        for hour in range(hours):
+        for hour in range(0, hours):
             d = self.hourly_forecasts_data["data"][hour]
 
             is_night = d.get("is_night")

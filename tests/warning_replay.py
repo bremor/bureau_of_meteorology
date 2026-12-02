@@ -259,6 +259,43 @@ CACHE_SCENARIOS = {
         Frame(SINGLE, ENRICHED_SINGLE),
     ],
 }
+# Stage 5: independent expectations for rich fields and their cached revision.
+DETAIL_WARNING = {**FLOOD, "id": "TEST_IDQ00000"}
+DETAIL_SINGLE = legacy(DETAIL_WARNING)
+DETAIL_URL = "https://www.bom.gov.au/warning/flood-warning/IDQ00000"
+DETAIL_REF = {"title": "Full bulletin", "url": DETAIL_URL}
+DETAIL_MESSAGE = (
+    "<h2>Flood Warning</h2><p>Flood Warning Number: 5</p>"
+    "<p>Flooding continues.</p><p>Water levels are rising.</p>"
+    "<h3>Example River:</h3><p>Further rises are possible.</p>"
+    "<h3>Flood Safety Advice:</h3><ul><li>Stay out of flood water.</li></ul>"
+    "<h3>Next Issue:</h3><p>Tomorrow morning.</p>"
+    "<h3>Validity Period:</h3><p>Until tomorrow evening.</p>"
+    f'<h3>Reference Links</h3><a href="{DETAIL_URL}">Full bulletin</a>'
+)
+DETAIL_EXPECTED = legacy(enriched(
+    DETAIL_WARNING,
+    summary="Flooding continues.",
+    warning_number=5,
+    details="Water levels are rising.\nExample River:\nFurther rises are possible.",
+    safety_advice="Stay out of flood water.",
+    next_issue="Tomorrow morning.",
+    validity_period="Until tomorrow evening.",
+    warning_url=DETAIL_URL,
+    reference_links=[DETAIL_REF],
+))
+DETAIL_REVISED = {**DETAIL_WARNING, "issue_time": "2026-01-01T01:00:00Z"}
+DETAIL_REVISED_LIST = legacy(DETAIL_REVISED)
+DETAIL_REVISED_EXPECTED = legacy(enriched(DETAIL_REVISED, summary="Revised flood summary."))
+ENRICHMENT_SCENARIOS["enrichment-extended-details"] = [
+    Frame(DETAIL_SINGLE, DETAIL_EXPECTED, bulletins=(detail(DETAIL_WARNING, DETAIL_MESSAGE),)),
+    Frame(DETAIL_SINGLE, DETAIL_EXPECTED),
+    Frame(DETAIL_REVISED_LIST, DETAIL_REVISED_EXPECTED,
+          bulletins=(detail(DETAIL_REVISED, "Summary: Revised flood summary."),)),
+    Frame(DETAIL_REVISED_LIST, DETAIL_REVISED_EXPECTED),
+    Frame(EMPTY, EMPTY),
+]
+ENRICHMENT_SCENARIOS["enrichment-extended-single"] = ENRICHMENT_SCENARIOS["enrichment-extended-details"][:1]
 SCENARIOS = {**BASELINE_SCENARIOS, **ENRICHMENT_SCENARIOS, **CACHE_SCENARIOS}
 
 

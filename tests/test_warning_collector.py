@@ -39,6 +39,7 @@ async def test_warning_collector_replay(scenario):
         "enrichment-single",
         "enrichment-multiple",
         "enrichment-partial-failure",
+        "enrichment-extended-single",
     ],
 )
 async def test_warning_sensor_contract(scenario):
@@ -58,8 +59,6 @@ async def test_warning_sensor_contract(scenario):
     assert sensor.state == len(expected["data"])
     attributes = sensor.extra_state_attributes
     assert attributes["warnings"] == expected["data"]
-    assert (
-        attributes["response_timestamp"] == expected["metadata"]["response_timestamp"]
-    )
+    assert attributes["response_timestamp"] == expected["metadata"]["response_timestamp"]
     assert attributes["copyright"] == expected["metadata"]["copyright"]
     assert attributes["attribution"] == ATTRIBUTION

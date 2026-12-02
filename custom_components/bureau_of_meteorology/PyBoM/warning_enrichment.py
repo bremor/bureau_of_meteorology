@@ -8,7 +8,7 @@ import aiohttp
 
 from .warning_bulletin import BulletinStatus, WarningBulletinFetcher
 from .warning_cache import WarningBulletinCache, is_expired, warning_revision
-from .warning_parser import parse_warning_bulletin
+from .warning_parser import ENRICHMENT_FIELDS, parse_warning_bulletin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,9 +78,9 @@ async def async_enrich_warnings(
                             _LOGGER.exception("Unable to enrich warning bulletin")
                             cache.failed(revision)
                     if fields:
-                        for key in ("summary", "weather_situation"):
+                        for key in ENRICHMENT_FIELDS:
                             if key in fields:
-                                warning.setdefault(key, fields[key])
+                                warning.setdefault(key, deepcopy(fields[key]))
                         status = "complete"
             warning.setdefault("enrichment_status", status)
         return enriched

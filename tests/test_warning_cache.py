@@ -182,3 +182,14 @@ async def test_concurrent_collector_refreshes_do_not_overlap(monkeypatch):
     await asyncio.gather(first, second)
     assert peak == 1 and active == 0
     assert not collector._warning_refresh_lock.locked()
+
+
+def test_store_copies_nested_reference_links():
+    cache = ReplayClock().cache()
+    revision = warning_revision(FLOOD)
+    fields = {"reference_links": [{"title": "Original", "url": "https://example.invalid"}]}
+    expected = deepcopy(fields)
+    cache.store(revision, fields)
+    fields["reference_links"][0]["title"] = "Changed"
+    fields["reference_links"].clear()
+    assert cache.fields[revision] == expected
