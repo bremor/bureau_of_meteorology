@@ -22,6 +22,7 @@ from warning_replay import (
     STORM,
     STORM_DETAIL,
     Frame,
+    ReplayClock,
     ReplaySession,
     enriched,
     legacy,
@@ -66,7 +67,7 @@ async def test_existing_fields_and_raw_payload_are_preserved():
     original_before = deepcopy(original)
     session = ReplaySession(Frame(original, expected, bulletins=(FLOOD_DETAIL,)), False)
     session.pending = session.pending[-1:]
-    output = await warning_enrichment.async_enrich_warnings(session, original)
+    output = await warning_enrichment.async_enrich_warnings(session, original, ReplayClock().cache())
     assert output == expected
     assert original == original_before
     assert output["data"][0]["extra"] is not warning["extra"]
@@ -89,7 +90,7 @@ async def test_missing_and_invalid_identity_do_not_request_bulletins():
     )
     session = ReplaySession(Frame(original, expected), False)
     session.pending.clear()
-    assert await warning_enrichment.async_enrich_warnings(session, original) == expected
+    assert await warning_enrichment.async_enrich_warnings(session, original, ReplayClock().cache()) == expected
     assert not session.requests
 
 
@@ -103,6 +104,7 @@ async def test_unexpected_parser_error_does_not_remove_warnings(monkeypatch):
     )
     collector = collector_module.Collector(-12.463763, 130.844398)
     collector._warning_enrichment_enabled = True
+    collector._warning_bulletin_cache = ReplayClock().cache()
     calls = iter([ValueError("Synthetic parser failure"), {"summary": "OK"}])
 
     def parse(_payload):
@@ -128,9 +130,12 @@ async def test_cancellation_propagates(monkeypatch):
     session = ReplaySession(Frame(SINGLE, SINGLE), True)
     collector = collector_module.Collector(-12.463763, 130.844398)
     collector._warning_enrichment_enabled = True
-    with patch.object(collector_module.aiohttp, "ClientSession", session.open):
-        with pytest.raises(asyncio.CancelledError):
-            await collector.async_update()
+    collector._warning_bulletin_cache = ReplayClock().cache()
+    with (
+        patch.object(collector_module.aiohttp, "ClientSession", session.open),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await collector.async_update()
     assert collector.warnings_data == SINGLE
     assert collector._cache["warnings"]["data"] == SINGLE
     fetch.assert_awaited_once_with(FLOOD["id"])
@@ -143,11 +148,10 @@ async def test_mismatched_bulletin_revision_is_not_attached():
     payload = deepcopy(payload)
     del payload["data"]["issue_time"]
     session = ReplaySession(
-        Frame(SINGLE, SINGLE, bulletins=((warning_id, payload, status, headers),)),
-        False,
+        Frame(SINGLE, SINGLE, bulletins=((warning_id, payload, status, headers),)), False
     )
     session.pending = session.pending[-1:]
-    output = await warning_enrichment.async_enrich_warnings(session, SINGLE)
+    output = await warning_enrichment.async_enrich_warnings(session, SINGLE, ReplayClock().cache())
     assert output == legacy(enriched(FLOOD, "unavailable"))
     assert output != legacy(FLOOD_ENRICHED)
     assert not session.pending and not session.errors

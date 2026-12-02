@@ -20,6 +20,7 @@ from .helpers import (
     flatten_dict,
     geohash_encode,
 )
+from .warning_cache import WarningBulletinCache
 from .warning_enrichment import async_enrich_warnings
 
 _LOGGER = logging.getLogger(__name__)
@@ -80,9 +81,11 @@ class Collector:
         self.daily_forecasts_data = None
         self.hourly_forecasts_data = None
         self.warnings_data = None
-        # Stage 3 offline replay only. Do not enable in HA before request
-        # controls and permitted bulletin access have been established.
+        # Explicit testing opt-in only. Keep disabled in HA until permitted
+        # bulletin access has been established.
         self._warning_enrichment_enabled = False
+        self._warning_bulletin_cache = WarningBulletinCache()
+        self._warning_refresh_lock = asyncio.Lock()
         # Cached payloads may survive a failed refresh. Keep its outcome separate
         # so consumers do not mistake retained data for a successful update.
         self.last_update_success = False
@@ -150,7 +153,7 @@ class Collector:
                 )
                 if data:
                     self.locations_data = data
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - preserve existing collector error handling
             _LOGGER.error(f"Unexpected error in get_locations_data: {err}")
 
     async def format_daily_forecast_data(self):
@@ -249,7 +252,15 @@ class Collector:
 
     @Throttle(datetime.timedelta(minutes=5))
     async def async_update(self):
-        """Refresh the data on the collector object."""
+        """Refresh the collector, serialising opt-in enriched refreshes."""
+        if self._warning_enrichment_enabled:
+            async with self._warning_refresh_lock:
+                await self._async_refresh()
+        else:
+            await self._async_refresh()
+
+    async def _async_refresh(self):
+        """Perform the existing collector refresh."""
         headers = {"User-Agent": "MakeThisAPIOpenSource/1.0.0"}
         # This is inside Throttle: a skipped call must preserve the last outcome.
         self.last_update_success = True
@@ -305,9 +316,11 @@ class Collector:
                 if data:
                     self.warnings_data = data
                     if self._warning_enrichment_enabled and self.last_update_success:
-                        self.warnings_data = await async_enrich_warnings(session, data)
+                        self.warnings_data = await async_enrich_warnings(
+                            session, data, self._warning_bulletin_cache
+                        )
                     
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - preserve existing collector error handling
             self.last_update_success = False
             _LOGGER.error(f"Unexpected error during async_update: {err}")
             # Even if we have an unexpected error, we still have our cached data

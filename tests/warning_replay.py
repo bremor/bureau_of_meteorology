@@ -2,11 +2,15 @@
 
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import aiohttp
 
 from custom_components.bureau_of_meteorology.PyBoM import collector as collector_module
+from custom_components.bureau_of_meteorology.PyBoM.warning_cache import (
+    WarningBulletinCache,
+)
 
 # Independent URL expectations for the known Darwin fixture coordinates.
 BASE = "https://api.weather.bom.gov.au/v1/locations/qvv117"
@@ -62,6 +66,7 @@ class Frame:
     transport_failure: bool = False
     warning_requests: int = 1
     bulletins: tuple = ()
+    elapsed: float = 0  # Seconds advanced before this refresh.
 
 
 BASELINE_SCENARIOS = {
@@ -130,7 +135,7 @@ ENRICHMENT_SCENARIOS = {
         FIRST,
         Frame(UPDATED, REVISED_EXPECTED, bulletins=(REVISED_DETAIL,)),
     ],
-    "enrichment-unchanged": [FIRST, FIRST],
+    "enrichment-unchanged": [FIRST, Frame(SINGLE, ENRICHED_SINGLE)],
     "enrichment-resolved": [FIRST, Frame(EMPTY, EMPTY)],
     "enrichment-stale-bulletin": [
         FIRST,
@@ -195,13 +200,92 @@ ENRICHMENT_SCENARIOS = {
     ],
     "enrichment-coordinate-unsupported": [Frame(COORDINATE, COORDINATE)],
 }
-SCENARIOS = {**BASELINE_SCENARIOS, **ENRICHMENT_SCENARIOS}
+UNAVAILABLE = legacy(enriched(FLOOD, "unavailable"))
+BOTH_UNAVAILABLE = legacy(enriched(FLOOD, "unavailable"), enriched(STORM, "unavailable"))
+EXPIRED = legacy({**FLOOD, "expiry_time": "2026-01-01T00:10:00Z"})
+EXPIRED_ENRICHED = legacy(enriched(EXPIRED["data"][0], summary=FLOOD_SUMMARY))
+CACHE_SCENARIOS = {
+    "cache-resolved-reappears": [FIRST, Frame(EMPTY, EMPTY), FIRST],
+    "cache-expired": [
+        Frame(EXPIRED, EXPIRED_ENRICHED, bulletins=(FLOOD_DETAIL,)),
+        Frame(EXPIRED, legacy(enriched(EXPIRED["data"][0], "not_applicable")), elapsed=600),
+    ],
+    "cache-duplicate-revision": [
+        Frame(legacy(FLOOD, FLOOD), legacy(FLOOD_ENRICHED, FLOOD_ENRICHED), bulletins=(FLOOD_DETAIL,)),
+    ],
+    "cache-revision-invalidation": [
+        FIRST,
+        Frame(UPDATED, REVISED_EXPECTED, bulletins=(REVISED_DETAIL,)),
+        FIRST,
+    ],
+    "cache-temporary-failure": [
+        Frame(SINGLE, UNAVAILABLE, bulletins=(detail(FLOOD, "", 503),)),
+        Frame(SINGLE, UNAVAILABLE, elapsed=899),
+        Frame(SINGLE, ENRICHED_SINGLE, bulletins=(FLOOD_DETAIL,), elapsed=1),
+    ],
+    "cache-new-revision-after-failure": [
+        Frame(SINGLE, UNAVAILABLE, bulletins=(detail(FLOOD, "", 503),)),
+        Frame(UPDATED, REVISED_EXPECTED, bulletins=(REVISED_DETAIL,)),
+    ],
+    "cache-access-denied-persistent": [
+        Frame(MULTIPLE, BOTH_UNAVAILABLE, bulletins=(detail(FLOOD, "", 403),)),
+        Frame(EMPTY, EMPTY),
+        Frame(MULTIPLE, BOTH_UNAVAILABLE, elapsed=3600),
+    ],
+    "cache-rate-limit-retry-after": [
+        Frame(MULTIPLE, BOTH_UNAVAILABLE, bulletins=(detail(FLOOD, "", 429, {"Retry-After": "1800"}),)),
+        Frame(EMPTY, EMPTY, elapsed=900),
+        Frame(MULTIPLE, BOTH_UNAVAILABLE, elapsed=899),
+        Frame(MULTIPLE, ENRICHED_MULTIPLE, bulletins=(FLOOD_DETAIL, STORM_DETAIL), elapsed=1),
+    ],
+    "cache-rate-limit-http-date": [
+        Frame(MULTIPLE, BOTH_UNAVAILABLE, bulletins=(detail(FLOOD, "", 429, {"Retry-After": "Thu, 01 Jan 2026 00:30:00 GMT"}),)),
+        Frame(MULTIPLE, BOTH_UNAVAILABLE, elapsed=1799),
+        Frame(MULTIPLE, ENRICHED_MULTIPLE, bulletins=(FLOOD_DETAIL, STORM_DETAIL), elapsed=1),
+    ],
+    "cache-service-unavailable-retry-after": [
+        Frame(MULTIPLE, BOTH_UNAVAILABLE, bulletins=(detail(FLOOD, "", 503, {"Retry-After": "1800"}),)),
+        Frame(MULTIPLE, BOTH_UNAVAILABLE, elapsed=1799),
+        Frame(MULTIPLE, ENRICHED_MULTIPLE, bulletins=(FLOOD_DETAIL, STORM_DETAIL), elapsed=1),
+    ],
+    "cache-hit-while-blocked": [
+        FIRST,
+        Frame(MULTIPLE, legacy(FLOOD_ENRICHED, enriched(STORM, "unavailable")), bulletins=(detail(STORM, "", 403),)),
+        Frame(MULTIPLE, legacy(FLOOD_ENRICHED, enriched(STORM, "unavailable"))),
+    ],
+    "cache-recover-after-list-failure": [
+        FIRST,
+        Frame(None, SINGLE, False, transport_failure=True, warning_requests=3),
+        Frame(SINGLE, ENRICHED_SINGLE),
+    ],
+}
+SCENARIOS = {**BASELINE_SCENARIOS, **ENRICHMENT_SCENARIOS, **CACHE_SCENARIOS}
+
+
+class ReplayClock:
+    """Deterministic time for expiry and cooldown tests; no real waiting."""
+
+    def __init__(self):
+        self.elapsed = 0.0
+        self.start = datetime(2026, 1, 1, tzinfo=UTC).timestamp()
+
+    def monotonic(self):
+        return self.elapsed
+
+    def wall_time(self):
+        return self.start + self.elapsed
+
+    def cache(self):
+        return WarningBulletinCache(monotonic=self.monotonic, wall_time=self.wall_time)
+
 
 
 class Response:
     """Minimal aiohttp response context manager."""
 
-    def __init__(self, payload=None, status=200, transport_failure=False, headers=None):
+    def __init__(
+        self, payload=None, status=200, transport_failure=False, headers=None
+    ):
         self.payload = payload
         self.status = status
         self.transport_failure = transport_failure
@@ -241,10 +325,7 @@ class ReplaySession:
             ]
         )
         self.pending.extend(
-            (
-                WARNING_URL,
-                Response(frame.payload, frame.status, frame.transport_failure),
-            )
+            (WARNING_URL, Response(frame.payload, frame.status, frame.transport_failure))
             for _ in range(frame.warning_requests)
         )
         self.pending.extend(
@@ -283,9 +364,12 @@ class ReplaySession:
 async def replay(scenario):
     """Run production async_update for each frame and return recorded evidence."""
     collector = collector_module.Collector(-12.463763, 130.844398)
-    collector._warning_enrichment_enabled = scenario in ENRICHMENT_SCENARIOS
+    collector._warning_enrichment_enabled = scenario in ENRICHMENT_SCENARIOS or scenario in CACHE_SCENARIOS
+    clock = ReplayClock()
+    collector._warning_bulletin_cache = clock.cache()
     results = []
     for index, frame in enumerate(SCENARIOS[scenario]):
+        clock.elapsed += frame.elapsed
         session = ReplaySession(frame, first=index == 0)
         cache_before = deepcopy(collector._cache["warnings"])
         # Mock only the HTTP session factory and retry delay. The collector,
@@ -306,8 +390,7 @@ async def replay(scenario):
             == frame.warning_requests,
             "bulletin_request_count_matches": sum(
                 url.startswith(BULLETIN_URL) for url in session.requests
-            )
-            == len(frame.bulletins),
+            ) == len(frame.bulletins),
             "cache_matches": (
                 collector._cache["warnings"]["data"] == frame.payload
                 if frame.success
