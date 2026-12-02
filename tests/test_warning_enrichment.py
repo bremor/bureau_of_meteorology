@@ -1,9 +1,9 @@
 """Offline end-to-end enrichment regressions using the production collector."""
 
 import asyncio
-import sys
 from copy import deepcopy
 from pathlib import Path
+import sys
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -12,27 +12,24 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from warning_replay import (
+from custom_components.bureau_of_meteorology.PyBoM import (  # noqa: E402
+    collector as collector_module,
+    warning_enrichment,
+)
+from warning_replay import (  # noqa: E402
     BULLETIN_URL,
     ENRICHMENT_SCENARIOS,
     FLOOD,
     FLOOD_DETAIL,
     FLOOD_ENRICHED,
+    Frame,
+    ReplaySession,
     SINGLE,
     STORM,
     STORM_DETAIL,
-    Frame,
-    ReplaySession,
     enriched,
     legacy,
     replay,
-)
-
-from custom_components.bureau_of_meteorology.PyBoM import (
-    collector as collector_module,
-)
-from custom_components.bureau_of_meteorology.PyBoM import (
-    warning_enrichment,
 )
 
 

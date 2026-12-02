@@ -1,8 +1,8 @@
 """Baseline regressions for the existing warning collector and sensor contract."""
 
-import sys
 from copy import deepcopy
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -11,17 +11,16 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from warning_replay import SCENARIOS, replay
-
-from custom_components.bureau_of_meteorology.const import (
+from warning_replay import BASELINE_SCENARIOS, replay  # noqa: E402
+from custom_components.bureau_of_meteorology.const import (  # noqa: E402
     ATTRIBUTION,
     WARNING_SENSOR_TYPES,
 )
-from custom_components.bureau_of_meteorology.sensor import WarningsSensor
+from custom_components.bureau_of_meteorology.sensor import WarningsSensor  # noqa: E402
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", SCENARIOS)
+@pytest.mark.parametrize("scenario", BASELINE_SCENARIOS)
 async def test_warning_collector_replay(scenario):
     """Validate responses, cache, status, headers and exact request counts."""
     _, results = await replay(scenario)
@@ -31,7 +30,15 @@ async def test_warning_collector_replay(scenario):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "scenario", ["no-warnings", "single-warning", "multiple-warnings"]
+    "scenario",
+    [
+        "no-warnings",
+        "single-warning",
+        "multiple-warnings",
+        "enrichment-single",
+        "enrichment-multiple",
+        "enrichment-partial-failure",
+    ],
 )
 async def test_warning_sensor_contract(scenario):
     """Exercise the real sensor properties without starting HA."""
