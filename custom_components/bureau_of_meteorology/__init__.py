@@ -1,7 +1,7 @@
 """The BOM integration."""
-import asyncio
 import datetime
 import logging
+from pathlib import Path
 
 from aiohttp.client_exceptions import ClientConnectorError
 from homeassistant.config_entries import ConfigEntry
@@ -30,6 +30,7 @@ from .const import (
     UPDATE_LISTENER,
 )
 from .PyBoM.collector import Collector
+from .PyBoM.warning_images import WarningImageCache
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,6 +38,10 @@ PLATFORMS = ["sensor", "weather"]
 
 DEFAULT_SCAN_INTERVAL = datetime.timedelta(minutes=5)
 DEBOUNCE_TIME = 60  # in seconds
+
+# Development release gates: do not enable until permitted data access is established.
+ENABLE_WARNING_ENRICHMENT = False
+ENABLE_WARNING_IMAGES = False
 
 
 async def async_setup(hass: HomeAssistant, config: dict):
@@ -65,6 +70,14 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry):
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up BOM from a config entry."""
     collector = Collector(entry.data[CONF_LATITUDE], entry.data[CONF_LONGITUDE])
+    collector._warning_enrichment_enabled = ENABLE_WARNING_ENRICHMENT
+    if ENABLE_WARNING_ENRICHMENT and ENABLE_WARNING_IMAGES:
+        if media_root := hass.config.media_dirs.get("local"):
+            collector.warning_image_cache = WarningImageCache(
+                Path(media_root), entry.entry_id, executor=hass.async_add_executor_job
+            )
+        else:
+            _LOGGER.warning("Warning images require a configured local media directory")
 
     try:
         await collector.async_update()
@@ -116,7 +129,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
 
     # if forecasts are enabled, keep the configured forecast sensors
     if entry.options.get(CONF_FORECASTS_CREATE) is True:
-        for day in range(0, entry.options.get(CONF_FORECASTS_DAYS, 0) + 1):
+        for day in range(entry.options.get(CONF_FORECASTS_DAYS, 0) + 1):
             for forecast in entry.options.get(CONF_FORECASTS_MONITORED):
                 if forecast in [
                     "now_now_label",
@@ -130,7 +143,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
                         )
                     else:
                         entities_to_keep.append(
-                            f"sensor.{str(entry.options.get(CONF_FORECASTS_BASENAME)).lower()}_{str(day)}_{str(forecast).lower()}"
+                            f"sensor.{str(entry.options.get(CONF_FORECASTS_BASENAME)).lower()}_{day!s}_{str(forecast).lower()}"
                         )
 
     # if warnings are enabled, keep the warnings sensor
@@ -157,6 +170,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
             _LOGGER.debug("Removing %s from entity registry", entity.entity_id)
 
     if unload_ok:
+        collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+        if collector.warning_image_cache is not None:
+            async with collector._warning_refresh_lock:
+                await collector.warning_image_cache.async_clear()
+                collector.warning_image_cache = None
         update_listener = hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER]
         update_listener()
         hass.data[DOMAIN].pop(entry.entry_id)

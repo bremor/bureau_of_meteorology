@@ -85,3 +85,23 @@ async def test_setup_entry_forwards_platforms_when_location_data_loaded(
 
     hass.config_entries.async_forward_entry_setups.assert_awaited_once()
     assert hass.data[DOMAIN][entry.entry_id][COLLECTOR].locations_data is not None
+
+
+@pytest.mark.asyncio
+async def test_setup_entry_opt_in_image_storage(setup_env, monkeypatch, tmp_path):
+    """Wire the opt-in image cache to the configured HA local media directory."""
+    hass, entry = setup_env
+    hass.config = SimpleNamespace(media_dirs={"local": str(tmp_path)})
+    hass.async_add_executor_job = AsyncMock()
+    monkeypatch.setattr(integration, "ENABLE_WARNING_ENRICHMENT", True)
+    monkeypatch.setattr(integration, "ENABLE_WARNING_IMAGES", True)
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Melbourne"}}
+        assert self._warning_enrichment_enabled
+        assert self.warning_image_cache is not None
+
+    monkeypatch.setattr(collector_module.Collector, "async_update", fake_update)
+    assert await integration.async_setup_entry(hass, entry) is True
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    assert collector.warning_image_cache is not None
