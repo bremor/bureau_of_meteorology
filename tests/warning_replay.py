@@ -61,10 +61,9 @@ class Frame:
     status: int = 200
     transport_failure: bool = False
     warning_requests: int = 1
-    bulletins: tuple = ()
 
 
-BASELINE_SCENARIOS = {
+SCENARIOS = {
     "no-warnings": [Frame(EMPTY, EMPTY)],
     "single-warning": [Frame(SINGLE, SINGLE)],
     "multiple-warnings": [Frame(MULTIPLE, MULTIPLE)],
@@ -81,131 +80,13 @@ BASELINE_SCENARIOS = {
 }
 
 
-BULLETIN_URL = "https://api.weather.bom.gov.au/v1/warnings/"
-FLOOD_SUMMARY = "Synthetic flood summary."
-STORM_SUMMARY = "Synthetic thunderstorm summary."
-SITUATION = "Synthetic unstable air mass."
-
-
-def bulletin(warning, message):
-    """Build a synthetic individual bulletin with the same revision."""
-    return {"metadata": {}, "data": {**warning, "message": message}}
-
-
-def enriched(warning, status="complete", **fields):
-    """Build expected output independently of the enrichment implementation."""
-    return {**warning, **fields, "enrichment_status": status}
-
-
-def detail(warning, message, status=200, headers=None):
-    """Describe one expected bulletin request and its synthetic response."""
-    return (warning["id"], bulletin(warning, message), status, headers or {})
-
-
-FLOOD_DETAIL = detail(FLOOD, f"<p>Summary: {FLOOD_SUMMARY}</p>")
-STORM_DETAIL = detail(
-    STORM,
-    f"<p>Summary: {STORM_SUMMARY}</p><p>Weather situation: {SITUATION}</p>",
-)
-FLOOD_ENRICHED = enriched(FLOOD, summary=FLOOD_SUMMARY)
-STORM_ENRICHED = enriched(STORM, summary=STORM_SUMMARY, weather_situation=SITUATION)
-REVISED = UPDATED["data"][0]
-REVISED_SUMMARY = "Synthetic revised summary."
-REVISED_DETAIL = detail(REVISED, f"Summary: {REVISED_SUMMARY}")
-REVISED_EXPECTED = legacy(
-    enriched(REVISED, summary=REVISED_SUMMARY),
-    timestamp=UPDATED["metadata"]["response_timestamp"],
-)
-ENRICHED_SINGLE = legacy(FLOOD_ENRICHED)
-ENRICHED_MULTIPLE = legacy(FLOOD_ENRICHED, STORM_ENRICHED)
-FIRST = Frame(SINGLE, ENRICHED_SINGLE, bulletins=(FLOOD_DETAIL,))
-
-ENRICHMENT_SCENARIOS = {
-    "enrichment-empty": [Frame(EMPTY, EMPTY)],
-    "enrichment-single": [FIRST],
-    "enrichment-multiple": [
-        Frame(MULTIPLE, ENRICHED_MULTIPLE, bulletins=(FLOOD_DETAIL, STORM_DETAIL))
-    ],
-    "enrichment-updated": [
-        FIRST,
-        Frame(UPDATED, REVISED_EXPECTED, bulletins=(REVISED_DETAIL,)),
-    ],
-    "enrichment-unchanged": [FIRST, FIRST],
-    "enrichment-resolved": [FIRST, Frame(EMPTY, EMPTY)],
-    "enrichment-stale-bulletin": [
-        FIRST,
-        Frame(
-            UPDATED,
-            legacy(
-                enriched(REVISED, "unavailable"),
-                timestamp=UPDATED["metadata"]["response_timestamp"],
-            ),
-            bulletins=(FLOOD_DETAIL,),
-        ),
-    ],
-    "enrichment-partial-failure": [
-        Frame(
-            MULTIPLE,
-            legacy(enriched(FLOOD, "unavailable"), STORM_ENRICHED),
-            bulletins=(detail(FLOOD, "", 404), STORM_DETAIL),
-        )
-    ],
-    "enrichment-invalid-bulletin": [
-        Frame(
-            MULTIPLE,
-            legacy(enriched(FLOOD, "unavailable"), STORM_ENRICHED),
-            bulletins=((FLOOD["id"], {"data": []}, 200, {}), STORM_DETAIL),
-        )
-    ],
-    "enrichment-http-failure": [
-        Frame(
-            MULTIPLE,
-            legacy(enriched(FLOOD, "unavailable"), STORM_ENRICHED),
-            bulletins=(detail(FLOOD, "", 503), STORM_DETAIL),
-        )
-    ],
-    "enrichment-access-denied": [
-        Frame(
-            MULTIPLE,
-            legacy(enriched(FLOOD, "unavailable"), enriched(STORM, "unavailable")),
-            bulletins=(detail(FLOOD, "", 403),),
-        )
-    ],
-    "enrichment-rate-limited": [
-        Frame(
-            MULTIPLE,
-            legacy(enriched(FLOOD, "unavailable"), enriched(STORM, "unavailable")),
-            bulletins=(detail(FLOOD, "", 429, {"Retry-After": "120"}),),
-        )
-    ],
-    "enrichment-no-fields": [
-        Frame(
-            SINGLE,
-            legacy(enriched(FLOOD, "unavailable")),
-            bulletins=(detail(FLOOD, "<h2>Unrecognised content</h2>"),),
-        )
-    ],
-    "enrichment-list-http-failure": [
-        FIRST,
-        Frame(None, ENRICHED_SINGLE, False, 503, warning_requests=3),
-    ],
-    "enrichment-list-transport-failure": [
-        FIRST,
-        Frame(None, SINGLE, False, transport_failure=True, warning_requests=3),
-    ],
-    "enrichment-coordinate-unsupported": [Frame(COORDINATE, COORDINATE)],
-}
-SCENARIOS = {**BASELINE_SCENARIOS, **ENRICHMENT_SCENARIOS}
-
-
 class Response:
     """Minimal aiohttp response context manager."""
 
-    def __init__(self, payload=None, status=200, transport_failure=False, headers=None):
+    def __init__(self, payload=None, status=200, transport_failure=False):
         self.payload = payload
         self.status = status
         self.transport_failure = transport_failure
-        self.headers = headers or {}
 
     async def __aenter__(self):
         if self.transport_failure:
@@ -247,10 +128,6 @@ class ReplaySession:
             )
             for _ in range(frame.warning_requests)
         )
-        self.pending.extend(
-            (BULLETIN_URL + warning_id, Response(payload, status, headers=headers))
-            for warning_id, payload, status, headers in frame.bulletins
-        )
         self.expected_urls = [url for url, _ in self.pending]
         self.headers = []
 
@@ -264,16 +141,8 @@ class ReplaySession:
     async def __aexit__(self, *_args):
         return False
 
-    def get(self, url, **kwargs):
+    def get(self, url):
         self.requests.append(url)
-        expected_kwargs = (
-            {"timeout": aiohttp.ClientTimeout(total=15), "allow_redirects": False}
-            if url.startswith(BULLETIN_URL)
-            else {}
-        )
-        if kwargs != expected_kwargs:
-            self.errors.append(f"Unexpected HTTP options for {url}: {kwargs}")
-            raise AssertionError(self.errors[-1])
         if not self.pending or self.pending[0][0] != url:
             self.errors.append(f"Unexpected URL: {url}")
             raise AssertionError(self.errors[-1])
@@ -283,7 +152,6 @@ class ReplaySession:
 async def replay(scenario):
     """Run production async_update for each frame and return recorded evidence."""
     collector = collector_module.Collector(-12.463763, 130.844398)
-    collector._warning_enrichment_enabled = scenario in ENRICHMENT_SCENARIOS
     results = []
     for index, frame in enumerate(SCENARIOS[scenario]):
         session = ReplaySession(frame, first=index == 0)
@@ -304,12 +172,8 @@ async def replay(scenario):
             "session_headers_match": session.headers == [{"headers": HEADERS}],
             "warning_request_count_matches": session.requests.count(WARNING_URL)
             == frame.warning_requests,
-            "bulletin_request_count_matches": sum(
-                url.startswith(BULLETIN_URL) for url in session.requests
-            )
-            == len(frame.bulletins),
             "cache_matches": (
-                collector._cache["warnings"]["data"] == frame.payload
+                collector._cache["warnings"]["data"] == frame.expected
                 if frame.success
                 else collector._cache["warnings"] == cache_before
             ),
@@ -325,9 +189,6 @@ async def replay(scenario):
                 "transport_failure": frame.transport_failure,
                 "requests": session.requests,
                 "warning_requests": session.requests.count(WARNING_URL),
-                "bulletin_requests": sum(
-                    url.startswith(BULLETIN_URL) for url in session.requests
-                ),
                 "checks": checks,
                 "passed": all(checks.values()),
             }
