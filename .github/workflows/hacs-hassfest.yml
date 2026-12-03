@@ -20,6 +20,7 @@ jobs:
         with:
           category: integration
           comment: "true"
+          ignore: ${{ (github.event.repository.fork || github.event.pull_request.head.repo.fork) && 'issues topics' || '' }}
 
   hassfest:
     name: Hassfest validation
