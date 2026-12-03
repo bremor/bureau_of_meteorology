@@ -1,20 +1,20 @@
 {
   "domain": "bureau_of_meteorology",
   "name": "Bureau of Meteorology",
+  "codeowners": [
+    "@bremor,@makin-things"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/bremor/bureau_of_meteorology",
+  "homekit": {},
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "config_flow": true,
-  "documentation": "https://github.com/bremor/bureau_of_meteorology",
   "issue_tracker": "https://github.com/bremor/bureau_of_meteorology/issues",
   "requirements": [
     "iso8601"
   ],
   "ssdp": [],
-  "zeroconf": [],
-  "homekit": {},
-  "dependencies": [],
   "version": "1.4.3",
-  "codeowners": [
-    "@bremor,@makin-things"
-  ]
+  "zeroconf": []
 }
