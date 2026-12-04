@@ -2,7 +2,8 @@
   "domain": "bureau_of_meteorology",
   "name": "Bureau of Meteorology",
   "codeowners": [
-    "@bremor,@makin-things"
+    "@bremor",
+    "@makin-things"
   ],
   "config_flow": true,
   "dependencies": [],
