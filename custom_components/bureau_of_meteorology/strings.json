@@ -41,14 +41,22 @@
           "forecasts_monitored": "[%key:common::config_flow::data::forecasts_monitored%]",
           "forecasts_days": "[%key:common::config_flow::data::forecasts_days%]"
         }
+      },
+      "warnings_basename": {
+        "title": "[%key:common::config_flow::title%]",
+        "description": "[%key:common::config_flow::description%]",
+        "data": {
+          "warnings_basename": "[%key:common::config_flow::data::warnings_basename%]"
+        }
       }
     },
-    "warnings_basename": {
-      "title": "[%key:common::config_flow::title%]",
-      "description": "[%key:common::config_flow::description%]",
-      "data": {
-        "warnings_basename": "[%key:common::config_flow::data::warnings_basename%]"
-      }
+    "error": {
+      "bad_location": "[%key:common::config_flow::error::bad_location%]",
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     }
   },
   "options": {
@@ -93,22 +101,14 @@
           "forecasts_monitored": "[%key:common::config_flow::data::forecasts_monitored%]",
           "forecasts_days": "[%key:common::config_flow::data::forecasts_days%]"
         }
-      }
-    },
-    "warnings_basename": {
-      "title": "[%key:common::config_flow::title%]",
-      "description": "[%key:common::config_flow::description%]",
-      "data": {
-        "warnings_basename": "[%key:common::config_flow::data::warnings_basename%]"
+      },
+      "warnings_basename": {
+        "title": "[%key:common::config_flow::title%]",
+        "description": "[%key:common::config_flow::description%]",
+        "data": {
+          "warnings_basename": "[%key:common::config_flow::data::warnings_basename%]"
+        }
       }
     }
-  },
-  "error": {
-    "bad_location": "[%key:common::config_flow::error::bad_location%]",
-    "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-    "unknown": "[%key:common::config_flow::error::unknown%]"
-  },
-  "abort": {
-    "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
   }
 }
