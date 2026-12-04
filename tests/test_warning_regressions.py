@@ -107,7 +107,7 @@ def refresh(collector, monkeypatch):
         )
         await collector.async_update(no_throttle=True)
 
-        expected = Counter(responses.keys())
+        expected = Counter(url for url in responses if url != BASE)
         expected[WARNING_URL] = 3 if failure else 1
         assert requests == expected
 
