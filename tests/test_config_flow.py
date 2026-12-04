@@ -65,7 +65,7 @@ def test_cloud_polling_is_declared_in_manifest():
     )
     manifest = json.loads(manifest_path.read_text())
 
-    assert manifest["iot_class"] == "cloud_poll"
+    assert manifest["iot_class"] == "cloud_polling"
     assert "CONNECTION_CLASS" not in ConfigFlow.__dict__
 
 
