@@ -1,20 +1,26 @@
 """BOM data 'collector' that downloads the observation data."""
-import aiohttp
 import asyncio
 import copy
 import datetime
-import time
 import logging
+import time
 
+import aiohttp
 from homeassistant.util import Throttle
 
 from .const import (
-    MAP_MDI_ICON, URL_BASE, URL_DAILY,
-    URL_HOURLY, URL_OBSERVATIONS, URL_WARNINGS
+    MAP_MDI_ICON,
+    URL_BASE,
+    URL_DAILY,
+    URL_HOURLY,
+    URL_OBSERVATIONS,
+    URL_WARNINGS,
 )
 from .helpers import (
-    flatten_dict, geohash_encode,
+    flatten_dict,
+    geohash_encode,
 )
+from .warning_bulletin import WarningBulletins
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,7 +38,7 @@ def _get_current_hourly_row(hourly_data, now=None):
     if not rows:
         return None
     if now is None:
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.UTC)
 
     parsed_rows = []
     for row in rows:
@@ -67,13 +73,17 @@ def _get_current_hourly_row(hourly_data, now=None):
 class Collector:
     """Collector for PyBoM."""
 
-    def __init__(self, latitude, longitude):
+    def __init__(self, latitude, longitude, *, enable_warning_enrichment=False):
         """Init collector."""
         self.locations_data = None
         self.observations_data = None
         self.daily_forecasts_data = None
         self.hourly_forecasts_data = None
         self.warnings_data = None
+        # Disabled until bulletin access and activation are approved.
+        self._warning_bulletins = (
+            WarningBulletins() if enable_warning_enrichment else None
+        )
         # Cached payloads may survive a failed refresh. Keep its outcome separate
         # so consumers do not mistake retained data for a successful update.
         self.last_update_success = False
@@ -103,7 +113,7 @@ class Collector:
                         _LOGGER.warning(
                             f"Error requesting API data from {url}: {response.status}"
                         )
-            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            except (TimeoutError, aiohttp.ClientError) as err:
                 wait_time = RETRY_DELAY_BASE ** attempt
                 _LOGGER.warning(
                     f"Attempt {attempt+1}/{MAX_RETRIES} failed: {err}. "
@@ -151,7 +161,7 @@ class Collector:
             return
             
         days = len(self.daily_forecasts_data["data"])
-        for day in range(0, days):
+        for day in range(days):
             d = self.daily_forecasts_data["data"][day]
 
             flatten_dict(["amount"], d["rain"])
@@ -213,7 +223,7 @@ class Collector:
             return
             
         hours = len(self.hourly_forecasts_data["data"])
-        for hour in range(0, hours):
+        for hour in range(hours):
             d = self.hourly_forecasts_data["data"][hour]
 
             is_night = d.get("is_night")
@@ -290,11 +300,20 @@ class Collector:
                     await self.format_daily_forecast_data()
 
                 # Get warnings data
+                previous_timestamp = self._cache["warnings"]["timestamp"]
                 data = await self._fetch_with_retry(
                     session, URL_BASE + self.geohash6 + URL_WARNINGS, "warnings"
                 )
                 if data:
                     self.warnings_data = data
+                    if self._warning_bulletins is not None:
+                        self.warnings_data = await self._warning_bulletins.enrich(
+                            session,
+                            data,
+                            allow_requests=(
+                                self._cache["warnings"]["timestamp"] != previous_timestamp
+                            ),
+                        )
                     
         except Exception as err:
             self.last_update_success = False
