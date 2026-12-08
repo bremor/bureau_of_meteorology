@@ -1,0 +1,578 @@
+"""Tests for the isolated newer BoM API client and payload adapters."""
+
+import sys
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from custom_components.bureau_of_meteorology.PyBoM.api_client import (
+    API_BASE,
+    PLACE_AUTOCOMPLETE_FILTER,
+    BoMApiError,
+    NewApiClient,
+    NewApiPayloadMapper,
+)
+
+
+class Response:
+    def __init__(self, payload, status=200):
+        self.payload = payload
+        self.status = status
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    async def json(self):
+        return deepcopy(self.payload)
+
+
+class Session:
+    def __init__(self, response=None):
+        self.response = response or Response({"result": "ok"})
+        self.calls = []
+
+    def get(self, url, *, params=None, headers=None):
+        self.calls.append({"url": url, "params": params, "headers": headers})
+        return self.response
+
+
+@pytest.mark.parametrize(
+    ("method", "args", "kwargs", "path", "params", "headers"),
+    [
+        (
+            "autocomplete_places",
+            ("Darwin City NT",),
+            {},
+            "/locations/places/autocomplete",
+            {
+                "name": "Darwin City NT",
+                "limit": "5",
+                "website-sort": "true",
+                "include-states": "true",
+                "include-districts": "true",
+            },
+            {
+                "Origin": "https://www.bom.gov.au",
+                "Referer": "https://www.bom.gov.au/",
+            },
+        ),
+        (
+            "place_details",
+            ("o6051889726",),
+            {},
+            "/locations/places/details/place/o6051889726",
+            {
+                "filter": PLACE_AUTOCOMPLETE_FILTER,
+                "radius": "100000",
+                "nearby_limit": "10",
+            },
+            None,
+        ),
+        (
+            "daily_forecasts",
+            (316, 651, "Australia/Darwin"),
+            {},
+            "/forecasts/daily/316/651",
+            {"timezone": "Australia/Darwin"},
+            None,
+        ),
+        (
+            "hourly_forecasts",
+            (316, 651, "Australia/Darwin"),
+            {},
+            "/forecasts/1hourly/316/651",
+            {"timezone": "Australia/Darwin"},
+            None,
+        ),
+        (
+            "three_hourly_forecasts",
+            (316, 651, "Australia/Darwin"),
+            {},
+            "/forecasts/3hourly/316/651",
+            {"timezone": "Australia/Darwin"},
+            None,
+        ),
+        (
+            "astronomical_forecasts",
+            (130.844442, -12.460834),
+            {},
+            "/forecasts/astro/130.844442/-12.460834",
+            None,
+            None,
+        ),
+        (
+            "forecast_texts",
+            ("NT_ME001", "Australia/Darwin"),
+            {},
+            "/forecasts/texts",
+            {"aac": "NT_ME001", "timezone": "Australia/Darwin"},
+            None,
+        ),
+        (
+            "latest_observations",
+            (14015,),
+            {},
+            "/observations/latest/14015/atm/surf_air",
+            {"include_qc_results": "false"},
+            None,
+        ),
+        (
+            "warnings",
+            (130.844442, -12.460834),
+            {},
+            "/warnings/list",
+            {"area_type": "coordinate", "area_code": "130.84,-12.46"},
+            None,
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_new_api_client_requests_each_endpoint(
+    method, args, kwargs, path, params, headers
+):
+    session = Session()
+    client = NewApiClient(session)
+
+    result = await getattr(client, method)(*args, **kwargs)
+
+    assert result == {"result": "ok"}
+    assert session.calls == [
+        {
+            "url": API_BASE + path,
+            "params": params,
+            "headers": {
+                "User-Agent": "MakeThisAPIOpenSource/1.0.0",
+                **(headers or {}),
+            },
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_new_api_client_raises_on_http_error():
+    session = Session(Response({"error": "not found"}, status=404))
+    client = NewApiClient(session)
+
+    with pytest.raises(BoMApiError) as error:
+        await client.place_details("missing")
+
+    assert error.value.status == 404
+    assert error.value.url.endswith("/locations/places/details/place/missing")
+
+
+@pytest.mark.parametrize(
+    ("method", "args", "path", "params", "payload"),
+    [
+        (
+            "tidal_forecasts",
+            ("SA_TP017",),
+            "/forecasts/tidal/SA_TP017",
+            None,
+            {"fcst": {"daily": [{"tide": [{"height_m": 2.33, "type": "high"}]}]}},
+        ),
+        (
+            "recent_observations",
+            ("23000", "2026-12-05T21:30:00Z", "2026-12-08T21:30:00Z", "PT30M"),
+            "/observations/recent/23000/atm/surf_air",
+            {
+                "from_time_utc": "2026-12-05T21:30:00Z",
+                "to_time_utc": "2026-12-08T21:30:00Z",
+                "duration": "PT30M",
+                "include_qc_results": "false",
+            },
+            {"obs_recent": [{"date": "2026-12-06", "obs": [{"temp": 23.2}]}]},
+        ),
+        (
+            "observation_extremes",
+            ("23000",),
+            "/observations/extremes/latest/atm/surf_air",
+            {"bom_stn_num": "23000"},
+            {"obs": {"temp": {"dry_bulb_max_cel": 16.3}}},
+        ),
+        (
+            "latest_observations_list",
+            (["23000", "23154"],),
+            "/observations/latest-list/atm/surf_air",
+            [
+                ("bom_stn_num", "23000"),
+                ("bom_stn_num", "23154"),
+                ("include_qc_results", "false"),
+            ],
+            {"obs_list": [{"stn": {"identity": {"bom_stn_num": 23000}}}]},
+        ),
+    ],
+    ids=["tides", "recent", "extremes", "station-list"],
+)
+@pytest.mark.asyncio
+async def test_additional_weather_endpoints_return_raw_responses(
+    method, args, path, params, payload
+):
+    session = Session(Response(payload))
+
+    result = await getattr(NewApiClient(session), method)(*args)
+
+    assert result == payload
+    assert session.calls == [
+        {
+            "url": API_BASE + path,
+            "params": params,
+            "headers": {"User-Agent": "MakeThisAPIOpenSource/1.0.0"},
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_forecast_texts_supports_multiple_areas_without_mapping_response():
+    payload = {
+        "fcst": {
+            "daily": [
+                {
+                    "terr": {"surf_land": {"fire_danger": {"rating": "Extreme"}}},
+                    "ocn": {"surf_water": {"sea_height_summary": "Below 0.5 metres"}},
+                }
+            ]
+        }
+    }
+    session = Session(Response(payload))
+
+    result = await NewApiClient(session).forecast_texts(
+        ["NSW_PW005", "NSW_FW004", "NSW_MW009"], "Australia/Sydney"
+    )
+
+    assert result == payload
+    assert session.calls[0]["params"] == [
+        ("aac", "NSW_PW005"),
+        ("aac", "NSW_FW004"),
+        ("aac", "NSW_MW009"),
+        ("timezone", "Australia/Sydney"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("longitude", "latitude", "expected"),
+    [
+        (151.2048, -33.8593, "151.20,-33.85"),
+        (-33.8593, 151.2099, "-33.85,151.20"),
+        (1.15, -1.15, "1.15,-1.15"),
+        (0.009, -0.009, "0.00,-0.00"),
+    ],
+    ids=["sydney", "opposite-signs", "exact-boundary", "near-zero"],
+)
+async def test_warning_coordinates_truncate_toward_zero(longitude, latitude, expected):
+    session = Session()
+
+    await NewApiClient(session).warnings(longitude, latitude)
+
+    assert session.calls[0]["params"] == {
+        "area_type": "coordinate",
+        "area_code": expected,
+    }
+
+
+@pytest.mark.asyncio
+async def test_additional_weather_endpoint_propagates_http_errors():
+    session = Session(Response({"error": "unavailable"}, status=503))
+
+    with pytest.raises(BoMApiError) as error:
+        await NewApiClient(session).tidal_forecasts("SA_TP017")
+
+    assert error.value.status == 503
+    assert error.value.url == API_BASE + "/forecasts/tidal/SA_TP017"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("forecast_texts", ([], "Australia/Sydney")),
+        ("latest_observations_list", ([],)),
+        ("latest_observations_list", ("23000",)),
+    ],
+    ids=["no-area-codes", "no-station-ids", "station-string-not-list"],
+)
+async def test_batch_endpoints_reject_missing_or_invalid_lists(method, args):
+    session = Session()
+
+    with pytest.raises(ValueError):
+        await getattr(NewApiClient(session), method)(*args)
+
+    assert session.calls == []
+
+
+def test_place_mapper_builds_legacy_location_data():
+    result = NewApiPayloadMapper.place_to_location(
+        {
+            "place": {
+                "id": "p1",
+                "name": "Darwin",
+                "state": {"abbrev": "NT"},
+                "timezone": "Australia/Darwin",
+                "coordinate": {"latitude": -12.46, "longitude": 130.84},
+            }
+        }
+    )
+
+    assert result["data"] == {
+        "id": "p1",
+        "name": "Darwin",
+        "state": "NT",
+        "timezone": "Australia/Darwin",
+        "latitude": -12.46,
+        "longitude": 130.84,
+    }
+    assert "response_timestamp" in result["metadata"]
+
+
+def test_observation_mapper_converts_units_and_uses_station_fallbacks():
+    result = NewApiPayloadMapper.observations_to_legacy(
+        {
+            "place": {
+                "location_hierarchy": {
+                    "nearest": {"id": 14015, "name": "Darwin Airport", "distance": 3}
+                }
+            }
+        },
+        {
+            "obs": {
+                "datetime_utc": "2026-07-21T11:00:00Z",
+                "temp": {
+                    "dry_bulb_1min_cel": 22.6,
+                    "apparent_1min_cel": 25.25,
+                    "rel_hum_percent": 80,
+                },
+                "wind": {"speed_10m_mps": 2, "gust_speed_10m_max_mps": 4},
+                "precip": {"since_0900lct_total_mm": 1.2},
+            },
+            "stn": {"identity": {}},
+        },
+    )
+
+    assert result["data"]["temp"] == 23
+    assert result["data"]["temp_feels_like"] == 25.2
+    assert result["data"]["wind"] == {
+        "speed_kilometre": 7,
+        "speed_knot": 4,
+        "direction": None,
+    }
+    assert result["data"]["gust"] == {
+        "speed_kilometre": 14,
+        "speed_knot": 8,
+    }
+    assert result["data"]["station"] == {
+        "bom_id": "14015",
+        "name": "Darwin Airport",
+        "distance": 3,
+    }
+    assert result["data"]["rain_since_9am"] == 1.2
+
+
+def test_warning_mapper_preserves_warnings_and_handles_empty_list():
+    warnings = [{"id": "warning-1"}]
+
+    assert NewApiPayloadMapper.warnings_to_legacy({"warnings": warnings})["data"] == [
+        {"id": "warning-1"}
+    ]
+    assert NewApiPayloadMapper.warnings_to_legacy({})["data"] == []
+
+
+def test_forecast_mapper_combines_grid_astro_and_text_payloads():
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        {
+            "meta": {"issue_time_utc": "2026-07-21T10:33:26Z"},
+            "fcst": {
+                "daily": [
+                    {
+                        "date_utc": "2026-07-22",
+                        "atm": {
+                            "surf_air": {
+                                "temp_max_cel": 30.5,
+                                "temp_min_cel": 21.2,
+                                "weather": {"icon_code": 1},
+                                "precip": {
+                                    "exceeding_75percentchance_total_mm": 1.8,
+                                    "exceeding_25percentchance_total_mm": 4.2,
+                                    "any_probability_percent": 60,
+                                },
+                                "radiation": {"uv_clear_sky_max_code": 7.4},
+                            }
+                        },
+                    }
+                ]
+            },
+        },
+        {
+            "meta": {"issue_time_utc": "2026-07-21T10:33:26Z"},
+            "fcst": [
+                {
+                    "1hourly": [
+                        {
+                            "time_utc": "2026-07-22T00:00:00Z",
+                            "atm": {
+                                "surf_air": {
+                                    "temp_cel": 22.25,
+                                    "wind": {
+                                        "speed_10m_avg_mps": 3,
+                                        "dirn_10m_deg_t": 225,
+                                    },
+                                }
+                            },
+                        }
+                    ]
+                }
+            ],
+        },
+        {
+            "fcst": [
+                {
+                    "3hourly": [
+                        {
+                            "start_time_utc": "2026-07-22T00:00:00Z",
+                            "end_time_utc": "2026-07-22T03:00:00Z",
+                            "atm": {
+                                "surf_air": {
+                                    "weather": {"icon_code": 12},
+                                    "precip": {
+                                        "exceeding_75percentchance_total_mm": 1.2,
+                                        "exceeding_25percentchance_total_mm": 5.1,
+                                        "precip_any_probability_percent": 50,
+                                    },
+                                }
+                            },
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "fcst": {
+                "daily": [
+                    {
+                        "date_utc": "2026-07-22",
+                        "astro": {
+                            "sunrise_utc": "2026-07-21T21:00:00Z",
+                            "sunset_utc": "2026-07-22T08:00:00Z",
+                        },
+                    }
+                ]
+            }
+        },
+        {
+            "fcst": {
+                "daily": [
+                    {
+                        "date_utc": "2026-07-22",
+                        "atm": {
+                            "surf_air": {
+                                "weather": {
+                                    "precis_text": "Fine",
+                                    "locality_text": "Sunny in Darwin",
+                                }
+                            }
+                        },
+                    }
+                ]
+            }
+        },
+        None,
+    )
+
+    daily = result["daily_forecasts_data"]
+    assert daily["metadata"]["issue_time"] == "2026-07-21T10:33:26Z"
+    assert daily["data"][0]["temp_max"] == 30
+    assert daily["data"][0]["icon_descriptor"] == "sunny"
+    assert daily["data"][0]["uv_category"] == "high"
+    assert daily["data"][0]["rain_amount_min"] == 1
+    assert daily["data"][0]["rain_amount_max"] == 4
+    assert daily["data"][0]["short_text"] == "Fine"
+    assert daily["data"][0]["extended_text"] == "Sunny in Darwin"
+    assert daily["data"][0]["astronomical_sunrise_time"] == "2026-07-21T21:00:00Z"
+
+    hourly = result["hourly_forecasts_data"]
+    assert hourly["metadata"]["issue_time"] == "2026-07-21T10:33:26Z"
+    assert hourly["data"][0]["temp"] == 22.2
+    assert hourly["data"][0]["icon_descriptor"] == "rain"
+    assert hourly["data"][0]["rain_chance"] == 50
+    assert hourly["data"][0]["wind_direction"] == "SW"
+    assert hourly["data"][0]["wind_speed_kilometre"] == 11
+
+
+def test_forecast_mapper_returns_empty_results_when_no_forecasts_are_available():
+    result = NewApiPayloadMapper.forecasts_to_legacy(None, None, None, None, None)
+
+    assert result == {
+        "daily_forecasts_data": None,
+        "hourly_forecasts_data": None,
+    }
+
+
+def test_forecast_mapper_handles_missing_hourly_buckets_and_null_values():
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        None,
+        {
+            "fcst": [
+                {
+                    "1hourly": [
+                        {
+                            "time_utc": "2026-07-22T00:00:00Z",
+                            "atm": {"surf_air": {"temp_cel": None}},
+                        }
+                    ]
+                }
+            ]
+        },
+        None,
+        None,
+        None,
+    )
+
+    assert result["daily_forecasts_data"] is None
+    assert result["hourly_forecasts_data"]["data"] == [
+        {
+            "time": "2026-07-22T00:00:00Z",
+            "temp": None,
+            "icon_descriptor": "cloudy",
+            "mdi_icon": "mdi:weather-cloudy",
+            "rain_amount_min": None,
+            "rain_amount_max": None,
+            "rain_amount_range": None,
+            "rain_chance": None,
+            "wind_direction": None,
+            "wind_speed_kilometre": None,
+            "wind_gust_speed_kilometre": None,
+            "relative_humidity": None,
+            "uv": None,
+            "is_night": False,
+        }
+    ]
+
+
+def test_forecast_mapper_ignores_buckets_missing_time_boundaries():
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        None,
+        {
+            "fcst": [
+                {
+                    "1hourly": [
+                        {
+                            "time_utc": "2026-07-22T00:00:00Z",
+                            "atm": {"surf_air": {}},
+                        }
+                    ]
+                }
+            ]
+        },
+        {"fcst": [{"3hourly": [{"start_time_utc": None}]}]},
+        None,
+        None,
+    )
+
+    assert result["hourly_forecasts_data"]["data"][0]["icon_descriptor"] == "cloudy"
