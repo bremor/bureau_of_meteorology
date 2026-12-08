@@ -209,6 +209,4 @@ class BomDataUpdateCoordinator(DataUpdateCoordinator):
 
             if not entities:
                 _LOGGER.debug("Removing orphaned device: %s", device_entry.name)
-                device_registry.async_update_device(
-                    device_entry.id, remove_config_entry_id=self.config_entry.entry_id
-                )
+                device_registry.async_remove_device(device_entry.id)
