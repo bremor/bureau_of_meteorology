@@ -94,22 +94,35 @@ class NewApiCollector:
     @staticmethod
     def _area_codes(place: dict[str, Any]) -> tuple[list[str], str | None]:
         hierarchy = place.get("location_hierarchy") or {}
-        area_codes = []
+        area_codes: list[str] = []
+        for field in (
+            "region",
+            "public_district",
+            "coast",
+            "marine_coast",
+            "fire_district",
+            "metropolitan",
+            "locality_fcst",
+            "precis_fcst",
+        ):
+            areas = hierarchy.get(field)
+            if isinstance(areas, dict):
+                areas = [areas]
+            if not isinstance(areas, list):
+                continue
+            for area in areas:
+                code = area.get("aac") if isinstance(area, dict) else None
+                if isinstance(code, str):
+                    code = code.strip()
+                    if code and code not in area_codes:
+                        area_codes.append(code)
 
-        def collect(value: Any) -> None:
-            if isinstance(value, dict):
-                code = value.get("aac")
-                if isinstance(code, str) and code not in area_codes:
-                    area_codes.append(code)
-                for nested in value.values():
-                    collect(nested)
-            elif isinstance(value, list):
-                for nested in value:
-                    collect(nested)
-
-        collect(hierarchy)
         precis_area = hierarchy.get("precis_fcst")
         precis_code = precis_area.get("aac") if isinstance(precis_area, dict) else None
+        if isinstance(precis_code, str):
+            precis_code = precis_code.strip() or None
+        else:
+            precis_code = None
         return area_codes, precis_code
 
     async def _request_forecasts(

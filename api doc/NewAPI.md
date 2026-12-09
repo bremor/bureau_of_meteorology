@@ -137,6 +137,10 @@ example `?aac=NSW_PW005&aac=NSW_FW004&aac=NSW_MW009&timezone=Australia%2FSydney`
 Depending on the requested areas, its raw response can include fire danger,
 UV advice, and coastal wind and sea conditions. The integration maps fire
 danger when present, but does not expose every text field as a sensor.
+The collector selects nonempty codes from forecast-related place hierarchy
+fields (region, public district, coast, marine coast, fire district,
+metropolitan, locality forecast, and precis forecast). Codes for unrelated
+services, such as flood watches and tides, are not valid text forecast inputs.
 
 Example values for Darwin City:
 

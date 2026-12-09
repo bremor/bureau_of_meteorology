@@ -14,6 +14,7 @@ if str(ROOT) not in sys.path:
 
 from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     PLACE_AUTOCOMPLETE_FILTER,
+    BoMApiError,
     NewApiClient,
 )
 from custom_components.bureau_of_meteorology.PyBoM.new_collector import (
@@ -212,6 +213,83 @@ async def test_new_collector_loads_and_maps_all_active_data():
     assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
     assert collector.warnings_data["data"] == [{"id": "warning-1"}]
     assert state["temp"] == 24
+
+
+@pytest.mark.asyncio
+async def test_forecast_texts_excludes_unrelated_area_codes():
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"].update(
+        {
+            "region": [{"aac": "NT_FA001"}],
+            "public_district": {"aac": "NT_PW001"},
+            "coast": {"aac": "NT_MW007"},
+            "marine_coast": {"aac": "NT_MW007"},
+            "fire_district": {"aac": "NT_FW001"},
+            "locality_fcst": {"aac": "NT_PT001"},
+            "flood_watch_area": [{"aac": "NT_FL008"}],
+            "tidal_location": {"aac": "NT_TP001"},
+            "coast_warn": [{"aac": ""}],
+            "country": {"aac": "AUS_CO001"},
+        }
+    )
+    client.place_details = AsyncMock(return_value=details)
+    client.forecast_texts = AsyncMock(return_value={"fcst": {"daily": []}})
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    client.forecast_texts.assert_awaited_once_with(
+        [
+            "NT_FA001",
+            "NT_PW001",
+            "NT_MW007",
+            "NT_FW001",
+            "NT_ME001",
+            "NT_PT001",
+        ],
+        "Australia/Darwin",
+    )
+    assert collector.last_update_success is True
+
+
+@pytest.mark.asyncio
+async def test_forecast_texts_skipped_without_usable_forecast_codes():
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"] = {
+        "nearest": {"id": 14015},
+        "locality_fcst": {"aac": ""},
+        "precis_fcst": {"aac": ""},
+        "flood_watch_area": [{"aac": "NT_FL008"}],
+    }
+    client.place_details = AsyncMock(return_value=details)
+    client.forecast_texts = AsyncMock(return_value={"fcst": {"daily": []}})
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    client.forecast_texts.assert_not_awaited()
+    assert collector.last_update_success is True
+
+
+@pytest.mark.asyncio
+async def test_failed_forecast_text_refresh_marks_update_failed(monkeypatch):
+    client = FakeApiClient()
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    cached_daily = copy.deepcopy(collector.daily_forecasts_data)
+    client.forecast_texts = AsyncMock(side_effect=BoMApiError(422, "forecast_texts"))
+    collector._last_update = 0
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector.daily_forecasts_data == cached_daily
 
 
 @pytest.mark.asyncio
