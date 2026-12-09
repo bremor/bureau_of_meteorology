@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 from collections.abc import Sequence
+from datetime import UTC, date, datetime
 from decimal import ROUND_DOWN, Decimal
 from typing import ClassVar
 from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aiohttp
 
@@ -21,6 +24,76 @@ PLACE_AUTOCOMPLETE_FILTER = (
     "match_coastal_status:true"
 )
 DEFAULT_HEADERS = {"User-Agent": "MakeThisAPIOpenSource/1.0.0"}
+_LOGGER = logging.getLogger(__name__)
+
+
+def _parse_utc_timestamp(value):
+    """Parse an offset-aware timestamp for comparison as a UTC instant."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def _astronomy_by_local_date(hourly_payload, astro_payload, astro_items):
+    """Index complete astronomical data by local date."""
+    hourly_timezone = (hourly_payload.get("meta") or {}).get("local_timezone")
+    astro_timezone = ((astro_payload or {}).get("meta") or {}).get("local_timezone")
+    if hourly_timezone and astro_timezone and hourly_timezone != astro_timezone:
+        _LOGGER.warning("Hourly and astronomical forecast timezones do not match")
+        return None, {}
+    timezone_name = hourly_timezone or astro_timezone
+    if not isinstance(timezone_name, str) or not timezone_name:
+        _LOGGER.warning("Forecast timezone is missing; hourly day/night is unknown")
+        return None, {}
+    try:
+        local_timezone = ZoneInfo(timezone_name)
+    except (ValueError, ZoneInfoNotFoundError):
+        _LOGGER.warning(
+            "Invalid forecast timezone %r; hourly day/night is unknown", timezone_name
+        )
+        return None, {}
+
+    astronomy = {}
+    for item in astro_items:
+        date_value = item.get("date_utc")
+        day_start = _parse_utc_timestamp(date_value)
+        if day_start is not None:
+            local_date = day_start.astimezone(local_timezone).date()
+        else:
+            try:
+                local_date = date.fromisoformat(date_value)
+            except (TypeError, ValueError):
+                _LOGGER.warning("Invalid astronomical forecast date %r", date_value)
+                continue
+        if local_date in astronomy:
+            _LOGGER.warning(
+                "Duplicate astronomical forecast for local date %s", local_date
+            )
+            astronomy[local_date] = None
+            continue
+        astro = item.get("astro") or {}
+        sunrise = _parse_utc_timestamp(astro.get("sunrise_utc"))
+        sunset = _parse_utc_timestamp(astro.get("sunset_utc"))
+        if (
+            sunrise is None
+            or sunset is None
+            or sunrise >= sunset
+            or sunrise.astimezone(local_timezone).date() != local_date
+            or sunset.astimezone(local_timezone).date() != local_date
+        ):
+            _LOGGER.warning(
+                "Incomplete or invalid astronomy for local date %s", local_date
+            )
+            astronomy[local_date] = None
+        else:
+            astronomy[local_date] = (sunrise, sunset)
+    return local_timezone, astronomy
 
 
 class BoMApiError(RuntimeError):
@@ -403,12 +476,27 @@ class NewApiPayloadMapper:
         precis_text_payload=None,
     ):
         """Convert forecast, astro, and text payloads to PyBoM structures."""
-        result = {"daily_forecasts_data": None, "hourly_forecasts_data": None}
         daily_items = (daily_payload or {}).get("fcst", {}).get("daily", [])
         astro_items = (astro_payload or {}).get("fcst", {}).get("daily", [])
         text_items = (text_payload or {}).get("fcst", {}).get("daily", [])
         precis_items = (precis_text_payload or {}).get("fcst", {}).get("daily", [])
 
+        daily_forecasts_data = cls._daily_forecasts_to_legacy(
+            daily_payload, daily_items, astro_items, text_items, precis_items
+        )
+        hourly_forecasts_data = cls._hourly_forecasts_to_legacy(
+            hourly_payload, three_hourly_payload, astro_payload, astro_items
+        )
+        return {
+            "daily_forecasts_data": daily_forecasts_data,
+            "hourly_forecasts_data": hourly_forecasts_data,
+        }
+
+    @classmethod
+    def _daily_forecasts_to_legacy(
+        cls, daily_payload, daily_items, astro_items, text_items, precis_items
+    ):
+        daily_forecasts_data = None
         if daily_items:
             astro_by_date = {
                 item.get("date_utc"): item.get("astro", {}) for item in astro_items
@@ -480,16 +568,26 @@ class NewApiPayloadMapper:
                 converted_daily.append(converted)
 
             metadata = daily_payload.get("meta") or {}
-            result["daily_forecasts_data"] = {
+            daily_forecasts_data = {
                 "metadata": {
                     "response_timestamp": metadata.get("issue_time_utc"),
                     "issue_time": metadata.get("issue_time_utc"),
                 },
                 "data": converted_daily,
             }
+        return daily_forecasts_data
 
+    @classmethod
+    def _hourly_forecasts_to_legacy(
+        cls, hourly_payload, three_hourly_payload, astro_payload, astro_items
+    ):
+        hourly_forecasts_data = None
         hourly_items = (hourly_payload or {}).get("fcst", [])
         if hourly_items:
+            local_timezone, astronomy = _astronomy_by_local_date(
+                hourly_payload, astro_payload, astro_items
+            )
+            missing_astronomy_dates = set()
             three_hourly_buckets = [
                 bucket
                 for day in (three_hourly_payload or {}).get("fcst", [])
@@ -500,6 +598,26 @@ class NewApiPayloadMapper:
                 for item in day.get("1hourly", []):
                     surf_air = item.get("atm", {}).get("surf_air", {})
                     time_utc = item.get("time_utc")
+                    is_night = None
+                    if local_timezone is not None:
+                        hour = _parse_utc_timestamp(time_utc)
+                        if hour is None:
+                            _LOGGER.warning("Invalid hourly forecast time %r", time_utc)
+                        else:
+                            local_date = hour.astimezone(local_timezone).date()
+                            solar_times = astronomy.get(local_date)
+                            if solar_times is not None:
+                                sunrise, sunset = solar_times
+                                is_night = hour < sunrise or hour >= sunset
+                            elif (
+                                local_date not in astronomy
+                                and local_date not in missing_astronomy_dates
+                            ):
+                                _LOGGER.warning(
+                                    "No astronomical forecast for local date %s",
+                                    local_date,
+                                )
+                                missing_astronomy_dates.add(local_date)
                     bucket = None
                     if time_utc is not None:
                         bucket = next(
@@ -562,12 +680,12 @@ class NewApiPayloadMapper:
                             "uv": surf_air.get("radiation", {}).get(
                                 "uv_clear_sky_code"
                             ),
-                            "is_night": False,
+                            "is_night": is_night,
                         }
                     )
 
             metadata = hourly_payload.get("meta") or {}
-            result["hourly_forecasts_data"] = {
+            hourly_forecasts_data = {
                 "metadata": {
                     "response_timestamp": metadata.get("issue_time_utc"),
                     "issue_time": metadata.get("issue_time_utc"),
@@ -575,4 +693,4 @@ class NewApiPayloadMapper:
                 "data": converted_hourly,
             }
 
-        return result
+        return hourly_forecasts_data

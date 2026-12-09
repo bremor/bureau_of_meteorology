@@ -514,6 +514,127 @@ def test_forecast_mapper_returns_empty_results_when_no_forecasts_are_available()
     }
 
 
+def test_forecast_mapper_preserves_first_day_labels_and_precis_text_precedence():
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {
+                        "surf_air": {
+                            "temp_max_cel": 30,
+                            "temp_min_cel": 20,
+                        }
+                    },
+                },
+                {
+                    "date_utc": "2026-07-23",
+                    "atm": {
+                        "surf_air": {
+                            "temp_max_cel": 29,
+                            "temp_min_cel": 19,
+                        }
+                    },
+                },
+            ]
+        }
+    }
+    texts = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {
+                        "surf_air": {
+                            "weather": {
+                                "precis_text": "Fallback",
+                                "locality_text": "Details",
+                            }
+                        }
+                    },
+                },
+                {
+                    "date_utc": "2026-07-23",
+                    "atm": {
+                        "surf_air": {
+                            "weather": {
+                                "precis_text": "Second day",
+                            }
+                        }
+                    },
+                },
+            ]
+        }
+    }
+    precis = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {"surf_air": {"weather": {"precis_text": "Preferred"}}},
+                }
+            ]
+        }
+    }
+
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        daily, None, None, None, texts, precis
+    )
+
+    assert result["hourly_forecasts_data"] is None
+    first, second = result["daily_forecasts_data"]["data"]
+    assert (first["short_text"], first["extended_text"]) == ("Preferred", "Details")
+    assert (first["now_now_label"], first["now_temp_now"]) == ("Max", 30)
+    assert (first["now_later_label"], first["now_temp_later"]) == ("Overnight Min", 20)
+    assert second["short_text"] == "Second day"
+    assert (second["now_now_label"], second["now_temp_now"]) == (None, None)
+    assert (second["now_later_label"], second["now_temp_later"]) == (None, None)
+
+
+def test_forecast_mapper_uses_half_open_three_hour_bucket_boundaries():
+    hourly = {
+        "fcst": [
+            {
+                "1hourly": [
+                    {"time_utc": "2026-07-22T02:59:59Z"},
+                    {"time_utc": "2026-07-22T03:00:00Z"},
+                    {"time_utc": "2026-07-22T06:00:00Z"},
+                ]
+            }
+        ]
+    }
+    three_hourly = {
+        "fcst": [
+            {
+                "3hourly": [
+                    {
+                        "start_time_utc": "2026-07-22T00:00:00Z",
+                        "end_time_utc": "2026-07-22T03:00:00Z",
+                        "atm": {"surf_air": {"weather": {"icon_code": 12}}},
+                    },
+                    {
+                        "start_time_utc": "2026-07-22T03:00:00Z",
+                        "end_time_utc": "2026-07-22T06:00:00Z",
+                        "atm": {"surf_air": {"weather": {"icon_code": 1}}},
+                    },
+                ]
+            }
+        ]
+    }
+
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        None, hourly, three_hourly, None, None
+    )
+
+    assert [
+        row["icon_descriptor"] for row in result["hourly_forecasts_data"]["data"]
+    ] == [
+        "rain",
+        "sunny",
+        "cloudy",
+    ]
+
+
 def test_forecast_mapper_handles_missing_hourly_buckets_and_null_values():
     result = NewApiPayloadMapper.forecasts_to_legacy(
         None,
@@ -550,9 +671,198 @@ def test_forecast_mapper_handles_missing_hourly_buckets_and_null_values():
             "wind_gust_speed_kilometre": None,
             "relative_humidity": None,
             "uv": None,
-            "is_night": False,
+            "is_night": None,
         }
     ]
+
+
+def test_forecast_mapper_classifies_hourly_sun_boundaries_across_local_dates_and_dst():
+    hourly = {
+        "meta": {"local_timezone": "Australia/Melbourne"},
+        "fcst": [
+            {
+                "1hourly": [
+                    {"time_utc": stamp}
+                    for stamp in (
+                        "2026-10-02T19:59:59Z",
+                        "2026-10-02T20:00:00Z",
+                        "2026-10-03T06:00:00+10:00",
+                        "2026-10-03T07:59:59Z",
+                        "2026-10-03T08:00:00Z",
+                        "2026-10-03T14:30:00Z",
+                        "2026-10-03T19:00:00Z",
+                        "2026-10-04T08:00:00Z",
+                    )
+                ]
+            }
+        ],
+    }
+    astronomy = {
+        "meta": {"local_timezone": "Australia/Melbourne"},
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-10-02T14:00:00Z",
+                    "astro": {
+                        "sunrise_utc": "2026-10-02T20:00:00Z",
+                        "sunset_utc": "2026-10-03T08:00:00Z",
+                    },
+                },
+                {
+                    "date_utc": "2026-10-03T14:00:00Z",
+                    "astro": {
+                        "sunrise_utc": "2026-10-03T19:00:00Z",
+                        "sunset_utc": "2026-10-04T08:00:00Z",
+                    },
+                },
+            ]
+        },
+    }
+
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        None, hourly, None, astronomy, None
+    )
+
+    assert [row["is_night"] for row in result["hourly_forecasts_data"]["data"]] == [
+        True,
+        False,
+        False,
+        False,
+        True,
+        True,
+        False,
+        True,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("hourly_timezone", "astro_timezone", "astro", "hour", "log_message"),
+    [
+        (None, None, {}, "2026-07-22T00:00:00Z", "timezone is missing"),
+        ("invalid/zone", None, {}, "2026-07-22T00:00:00Z", "Invalid forecast timezone"),
+        (
+            "Australia/Darwin",
+            "Australia/Perth",
+            {},
+            "2026-07-22T00:00:00Z",
+            "timezones do not match",
+        ),
+        (
+            "Australia/Darwin",
+            None,
+            {},
+            "2026-07-22T00:00:00Z",
+            "Incomplete or invalid astronomy",
+        ),
+        (
+            "Australia/Darwin",
+            None,
+            {"sunrise_utc": "2026-07-21T21:00:00Z", "sunset_utc": "bad"},
+            "2026-07-22T00:00:00Z",
+            "Incomplete or invalid astronomy",
+        ),
+        (
+            "Australia/Darwin",
+            None,
+            {
+                "sunrise_utc": "2026-07-22T08:00:00Z",
+                "sunset_utc": "2026-07-21T21:00:00Z",
+            },
+            "2026-07-22T00:00:00Z",
+            "Incomplete or invalid astronomy",
+        ),
+        (
+            "Australia/Darwin",
+            None,
+            {
+                "sunrise_utc": "2026-07-21T21:00:00Z",
+                "sunset_utc": "2026-07-22T08:00:00Z",
+            },
+            "2026-07-22T00:00:00",
+            "Invalid hourly forecast time",
+        ),
+        (
+            "Australia/Darwin",
+            None,
+            {
+                "sunrise_utc": "2026-07-21T21:00:00Z",
+                "sunset_utc": "2026-07-22T08:00:00Z",
+            },
+            "2026-07-23T00:00:00Z",
+            "No astronomical forecast",
+        ),
+    ],
+)
+def test_forecast_mapper_leaves_day_night_unknown_when_data_is_unusable(
+    hourly_timezone, astro_timezone, astro, hour, log_message, caplog
+):
+    hourly = {
+        "meta": {"local_timezone": hourly_timezone},
+        "fcst": [{"1hourly": [{"time_utc": hour}]}],
+    }
+    astronomy = {
+        "meta": {"local_timezone": astro_timezone},
+        "fcst": {"daily": [{"date_utc": "2026-07-22", "astro": astro}]},
+    }
+
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        None, hourly, None, astronomy, None
+    )
+
+    assert result["hourly_forecasts_data"]["data"][0]["is_night"] is None
+    assert log_message in caplog.text
+
+
+def test_forecast_mapper_uses_astronomy_timezone_when_hourly_timezone_is_absent():
+    hourly = {"fcst": [{"1hourly": [{"time_utc": "2026-07-22T00:00:00Z"}]}]}
+    astronomy = {
+        "meta": {"local_timezone": "Australia/Darwin"},
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "astro": {
+                        "sunrise_utc": "2026-07-21T21:00:00Z",
+                        "sunset_utc": "2026-07-22T08:00:00Z",
+                    },
+                }
+            ]
+        },
+    }
+
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        None, hourly, None, astronomy, None
+    )
+
+    assert result["hourly_forecasts_data"]["data"][0]["is_night"] is False
+
+
+def test_forecast_mapper_rejects_duplicate_astronomy_for_the_same_local_date(caplog):
+    hourly = {
+        "meta": {"local_timezone": "Australia/Darwin"},
+        "fcst": [{"1hourly": [{"time_utc": "2026-07-22T00:00:00Z"}]}],
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "astro": {
+                        "sunrise_utc": "2026-07-21T21:00:00Z",
+                        "sunset_utc": "2026-07-22T08:00:00Z",
+                    },
+                }
+            ]
+            * 2
+        }
+    }
+
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        None, hourly, None, astronomy, None
+    )
+
+    assert result["hourly_forecasts_data"]["data"][0]["is_night"] is None
+    assert "Duplicate astronomical forecast" in caplog.text
 
 
 def test_forecast_mapper_ignores_buckets_missing_time_boundaries():

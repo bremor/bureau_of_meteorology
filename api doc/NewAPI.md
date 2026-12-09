@@ -393,6 +393,13 @@ responses. Separate helpers can convert some place, forecast, observation and
 warning payloads to legacy-shaped data. No integration flow currently calls
 the new client or selects between the new and legacy APIs.
 
+For hourly forecasts, the adapter derives day or night from the forecast's
+local timezone and that local day's astronomical sunrise and sunset. If those
+inputs are unavailable or invalid, `is_night` is `null`. Before integrating
+these mapped forecasts with the legacy collector, the integration must account
+for their flattened rain fields and the collector's treatment of unknown
+day/night values as daytime.
+
 ## Current legacy geohash API
 
 The integration currently fetches its data directly from the legacy geohash
