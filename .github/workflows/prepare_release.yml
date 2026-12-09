@@ -11,13 +11,17 @@ on:
           - main
           - v2
       version:
-        description: "Integration version to release, without the v prefix"
-        required: true
+        description: "Stable version without v (main only; v2 uses its draft)"
+        required: false
         type: string
 
 permissions:
   contents: write
   pull-requests: write
+
+concurrency:
+  group: release-publication
+  cancel-in-progress: false
 
 jobs:
   prepare:
@@ -35,12 +39,23 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Validate version
+      - name: Resolve and validate version
+        id: version
         env:
-          VERSION: ${{ inputs.version }}
+          REQUESTED_VERSION: ${{ inputs.version }}
           BRANCH: ${{ inputs.branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$BRANCH" == "v2" ]]; then
+            if [[ -n "$REQUESTED_VERSION" ]]; then
+              echo "Do not specify a version for v2; the draft determines it."
+              exit 1
+            fi
+            VERSION=$(python scripts/release.py draft-version v2)
+          else
+            VERSION="$REQUESTED_VERSION"
+          fi
           python scripts/release.py check "$BRANCH" "$VERSION"
           tag=$(git ls-remote origin "refs/tags/v${VERSION}")
           if [[ -n "$tag" ]]; then
@@ -52,6 +67,7 @@ jobs:
             echo "Release branch release/v${VERSION} already exists"
             exit 1
           fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Checkout release branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,7 +76,7 @@ jobs:
           fetch-depth: 0
       - name: Update manifest version
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           jq --arg version "$VERSION" '.version = $version' \
             custom_components/bureau_of_meteorology/manifest.json > manifest.json.tmp
@@ -69,7 +85,7 @@ jobs:
       - name: Create release branch and pull request
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
           BASE_BRANCH: ${{ inputs.branch }}
         run: |
           branch="release/v${VERSION}"
