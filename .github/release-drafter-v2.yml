@@ -1,0 +1,6 @@
+_extends: release-drafter.yml
+commitish: v2
+filter-by-commitish: true
+filter-by-range: '>=2.0.0 <2.0.1'
+prerelease: true
+prerelease-identifier: 'alpha'

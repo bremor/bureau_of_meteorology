@@ -1,12 +1,70 @@
 import json
+import re
 from itertools import chain, repeat
+from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts import release
 
 SHA = "a" * 40
 OTHER_SHA = "b" * 40
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_release_drafter_separates_main_and_v2_drafts():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/release_drafter.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    main = yaml.safe_load((ROOT / ".github/release-drafter.yml").read_text())
+    v2 = yaml.safe_load((ROOT / ".github/release-drafter-v2.yml").read_text())
+    steps = workflow["jobs"]["update_release_draft"]["steps"]
+
+    assert workflow["on"]["push"]["branches"] == ["main", "v2"]
+    assert main["commitish"] == "main" and main["filter-by-commitish"] is True
+    assert v2["_extends"] == "release-drafter.yml"
+    assert v2["commitish"] == "v2" and v2["filter-by-commitish"] is True
+    assert v2["filter-by-range"] == ">=2.0.0 <2.0.1"
+    assert v2["prerelease"] is True
+    assert re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*", v2["prerelease-identifier"])
+    stable = next(step for step in steps if step.get("name") == "Update stable draft")
+    prerelease = next(
+        step for step in steps if step.get("name") == "Update v2 prerelease draft"
+    )
+    assert "refs/heads/main" in stable["if"]
+    assert "refs/heads/v2" in prerelease["if"]
+    assert prerelease["with"]["config-name"] == (
+        "release-drafter-v2.yml@${{ github.sha }}"
+    )
+    assert prerelease["with"]["version"] == "${{ steps.version.outputs.version }}"
+    assert workflow["concurrency"]["group"] == "release-publication"
+
+
+def test_prepare_workflow_uses_draft_version_for_v2():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/prepare_release.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+    steps = workflow["jobs"]["prepare"]["steps"]
+    resolver = next(step for step in steps if step.get("id") == "version")
+    manifest = next(
+        step for step in steps if step.get("name") == "Update manifest version"
+    )
+    create_pr = next(
+        step
+        for step in steps
+        if step.get("name") == "Create release branch and pull request"
+    )
+
+    assert inputs["version"]["required"] == "false"
+    assert "scripts/release.py draft-version v2" in resolver["run"]
+    assert 'VERSION="$REQUESTED_VERSION"' in resolver["run"]
+    assert manifest["env"]["VERSION"] == "${{ steps.version.outputs.version }}"
+    assert create_pr["env"]["VERSION"] == "${{ steps.version.outputs.version }}"
+    assert workflow["concurrency"]["group"] == "release-publication"
 
 
 @pytest.mark.parametrize(
@@ -76,12 +134,20 @@ def setup_remote(monkeypatch, *, branch="v2", tag_sha=None, releases=(), heads=N
     return calls
 
 
-def draft(tag, *, prerelease, draft=True, release_id=42):
-    return {"id": release_id, "tag_name": tag, "prerelease": prerelease, "draft": draft}
+def draft(tag, *, prerelease, draft=True, release_id=42, target=None):
+    return {
+        "id": release_id,
+        "tag_name": tag,
+        "prerelease": prerelease,
+        "draft": draft,
+        "target_commitish": target or ("v2" if prerelease else "main"),
+    }
 
 
-def test_v2_creates_tag_and_unpublished_prerelease(monkeypatch):
-    calls = setup_remote(monkeypatch)
+def test_v2_tags_existing_unpublished_prerelease_without_changing_notes(monkeypatch):
+    calls = setup_remote(
+        monkeypatch, releases=[draft("v2.0.0-beta.1", prerelease=True)]
+    )
     release.publish("v2", "2.0.0-beta.1", SHA, "owner/repo")
     assert (
         "api",
@@ -95,11 +161,7 @@ def test_v2_creates_tag_and_unpublished_prerelease(monkeypatch):
             f"sha={SHA}",
         ),
     ) in calls
-    command = next(args for kind, args in calls if kind == "run")
-    assert command[:4] == ("gh", "release", "create", "v2.0.0-beta.1")
-    assert "--draft" in command
-    assert "--prerelease" in command
-    assert "--verify-tag" in command
+    assert not any(kind == "run" or "PATCH" in args for kind, args in calls)
 
 
 def test_main_publishes_only_matching_stable_draft(monkeypatch):
@@ -126,8 +188,8 @@ def test_v2_retry_keeps_existing_draft(monkeypatch):
         releases=[draft("v2.0.0-beta.1", prerelease=True)],
     )
     release.publish("v2", "2.0.0-beta.1", SHA, "owner/repo")
-    assert len(calls) == 1
-    assert "--slurp" in calls[0][1]
+    assert len(calls) == 3
+    assert all("POST" not in args and "PATCH" not in args for _, args in calls)
 
 
 def test_existing_published_release_is_an_idempotent_noop(monkeypatch):
@@ -141,14 +203,22 @@ def test_existing_published_release_is_an_idempotent_noop(monkeypatch):
 
 
 def test_conflicting_tag_never_writes(monkeypatch):
-    calls = setup_remote(monkeypatch, tag_sha=OTHER_SHA)
+    calls = setup_remote(
+        monkeypatch,
+        tag_sha=OTHER_SHA,
+        releases=[draft("v2.0.0-beta.1", prerelease=True)],
+    )
     with pytest.raises(ValueError, match="different commit"):
         release.publish("v2", "2.0.0-beta.1", SHA, "owner/repo")
     assert len(calls) == 1
 
 
 def test_branch_advancing_during_validation_prevents_tag_creation(monkeypatch):
-    calls = setup_remote(monkeypatch, heads=[SHA, OTHER_SHA])
+    calls = setup_remote(
+        monkeypatch,
+        heads=[SHA, OTHER_SHA],
+        releases=[draft("v2.0.0-beta.1", prerelease=True)],
+    )
     with pytest.raises(ValueError, match="Branch head changed"):
         release.publish("v2", "2.0.0-beta.1", SHA, "owner/repo")
     assert len(calls) == 1
@@ -193,11 +263,156 @@ def test_changed_stable_draft_is_not_published(monkeypatch):
     assert not any("PATCH" in args for _, args in calls)
 
 
-def test_prerelease_draft_without_validated_tag_is_rejected(monkeypatch):
-    calls = setup_remote(
+def test_v2_missing_draft_is_rejected_without_writes(monkeypatch):
+    calls = setup_remote(monkeypatch)
+    with pytest.raises(ValueError, match="No matching Release Drafter draft"):
+        release.publish("v2", "2.0.0-beta.1", SHA, "owner/repo")
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("history", "identifier", "expected"),
+    [
+        ([], "alpha", "2.0.0-alpha.1"),
+        (
+            [draft("v2.0.0-alpha.1", prerelease=True, draft=False)],
+            "alpha",
+            "2.0.0-alpha.2",
+        ),
+        (
+            [
+                draft("v2.0.0-alpha.8", prerelease=True, draft=False),
+                draft("v2.0.0-alpha.2", prerelease=True, draft=False),
+                draft("v2.0.0-beta.1", prerelease=True, draft=False),
+                draft("v2.0.0-alpha.9", prerelease=True),
+                draft("v1.5.1", prerelease=False, draft=False),
+            ],
+            "alpha",
+            "2.0.0-alpha.9",
+        ),
+        (
+            [draft("v2.0.0-alpha.8", prerelease=True, draft=False)],
+            "beta",
+            "2.0.0-beta.1",
+        ),
+    ],
+)
+def test_next_prerelease_uses_published_v2_number_for_configured_identifier(
+    monkeypatch, tmp_path, history, identifier, expected
+):
+    config = tmp_path / "drafter.yml"
+    config.write_text(f"prerelease-identifier: '{identifier}'\n")
+    setup_remote(monkeypatch, releases=history)
+    assert release.next_prerelease("owner/repo", config) == expected
+
+
+def test_next_prerelease_refuses_to_change_tagged_draft(monkeypatch, tmp_path):
+    config = tmp_path / "drafter.yml"
+    config.write_text("prerelease-identifier: 'alpha'\n")
+    setup_remote(
         monkeypatch,
-        releases=[draft("v2.0.0-beta.1", prerelease=True)],
+        tag_sha=SHA,
+        releases=[draft("v2.0.0-alpha.2", prerelease=True)],
+    )
+    with pytest.raises(ValueError, match="Publish the tagged v2 draft"):
+        release.next_prerelease("owner/repo", config)
+
+
+def test_next_prerelease_rejects_existing_unreleased_tag(monkeypatch, tmp_path):
+    config = tmp_path / "drafter.yml"
+    config.write_text("prerelease-identifier: 'alpha'\n")
+    setup_remote(monkeypatch, tag_sha=OTHER_SHA)
+    with pytest.raises(ValueError, match="Tag v2.0.0-alpha.1 already exists"):
+        release.next_prerelease("owner/repo", config)
+
+
+@pytest.mark.parametrize(
+    "config_text",
+    ["", "prerelease-identifier: 'bad.value'\n", "prerelease-identifier: 123\n"],
+)
+def test_next_prerelease_rejects_invalid_identifier(monkeypatch, tmp_path, config_text):
+    config = tmp_path / "drafter.yml"
+    config.write_text(config_text)
+    with pytest.raises(ValueError, match="exactly one valid"):
+        release.next_prerelease("owner/repo", config)
+
+
+def test_prepare_uses_matching_v2_draft_version(monkeypatch):
+    setup_remote(
+        monkeypatch,
+        releases=[
+            draft("v1.5.2", prerelease=False, release_id=43),
+            draft("v2.0.0-alpha.2", prerelease=True),
+        ],
+    )
+    assert release.draft_version("owner/repo") == "2.0.0-alpha.2"
+
+
+@pytest.mark.parametrize(
+    "releases",
+    [
+        [],
+        [draft("v2.0.0-alpha.1", prerelease=True, target="main")],
+        [draft("v2.0.0-alpha.1", prerelease=False, target="v2")],
+        [
+            draft("v2.0.0-alpha.1", prerelease=True),
+            draft("v2.0.0-beta.1", prerelease=True),
+        ],
+        [draft("v2.1.0-alpha.1", prerelease=True)],
+        [draft("v2.0.0-alpha", prerelease=True)],
+    ],
+)
+def test_prepare_rejects_missing_ambiguous_or_invalid_v2_draft(monkeypatch, releases):
+    setup_remote(monkeypatch, releases=releases)
+    with pytest.raises(ValueError):
+        release.draft_version("owner/repo")
+
+
+def test_prepare_rejects_tagged_v2_draft(monkeypatch):
+    setup_remote(
+        monkeypatch,
+        tag_sha=SHA,
+        releases=[draft("v2.0.0-alpha.1", prerelease=True)],
+    )
+    with pytest.raises(ValueError, match="already has a tag"):
+        release.draft_version("owner/repo")
+
+
+def test_v2_changed_draft_is_not_tagged(monkeypatch):
+    calls = setup_remote(
+        monkeypatch, releases=[draft("v2.0.0-beta.1", prerelease=True)]
+    )
+    original_api = release.api
+
+    def api(*args):
+        if args == ("repos/owner/repo/releases/42",):
+            return draft("v2.0.0-beta.2", prerelease=True)
+        return original_api(*args)
+
+    monkeypatch.setattr(release, "api", api)
+    with pytest.raises(ValueError, match="Draft .* changed"):
+        release.publish("v2", "2.0.0-beta.1", SHA, "owner/repo")
+    assert not any("POST" in args or "PATCH" in args for _, args in calls)
+
+
+def test_prepare_refuses_draft_changed_after_listing(monkeypatch):
+    setup_remote(monkeypatch, releases=[draft("v2.0.0-alpha.1", prerelease=True)])
+    original_api = release.api
+
+    def api(*args):
+        if args == ("repos/owner/repo/releases/42",):
+            return draft("v2.0.0-alpha.2", prerelease=True)
+        return original_api(*args)
+
+    monkeypatch.setattr(release, "api", api)
+    with pytest.raises(ValueError, match="changed while preparing"):
+        release.draft_version("owner/repo")
+
+
+def test_published_v2_release_without_tag_is_rejected(monkeypatch):
+    calls = setup_remote(
+        monkeypatch, releases=[draft("v2.0.0-beta.1", prerelease=True, draft=False)]
     )
     with pytest.raises(ValueError, match="without the validated tag"):
         release.publish("v2", "2.0.0-beta.1", SHA, "owner/repo")
-    assert len(calls) == 1
+    assert all("POST" not in args and "PATCH" not in args for _, args in calls)

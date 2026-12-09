@@ -4,16 +4,44 @@ on:
   push:
     branches:
       - main
+      - v2
 
 # Permissions for default token (secrets.GITHUB_TOKEN)
 permissions:
   contents: write
   pull-requests: read
 
+concurrency:
+  group: release-publication
+  cancel-in-progress: false
+
 jobs:
   update_release_draft:
     runs-on: ubuntu-latest
     steps:
-      - uses: release-drafter/release-drafter@v7
+      - name: Checkout v2 release tooling
+        if: ${{ github.ref == 'refs/heads/v2' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve v2 prerelease version
+        if: ${{ github.ref == 'refs/heads/v2' }}
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python scripts/release.py next-prerelease v2 \
+            --config .github/release-drafter-v2.yml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Update stable draft
+        if: ${{ github.ref == 'refs/heads/main' }}
+        uses: release-drafter/release-drafter@v7
         with:
           config-name: release-drafter.yml # the default, loads '.github/release-drafter.yml'
+      - name: Update v2 prerelease draft
+        if: ${{ github.ref == 'refs/heads/v2' }}
+        uses: release-drafter/release-drafter@v7
+        with:
+          config-name: release-drafter-v2.yml@${{ github.sha }}
+          version: ${{ steps.version.outputs.version }}
