@@ -53,7 +53,126 @@ Sample output (trimmed):
 }
 ```
 
-### 2) Resolve canonical place details
+### 2) Resolve a place from coordinates
+
+Endpoint:
+
+- GET /locations/places/search
+
+Typical query parameters used by the website and the location-selection client:
+
+- coordinate: `"130.844,-12.461"`
+- filter: type:place,nearby_type:bom_stn
+- radius: 100000
+- website-sort: true
+
+The coordinate parameter is a quoted comma-separated pair in longitude,
+latitude order, rounded to three decimal places by the website. The quotes
+are part of the parameter value and should be URL-encoded by the HTTP client.
+
+Example URL (coordinate-only request verified by a supplied response):
+
+- <https://api.bom.gov.au/apikey/v1/locations/places/search?coordinate=%22130.844,-12.461%22>
+
+Sample output (trimmed):
+
+```json
+{
+  "coordinate_information": {
+    "gridcells": {
+      "forecast": {
+        "x": 316,
+        "y": 651
+      }
+    },
+    "timezone": "Australia/Darwin"
+  },
+  "place": {
+    "id": "o6051889726",
+    "name": "Darwin City",
+    "state": "NT",
+    "coordinate": {
+      "longitude": 130.844442,
+      "latitude": -12.460834
+    },
+    "gridcells": {
+      "forecast": {
+        "x": 316,
+        "y": 651
+      }
+    },
+    "timezone": "Australia/Darwin",
+    "type": "place",
+    "distance": 51.40936,
+    "location_hierarchy": {
+      "public_district": {
+        "aac": "NT_PW001",
+        "description": "Daly"
+      },
+      "fire_district": {
+        "aac": "NT_FW001",
+        "description": "Darwin and Adelaide River"
+      },
+      "locality_fcst": {
+        "aac": "NT_PT001",
+        "description": "Darwin"
+      },
+      "precis_fcst": {
+        "aac": "NT_PT001",
+        "description": "Darwin"
+      },
+      "nearest": {
+        "id": "bnt_pt001",
+        "name": "Darwin",
+        "type": "place",
+        "distance": 235.29156
+      },
+      "nearby": [
+        {
+          "id": "14072",
+          "name": "Darwin Harbour",
+          "type": "bom_stn",
+          "distance": 1227.6823
+        },
+        {
+          "id": "o4075042716",
+          "name": "Stuart Park",
+          "type": "place",
+          "distance": 1400.6909
+        }
+      ]
+    }
+  }
+}
+```
+
+The response contains the grid and timezone for the requested coordinates
+(`coordinate_information`) and a resolved named location (`place`). The
+named place has its own coordinates, grid, timezone, distance in metres and
+location hierarchy. The coordinate-only response can contain both named
+places and observation stations under `nearest` and `nearby`; `nearest` is
+not necessarily an observation station. Use the station-filtered place details
+endpoint below to obtain the station candidates.
+
+The website's forecast selection logic observed in the captured JavaScript is:
+
+- If `place.distance` is present and is 12000 metres or less, use the grid
+  and timezone from `place`.
+- Otherwise, use the grid and timezone from `coordinate_information`.
+
+A separate coordinate-only response for Upper Coomera returned place ID
+`o3674457913`, forecast grid `693, 343`, timezone `Australia/Brisbane` and
+precis forecast area `QLD_PT072`. In both supplied responses the coordinate
+and named-place grids matched; differing grids for remote locations have not
+been verified with a live response.
+
+The endpoint and unfiltered response structure were verified with supplied
+browser responses on 10 December 2026. The additional query parameters,
+coordinate formatting and 12 km rule were identified in the website
+JavaScript captured in the HAR on that date. The filtered coordinate-search
+request itself was not captured or live-verified in the supplied evidence.
+
+### 3) Resolve canonical place details
 
 Endpoint:
 
@@ -122,7 +241,27 @@ Sample output (trimmed):
 }
 ```
 
-### 3) Forecast data (grid-based)
+The `nearest` and `nearby` entries in the station-filtered response identify
+observation station candidates. Distances are measured from the named place,
+in metres, rather than from the original user-entered coordinates. A station
+ID is used for the observations endpoint and does not replace the forecast
+place, grid or warning coordinates.
+
+The BoM website was observed requesting place details with these parameters:
+
+- filter: nearby_type:bom_stn,elevation:500,capability:SENSOR_TEMPERATURE_DB
+- radius: 100000
+- nearby_limit: 10
+
+The website request was captured for Hope Island (`o4316564809`) on
+10 December 2026. The integration's filter shown above uses a 300 m elevation
+parameter and includes `match_coastal_status:true`. The website request uses
+500 and does not specify that coastal-status filter. Different filters can
+produce different station lists; the supplied evidence does not establish a
+station-selection defect for the same location. The integration's existing
+filter has been retained in the location-selection change.
+
+### 4) Forecast data (grid-based)
 
 Endpoints:
 
@@ -278,7 +417,7 @@ Forecast text sample output (trimmed):
 }
 ```
 
-### 4) Observations data (station-based)
+### 5) Observations data (station-based)
 
 Latest observations:
 
@@ -339,7 +478,7 @@ returns an `obs_list` for multiple stations.
 The station used for recent observations can differ from the one used for
 current observations. The client accepts the station ID explicitly.
 
-### 5) Tidal forecasts
+### 6) Tidal forecasts
 
 Endpoint:
 
@@ -368,7 +507,7 @@ identified `SA_TP017` for Glenelg. The response groups predicted tides by day:
 }
 ```
 
-### 6) Warnings data (coordinate-based)
+### 7) Warnings data (coordinate-based)
 
 Endpoint:
 
@@ -402,10 +541,33 @@ Existing config entries retain their custom entity names and sensor selections.
 Configured registry entries retain their entity IDs, including custom IDs,
 when the integration reloads; deselected entities are removed after a
 successful unload.
-For entries that only store coordinates, setup searches by the saved location
-title and automatically migrates only a clearly nearest candidate within 10 km.
-If the result is ambiguous or too far away, setup asks the user to select a BoM
-place in the Configure flow.
+In the V2 baseline, entries that only store coordinates are migrated using the
+saved location title and a clearly nearest candidate within 10 km. If the
+result is ambiguous or too far away, setup asks the user to select a BoM place
+in the Configure flow.
+
+The `feature/location-and-station-selection` change replaces that migration
+lookup with coordinate search followed by canonical place details. Manual
+latitude/longitude input and Home Assistant zone selection use the same
+resolution path. Zone coordinates are captured during configuration. Existing
+saved coordinates are retained where available, with Home Assistant home
+coordinates used as the fallback for new coordinate input. Coordinate and
+zone selection proceed to weather and station configuration without another
+suburb search. Entries without a place ID can resolve their saved coordinates
+at setup; unsuccessful resolution does not silently substitute another place.
+
+The change retains the original coordinates for astronomy and warnings
+(subject to the existing warning truncation described above). Grid forecasts
+use the canonical place grid within 12 km, or the saved coordinate-specific
+grid and timezone beyond 12 km. Forecast text area codes and station candidates
+still come from the canonical named place, including for remote locations.
+
+Automatic observation station selection remains the default; users can select
+a station ID from the filtered candidates instead. The selected station is
+used for observations only, and is not silently replaced if unavailable.
+These configuration changes use the existing client and collector and add no
+new recurring polling. This describes the supplied feature implementation,
+not a confirmation that the change has merged or been released upstream.
 
 For hourly forecasts, the adapter derives day or night from the forecast's
 local timezone and that local day's astronomical sunrise and sunset. If those

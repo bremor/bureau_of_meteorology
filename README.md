@@ -17,38 +17,25 @@ Install via HACS (default store) or install manually by copying the files in a n
 
 After you have installed the custom component (see above):
 
-1. Goto the `Configuration` -> `Integrations` page.
+1. Go to the `Configuration` -> `Integrations` page.
 2. On the bottom right of the page, click on the `+ Add Integration` sign to add an integration.
 3. Search for `Bureau of Meteorology`. (If you don't see it, try refreshing your browser page to reload the cache.)
-4. Click `Submit` so add the integration.
+4. Select your preferred location method:
+   - **Place or suburb** – Search for a BoM location.
+   - **Latitude and longitude** – Enter your location coordinates.
+   - **Home Assistant zone** – Select a zone, such as `zone.home`.
+5. Enter a name for your weather entity and select your preferred observation station. Leave **Automatic (BoM nearest station)** selected if you do not have a preference.
+6. Select the sensors you would like to create and complete the configuration.
 
-To update an existing location or its sensors, open the integration and click
-`Configure`. Saved options are used as defaults, falling back to the original
-configuration for settings that have not been changed.
+Latitude/longitude and Home Assistant zone selections automatically resolve to a BoM location.
 
-Location selection supports a named BoM place, manual latitude/longitude or a
-Home Assistant zone. In Configure, **Keep existing location** retains the
-saved place and coordinates without a fresh autocomplete search. Manual
-coordinates default to existing saved values, or Home Assistant's home
-coordinates if no saved pair exists. Zone coordinates are saved at configuration
-time; configure again if the zone moves.
+Selecting an alternative observation station only changes where current observations are sourced from. Forecasts and warnings remain based on your selected location.
 
-Coordinates and zones are automatically resolved by BoM during configuration,
-then proceed directly to weather and observation station selection. No suburb
-search is required. Following BoM's website, locations within 12 km of a named
-place use its forecast grid; more remote locations use the returned coordinate
-grid and timezone. Text forecasts and station candidates come from the resolved
-named place. Astronomy uses the saved coordinates; warnings retain the API
-client's existing two-decimal truncation.
+To update an existing location, observation station or its sensors, open the integration and click `Configure`. Select **Keep existing location** to retain your current location, or select an alternative location method. Existing configuration settings and entity names are retained, without needing to remove and re-add the integration.
 
-When choosing the weather entity name, select an observation station or leave
-**Automatic (BoM nearest station)** selected. The list contains the stations
-returned by BoM for the selected forecast place, with station IDs and distances
-from that place when available. This changes current observations only;
-forecast and warning locations remain unchanged. A manually selected station
-is not silently replaced if observations become unavailable. Existing entity
-names are retained when changing the station through Configure. Selecting a
-different BoM place defaults the station to automatic.
+Latitude and longitude are prepopulated using your existing saved coordinates where available, otherwise Home Assistant's home coordinates are used.
+
+If you change the location of a Home Assistant zone after configuration, you will need to configure the integration again.
 
 ## Troubleshooting
 
