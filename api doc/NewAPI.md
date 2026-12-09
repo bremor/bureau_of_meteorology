@@ -1,12 +1,14 @@
 # Bureau of Meteorology API documentation
 
-This integration uses undocumented BoM JSON APIs that back <https://www.bom.gov.au/> and BoM mobile clients.
+This document describes undocumented BoM JSON APIs that back <https://www.bom.gov.au/> and BoM mobile clients. These APIs may change without notice.
 
-All examples below are trimmed response samples for Darwin City, Northern Territory.
+Examples are trimmed responses for Australian locations.
 
-## Current API model used by the integration
+## New place/grid/station API
 
-Primary data is sourced from the newer place/grid/station API family under:
+The integration currently uses the legacy geohash API. The new API client in
+`custom_components/bureau_of_meteorology/PyBoM/api_client.py` is not wired into
+setup, data refresh, sensors or weather entities. It supports endpoints under:
 
 - <https://api.bom.gov.au/apikey/v1>
 
@@ -16,7 +18,7 @@ Endpoint:
 
 - GET /locations/places/autocomplete
 
-Typical query parameters used by the integration:
+Typical query parameters used by the client:
 
 - name: Darwin City NT
 - limit: 5
@@ -128,6 +130,12 @@ Endpoints:
 - GET /forecasts/3hourly/{x}/{y}?timezone={timezone}
 - GET /forecasts/astro/{lon}/{lat}
 - GET /forecasts/texts?aac={aac}&timezone={timezone}
+
+The text endpoint also accepts multiple `aac` parameters in one request, for
+example `?aac=NSW_PW005&aac=NSW_FW004&aac=NSW_MW009&timezone=Australia%2FSydney`.
+Depending on the requested areas, its raw response can include fire danger,
+UV advice, and coastal wind and sea conditions. The legacy payload adapter
+does not currently expose all of these fields.
 
 Example values for Darwin City:
 
@@ -267,7 +275,7 @@ Forecast text sample output (trimmed):
 
 ### 4) Observations data (station-based)
 
-Endpoint:
+Latest observations:
 
 - GET /observations/latest/{station_id}/atm/surf_air?include_qc_results=false
 
@@ -312,13 +320,59 @@ Sample output (trimmed):
 }
 ```
 
-### 5) Warnings data (coordinate-based)
+Additional endpoints supported by the client:
+
+- GET /observations/recent/{station_id}/atm/surf_air?from_time_utc={start}&to_time_utc={end}&duration={interval}&include_qc_results=false
+- GET /observations/extremes/latest/atm/surf_air?bom_stn_num={station_id}
+- GET /observations/latest-list/atm/surf_air?bom_stn_num={station_id}&bom_stn_num={station_id}&include_qc_results=false
+
+The website's Past view requests 72 hours of recent observations with
+`duration=PT30M`. Recent results are grouped by day under `obs_recent`;
+extremes include temperature, rainfall and wind; and the latest-list endpoint
+returns an `obs_list` for multiple stations.
+
+The station used for recent observations can differ from the one used for
+current observations. The client accepts the station ID explicitly.
+
+### 5) Tidal forecasts
+
+Endpoint:
+
+- GET /forecasts/tidal/{aac}
+
+The area's `location_hierarchy.tidal_location.aac` in place details can be
+used to select the tidal location. For example, Adelaide's place details
+identified `SA_TP017` for Glenelg. The response groups predicted tides by day:
+
+```json
+{
+  "fcst": {
+    "daily": [
+      {
+        "date_utc": "2026-12-08T13:30:00Z",
+        "tide": [
+          {
+            "height_m": 2.33,
+            "datetime_utc": "2026-12-08T18:34:00Z",
+            "type": "high"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+### 6) Warnings data (coordinate-based)
 
 Endpoint:
 
 - GET /warnings/list?area_type=coordinate&area_code={lon},{lat}
 
-Note: coordinates are expected with up to 2 decimal places.
+The client truncates each coordinate toward zero to two decimal places. For
+example, `151.2048,-33.8593` becomes `151.20,-33.85`, matching the precision
+observed in the Sydney website request. The effect of this choice near warning
+boundaries has not been verified.
 
 Darwin example request values:
 
@@ -332,19 +386,24 @@ Sample output:
 }
 ```
 
-## Integration data flow
+## Client usage and integration status
 
-1. Setup/options resolves top candidate places near configured coordinates.
-2. Selected place_id is stored in config data.
-3. Forecasts load from place forecast grid (x,y) and text/astro endpoints.
-4. Observations use a station endpoint (and may fall back if needed).
-5. Warnings load from coordinate warnings endpoint.
+The standalone client accepts an existing `aiohttp` session and returns raw API
+responses. Separate helpers can convert some place, forecast, observation and
+warning payloads to legacy-shaped data. No integration flow currently calls
+the new client or selects between the new and legacy APIs.
 
-## Legacy geohash fallback
+For hourly forecasts, the adapter derives day or night from the forecast's
+local timezone and that local day's astronomical sunrise and sunset. If those
+inputs are unavailable or invalid, `is_night` is `null`. Before integrating
+these mapped forecasts with the legacy collector, the integration must account
+for their flattened rain fields and the collector's treatment of unknown
+day/night values as daytime.
 
-Geohash endpoints are no longer the primary model.
+## Current legacy geohash API
 
-They are still retained as a compatibility fallback path when place-based calls are unavailable or when user-selected source behavior requires it.
+The integration currently fetches its data directly from the legacy geohash
+endpoints; they are not a fallback from the new API.
 
 Legacy endpoint family:
 
