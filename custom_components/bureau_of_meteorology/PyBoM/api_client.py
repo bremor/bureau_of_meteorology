@@ -259,6 +259,8 @@ class NewApiPayloadMapper:
         low = precipitation.get("exceeding_75percentchance_total_mm")
         high = precipitation.get("exceeding_25percentchance_total_mm")
         if low is None and high is None:
+            low = high = precipitation.get("exceeding_50percentchance_total_mm")
+        if low is None and high is None:
             return (None, None)
 
         low_value = None if low is None else max(0, math.floor(low))
@@ -326,8 +328,16 @@ class NewApiPayloadMapper:
         wind = observation.get("wind", {})
         temp = observation.get("temp", {})
         precip = observation.get("precip", {})
-        speed = wind.get("speed_10m_mps") or wind.get("speed_10m_avg_mps")
-        gust = wind.get("gust_speed_10m_mps") or wind.get("gust_speed_10m_max_mps")
+        speed = (
+            wind.get("speed_10m_mps")
+            if wind.get("speed_10m_mps") is not None
+            else wind.get("speed_10m_avg_mps")
+        )
+        gust = (
+            wind.get("gust_speed_10m_mps")
+            if wind.get("gust_speed_10m_mps") is not None
+            else wind.get("gust_speed_10m_max_mps")
+        )
 
         return {
             "metadata": {
