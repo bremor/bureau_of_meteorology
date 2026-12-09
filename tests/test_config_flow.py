@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -58,6 +58,8 @@ def make_flow(data, options):
     entry.data = data
     entry.options = options
     entry.title = "Location"
+    entry.entry_id = "entry"
+    entry.state = ConfigEntryState.LOADED
     flow = ConfigFlow.async_get_options_flow(entry)
     flow.hass = MagicMock(spec=HomeAssistant)
     flow.hass.config = SimpleNamespace(latitude=-35.0, longitude=139.0)
@@ -235,3 +237,36 @@ async def test_options_flow_completes_without_changing_entry_data(
         CONF_LONGITUDE: 138.6,
     }
     assert entry_data == original_data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "reloads"),
+    [(ConfigEntryState.SETUP_RETRY, True), (ConfigEntryState.LOADED, False)],
+)
+async def test_options_flow_reloads_entry_that_is_not_loaded(
+    entry_data, state, reloads
+):
+    flow = make_flow(entry_data, {})
+    flow._config_entry.state = state
+    flow.hass.config_entries = MagicMock()
+    flow.data = {**entry_data, CONF_WARNINGS_CREATE: False}
+
+    result = await flow.async_step_forecasts_monitored(
+        {
+            CONF_FORECASTS_BASENAME: "Forecast",
+            CONF_FORECASTS_MONITORED: ["temp_max"],
+            CONF_FORECASTS_DAYS: 5,
+        }
+    )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    if reloads:
+        flow.hass.config_entries.async_update_entry.assert_called_once_with(
+            flow._config_entry, options=result["data"]
+        )
+        flow.hass.config_entries.async_reload.assert_called_once_with("entry")
+        flow.hass.async_create_task.assert_called_once()
+    else:
+        flow.hass.config_entries.async_update_entry.assert_not_called()
+        flow.hass.async_create_task.assert_not_called()
