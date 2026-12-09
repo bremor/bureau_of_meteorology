@@ -50,6 +50,15 @@ def _valid_observations(payload: Any) -> bool:
         all(
             _mapping_or_none(observation.get(key)) for key in ("wind", "temp", "precip")
         )
+        and _valid_numbers(
+            observation.get("temp") or {},
+            (
+                "dry_bulb_1min_cel",
+                "apparent_1min_cel",
+                "dry_bulb_max_cel",
+                "dry_bulb_min_cel",
+            ),
+        )
         and _mapping_or_none(station)
         and (station is None or _mapping_or_none(station.get("identity")))
     )

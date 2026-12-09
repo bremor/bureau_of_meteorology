@@ -470,16 +470,8 @@ class NewApiPayloadMapper:
                 "observation_time": observation.get("datetime_utc"),
             },
             "data": {
-                "temp": (
-                    None
-                    if temp.get("dry_bulb_1min_cel") is None
-                    else round(temp.get("dry_bulb_1min_cel"))
-                ),
-                "temp_feels_like": (
-                    None
-                    if temp.get("apparent_1min_cel") is None
-                    else round(temp.get("apparent_1min_cel"), 1)
-                ),
+                "temp": temp.get("dry_bulb_1min_cel"),
+                "temp_feels_like": temp.get("apparent_1min_cel"),
                 "wind": {
                     "speed_kilometre": cls._speed_mps_to_kmh(speed),
                     "speed_knot": cls._speed_mps_to_knots(speed),
@@ -604,8 +596,8 @@ class NewApiPayloadMapper:
                     )
                 converted = {
                     "date": forecast_date,
-                    "temp_max": None if temp_max is None else round(temp_max),
-                    "temp_min": None if temp_min is None else round(temp_min),
+                    "temp_max": temp_max,
+                    "temp_min": temp_min,
                     "icon_descriptor": icon_descriptor,
                     "mdi_icon": MAP_MDI_ICON.get(icon_descriptor)
                     if icon_descriptor is not None
@@ -721,7 +713,7 @@ class NewApiPayloadMapper:
                     converted_hourly.append(
                         {
                             "time": time_utc,
-                            "temp": None if temp is None else round(temp, 1),
+                            "temp": temp,
                             "icon_descriptor": icon_descriptor,
                             "mdi_icon": MAP_MDI_ICON.get(icon_descriptor)
                             if icon_descriptor is not None
