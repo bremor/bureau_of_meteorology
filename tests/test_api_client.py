@@ -356,8 +356,8 @@ def test_observation_mapper_converts_units_and_uses_station_fallbacks():
         },
     )
 
-    assert result["data"]["temp"] == 23
-    assert result["data"]["temp_feels_like"] == 25.2
+    assert result["data"]["temp"] == 22.6
+    assert result["data"]["temp_feels_like"] == 25.25
     assert result["data"]["wind"] == {
         "speed_kilometre": 7,
         "speed_knot": 4,
@@ -373,6 +373,71 @@ def test_observation_mapper_converts_units_and_uses_station_fallbacks():
         "distance": 3,
     }
     assert result["data"]["rain_since_9am"] == 1.2
+
+
+@pytest.mark.parametrize("value", [29.8, 29.9, 25.25, -2.45, 0.0, None])
+def test_observation_mapper_preserves_temperature_precision(value):
+    temp = dict.fromkeys(
+        (
+            "dry_bulb_1min_cel",
+            "apparent_1min_cel",
+            "dry_bulb_max_cel",
+            "dry_bulb_min_cel",
+        ),
+        value,
+    )
+    data = NewApiPayloadMapper.observations_to_legacy({}, {"obs": {"temp": temp}})[
+        "data"
+    ]
+
+    assert data["temp"] == value
+    assert data["temp_feels_like"] == value
+    assert data["max_temp"]["value"] == value
+    assert data["min_temp"]["value"] == value
+
+
+def test_observation_mapper_preserves_missing_temperatures():
+    data = NewApiPayloadMapper.observations_to_legacy({}, {"obs": {"temp": {}}})["data"]
+
+    assert data["temp"] is None
+    assert data["temp_feels_like"] is None
+    assert data["max_temp"]["value"] is None
+    assert data["min_temp"]["value"] is None
+
+
+@pytest.mark.parametrize("value", [34.600002, 22.25, -2.45, 0.0, None])
+def test_forecast_mapper_preserves_all_temperature_precision(value):
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {"surf_air": {"temp_max_cel": value, "temp_min_cel": value}},
+                }
+            ]
+        }
+    }
+    hourly = {
+        "fcst": [
+            {
+                "1hourly": [
+                    {
+                        "time_utc": "2026-07-22T01:00:00Z",
+                        "atm": {"surf_air": {"temp_cel": value}},
+                    }
+                ]
+            }
+        ]
+    }
+    result = NewApiPayloadMapper.forecasts_to_legacy(daily, hourly, None, None, None)
+    day = result["daily_forecasts_data"]["data"][0]
+    hour = result["hourly_forecasts_data"]["data"][0]
+
+    assert day["temp_max"] == value
+    assert day["temp_min"] == value
+    assert day["now_temp_now"] == value
+    assert day["now_temp_later"] == value
+    assert hour["temp"] == value
 
 
 def test_warning_mapper_preserves_warnings_and_handles_empty_list():
@@ -520,7 +585,8 @@ def test_forecast_mapper_combines_grid_astro_and_text_payloads():
 
     daily = result["daily_forecasts_data"]
     assert daily["metadata"]["issue_time"] == "2026-07-21T10:33:26Z"
-    assert daily["data"][0]["temp_max"] == 30
+    assert daily["data"][0]["temp_max"] == 30.5
+    assert daily["data"][0]["temp_min"] == 21.2
     assert daily["data"][0]["icon_descriptor"] == "sunny"
     assert daily["data"][0]["uv_category"] == "high"
     assert daily["data"][0]["rain_amount_min"] == 1
@@ -531,7 +597,7 @@ def test_forecast_mapper_combines_grid_astro_and_text_payloads():
 
     hourly = result["hourly_forecasts_data"]
     assert hourly["metadata"]["issue_time"] == "2026-07-21T10:33:26Z"
-    assert hourly["data"][0]["temp"] == 22.2
+    assert hourly["data"][0]["temp"] == 22.25
     assert hourly["data"][0]["icon_descriptor"] == "rain"
     assert hourly["data"][0]["rain_chance"] == 50
     assert hourly["data"][0]["wind_direction"] == "SW"
