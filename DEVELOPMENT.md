@@ -21,8 +21,9 @@ is ready to replace v1.
    ```
 
 3. In the upstream repository's **Actions** tab, run **Prepare Release** from
-   `main`. Select `main` for v1 or `v2` for v2, and enter the version without
-   `v`: for example, `1.5.1` or `2.0.0-beta.1`. Versions are chosen explicitly.
+   `main`. For v1, select `main` and enter the version without `v`, for example
+   `1.5.1`. For v2, select `v2` and leave the version blank: the workflow uses
+   the current v2 Release Drafter draft's version.
 4. Review and merge the generated `release/v<version>` PR into the selected
    branch. The manifest version must match the intended tag exactly.
 
@@ -49,11 +50,28 @@ the validator's ref handling and log checks together when updating the image.
 - **v1:** Release Drafter continues to maintain the draft on `main`. The
   workflow requires a matching stable draft and publishes it after validation.
   An unrelated draft is not changed.
-- **v2:** The workflow creates the tag and a draft marked as a **pre-release**;
-  it does not publish it. Review the generated notes and verify that the tag
-  still points to the SHA shown in the successful workflow run, then publish
-  the draft manually on GitHub. Do not publish if the tag was moved. Users can
-  opt into prereleases with the HACS pre-release switch.
+- **v2:** Release Drafter maintains a separate pre-release draft on `v2`.
+  The workflow requires that matching draft, creates its tag after validation,
+  and does not publish it. Review the notes and verify that the tag still points
+  to the SHA shown in the successful workflow run, then publish the draft
+  manually on GitHub. Do not publish if the tag was moved. Users can opt into
+  prereleases with the HACS pre-release switch.
+
+The v2 draft is numbered `v2.0.0-alpha.N`, starting at 1 and incrementing from
+published releases with the same identifier. To switch to another stage, such
+as `beta` or `rc`, change `prerelease-identifier` in
+`.github/release-drafter-v2.yml` on `v2`; the new stage starts at 1. A v2 draft
+with a validated tag must be published before Release Drafter can update it
+for another release. Before preparing or publishing, ensure the trusted
+Prepare Release and Publish Release workflows and `scripts/release.py` on
+`main` include the v2 draft changes; dispatching those workflows from `main`
+uses the `main` copy of the tooling.
+
+Release Drafter runs its v2 version resolver from a pinned, reviewed commit,
+but reads the v2 configuration at the triggering commit. When updating the
+resolver, review the new revision and update the checkout pin in
+`.github/workflows/release_drafter.yml`; ensure that revision remains available
+in the repository.
 
 The tag is created only after the checks pass. The separate **Validate Release**
 workflow is defense in depth, not the publication gate: events generated with
@@ -63,11 +81,11 @@ the workflow.
 
 If publication fails after creating the tag, fix the problem and rerun the
 same dispatch. A tag at the validated commit and a matching draft are safe to
-retry; a tag at another commit, a draft with the wrong prerelease flag, or a
-missing tag for an existing v2 draft is rejected. Investigate such conflicts
-before making changes. Never overwrite an unrelated draft or move a release
-tag to force a retry. If `main` has no draft for the selected version, correct
-the Release Drafter draft before rerunning.
+retry; a tag at another commit, an ambiguous or wrongly targeted draft, or a
+draft with the wrong prerelease flag is rejected. A tagless draft is expected
+before validation. Investigate conflicts before making changes. Never overwrite
+an unrelated draft or move a release tag to force a retry. If either branch
+has no matching draft, correct Release Drafter before rerunning.
 
 ## Promoting v2
 

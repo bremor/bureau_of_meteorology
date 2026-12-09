@@ -4,16 +4,53 @@ on:
   push:
     branches:
       - main
+      - v2
 
 # Permissions for default token (secrets.GITHUB_TOKEN)
 permissions:
   contents: write
   pull-requests: read
 
+concurrency:
+  group: release-publication
+  cancel-in-progress: false
+
 jobs:
   update_release_draft:
     runs-on: ubuntu-latest
     steps:
-      - uses: release-drafter/release-drafter@v7
+      - name: Checkout v2 release tooling
+        if: ${{ github.ref == 'refs/heads/v2' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # To update: review and merge the resolver and its dependencies to a
+          # protected branch, then pin the full SHA of that existing commit.
+          # Keep the commit reachable and update the matching SHA in
+          # tests/test_release.py. Before merging the pin update, run:
+          # uv run --locked python -m pytest -q tests/test_release.py
+          ref: 33ada4b1fa5174682c8071eee307844dae95c9b1
+          persist-credentials: false
+      - name: Resolve v2 prerelease version
+        if: ${{ github.ref == 'refs/heads/v2' }}
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/${GITHUB_REPOSITORY}/contents/.github/release-drafter-v2.yml?ref=${GITHUB_SHA}" \
+            > "$RUNNER_TEMP/release-drafter-v2.yml"
+          version=$(python scripts/release.py next-prerelease v2 \
+            --config "$RUNNER_TEMP/release-drafter-v2.yml")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Update stable draft
+        if: ${{ github.ref == 'refs/heads/main' }}
+        uses: release-drafter/release-drafter@v7
         with:
           config-name: release-drafter.yml # the default, loads '.github/release-drafter.yml'
+      - name: Update v2 prerelease draft
+        if: ${{ github.ref == 'refs/heads/v2' }}
+        uses: release-drafter/release-drafter@v7
+        with:
+          config-name: release-drafter-v2.yml@${{ github.sha }}
+          version: ${{ steps.version.outputs.version }}

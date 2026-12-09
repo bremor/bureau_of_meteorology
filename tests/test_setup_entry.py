@@ -103,6 +103,40 @@ async def test_migrate_entry_advances_version_without_changing_user_settings(set
     assert entry.data["forecasts_monitored"] == ["temp_max"]
 
 
+class ModernConfigEntry(SimpleNamespace):
+    """Entry that, like current Home Assistant, refuses direct version writes."""
+
+    def __setattr__(self, name, value):
+        if name == "version" and "version" in self.__dict__:
+            raise AttributeError("version cannot be changed directly")
+        super().__setattr__(name, value)
+
+
+@pytest.mark.asyncio
+async def test_migrate_entry_passes_version_to_update_entry_on_current_ha(
+    setup_env,
+):
+    hass, _ = setup_env
+    entry = ModernConfigEntry(
+        version=1,
+        data={"forecasts_basename": "Home", "observations_basename": "Station"},
+    )
+
+    def modern_update_entry(entry, *, data=None, version=None):
+        if data is not None:
+            entry.data = data
+        if version is not None:
+            entry.__dict__["version"] = version
+
+    hass.config_entries.async_update_entry = MagicMock(side_effect=modern_update_entry)
+
+    assert await integration.async_migrate_entry(hass, entry) is True
+
+    assert entry.version == 3
+    assert entry.data["weather_name"] == "Home"
+    assert entry.data["observations_basename"] == "Station"
+
+
 @pytest.mark.asyncio
 async def test_setup_entry_forwards_platforms_when_location_data_loaded(
     setup_env, monkeypatch

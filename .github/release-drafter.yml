@@ -1,5 +1,7 @@
 name-template: 'v$RESOLVED_VERSION'
 tag-template: 'v$RESOLVED_VERSION'
+commitish: main
+filter-by-commitish: true
 categories:
   - title: '🚀 Features'
     semver-increment: minor

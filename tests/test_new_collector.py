@@ -67,10 +67,10 @@ class FakeApiClient(NewApiClient):
                 "datetime_utc": "2026-07-21T11:00:00Z",
                 "temp": {
                     "dry_bulb_1min_cel": 23.6,
-                    "apparent_1min_cel": 25.2,
+                    "apparent_1min_cel": 25.25,
                     "rel_hum_percent": 80,
-                    "dry_bulb_max_cel": 30,
-                    "dry_bulb_min_cel": 21,
+                    "dry_bulb_max_cel": 30.1,
+                    "dry_bulb_min_cel": 21.2,
                 },
                 "wind": {
                     "speed_10m_mps": 2,
@@ -206,7 +206,7 @@ async def test_new_collector_loads_and_maps_all_active_data():
     assert collector.last_update_success is True
     assert collector.locations_data is not None
     assert collector.locations_data["data"]["name"] == "Darwin"
-    assert collector.observations_data["data"]["temp"] == 24
+    assert collector.observations_data["data"]["temp"] == 23.6
     assert collector.observations_data["data"]["wind_speed_kilometre"] == 7
     assert collector.daily_forecasts_data["data"][0]["extended_text"] == (
         "Sunny in Darwin"
@@ -215,7 +215,13 @@ async def test_new_collector_loads_and_maps_all_active_data():
     assert collector.daily_forecasts_data["data"][0]["fire_danger"] == "High"
     assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
     assert collector.warnings_data["data"] == [{"id": "warning-1"}]
-    assert state["temp"] == 24
+    assert state["temp"] == 23.6
+    assert state["temp_feels_like"] == 25.25
+    assert collector.observations_data["data"]["max_temp"]["value"] == 30.1
+    assert collector.observations_data["data"]["min_temp"]["value"] == 21.2
+    assert collector.daily_forecasts_data["data"][0]["temp_max"] == 30.5
+    assert collector.daily_forecasts_data["data"][0]["temp_min"] == 21.2
+    assert collector.hourly_forecasts_data["data"][0]["temp"] == 22.25
     assert state["warnings"] == 1
     assert {
         key: state[key]
@@ -233,6 +239,26 @@ async def test_new_collector_loads_and_maps_all_active_data():
         "gust_speed_kilometre": 14,
         "gust_speed_knot": 8,
     }
+
+
+@pytest.mark.asyncio
+async def test_temperature_updates_within_same_whole_degree():
+    client = FakeApiClient()
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    payload = await client.latest_observations("14015")
+    client.latest_observations = AsyncMock(return_value=payload)
+
+    payload["obs"]["temp"]["dry_bulb_1min_cel"] = 29.8
+    first = await collector.async_update()
+    assert first["temp"] == 29.8
+
+    payload["obs"]["temp"]["dry_bulb_1min_cel"] = 29.9
+    collector._last_update = 0
+    second = await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert second["temp"] == 29.9
+    assert collector.observations_data["data"]["temp"] == 29.9
 
 
 @pytest.mark.asyncio
@@ -269,9 +295,31 @@ async def test_null_observation_sections_expose_missing_values(section, missing_
     if section != "wind":
         assert collector.observations_data["data"]["wind_speed_kilometre"] == 7
     if section != "temp":
-        assert collector.observations_data["data"]["temp"] == 24
+        assert collector.observations_data["data"]["temp"] == 23.6
     if section != "precip":
         assert collector.observations_data["data"]["rain_since_9am"] == 1.2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "field",
+    ["dry_bulb_1min_cel", "apparent_1min_cel", "dry_bulb_max_cel", "dry_bulb_min_cel"],
+)
+async def test_invalid_observation_temperature_does_not_replace_cache(field):
+    client = FakeApiClient()
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    old_cache = copy.deepcopy(collector._cache["observations_14015"])
+    payload = await client.latest_observations("14015")
+    payload["obs"]["temp"][field] = "not a number"
+    client.latest_observations = AsyncMock(return_value=payload)
+    collector._last_update = 0
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector._cache["observations_14015"] == old_cache
+    assert collector.observations_data["data"]["temp"] == 23.6
 
 
 @pytest.mark.asyncio
@@ -386,7 +434,7 @@ async def test_failed_forecast_text_refresh_clears_text_without_failing_update(
     assert collector.daily_forecasts_data["data"][0]["extended_text"] is None
     assert collector.daily_forecasts_data["data"][0]["short_text"] is None
     assert collector.daily_forecasts_data["data"][0]["fire_danger"] is None
-    assert collector.daily_forecasts_data["data"][0]["temp_max"] == 30
+    assert collector.daily_forecasts_data["data"][0]["temp_max"] == 30.5
     assert "BoM forecast_texts request failed" in caplog.text
 
 
@@ -621,10 +669,10 @@ async def test_optional_failure_clears_only_affected_values_and_recovers(
     data = await collector.async_update()
 
     assert collector.last_update_success is True
-    assert data["temp"] == 24
+    assert data["temp"] == 23.6
     daily = collector.daily_forecasts_data["data"][0]
     hourly = collector.hourly_forecasts_data["data"][0]
-    assert daily["temp_max"] == 30
+    assert daily["temp_max"] == 30.5
     if method == "forecast_texts":
         assert daily["extended_text"] is None
         assert daily["fire_danger"] is None
