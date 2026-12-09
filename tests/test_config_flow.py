@@ -2,7 +2,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -17,10 +17,12 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.bureau_of_meteorology.config_flow import ConfigFlow
 from custom_components.bureau_of_meteorology.const import (
+    CONF_FORECAST_LOCATION,
     CONF_FORECASTS_BASENAME,
     CONF_FORECASTS_CREATE,
     CONF_FORECASTS_DAYS,
     CONF_FORECASTS_MONITORED,
+    CONF_OBSERVATION_STATION,
     CONF_OBSERVATIONS_BASENAME,
     CONF_OBSERVATIONS_CREATE,
     CONF_OBSERVATIONS_MONITORED,
@@ -31,6 +33,7 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
 )
+from custom_components.bureau_of_meteorology.PyBoM.api_client import BoMApiError
 
 
 @pytest.fixture
@@ -41,6 +44,7 @@ def entry_data():
         CONF_PLACE_ID: "old-place",
         CONF_PLACE_NAME: "Location",
         CONF_WEATHER_NAME: "Home",
+        CONF_OBSERVATION_STATION: "auto",
         CONF_OBSERVATIONS_CREATE: True,
         CONF_FORECASTS_CREATE: True,
         CONF_WARNINGS_CREATE: True,
@@ -93,9 +97,8 @@ def test_cloud_polling_is_declared_in_manifest():
 @pytest.mark.parametrize(
     ("step", "keys"),
     [
-        ("init", [CONF_PLACE_SEARCH]),
         ("place", [CONF_PLACE_ID]),
-        ("weather_name", [CONF_WEATHER_NAME]),
+        ("weather_name", [CONF_WEATHER_NAME, CONF_OBSERVATION_STATION]),
         (
             "sensors_create",
             [CONF_OBSERVATIONS_CREATE, CONF_FORECASTS_CREATE, CONF_WARNINGS_CREATE],
@@ -132,6 +135,7 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
     fallback = {
         CONF_PLACE_SEARCH: "Location",
         CONF_WEATHER_NAME: "Location",
+        CONF_OBSERVATION_STATION: "auto",
         CONF_OBSERVATIONS_CREATE: True,
         CONF_FORECASTS_CREATE: True,
         CONF_WARNINGS_CREATE: True,
@@ -155,8 +159,6 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
     if step == "place":
         assert [key.schema for key in result["data_schema"].schema] == keys
         return
-    if step == "init" and source == "data":
-        expected[CONF_PLACE_SEARCH] = entry_data[CONF_PLACE_NAME]
     defaults = {key.schema: key.default() for key in result["data_schema"].schema}
     assert defaults == {key: expected[key] for key in keys}
 
@@ -192,11 +194,13 @@ async def test_options_flow_completes_without_changing_entry_data(
     )
     flow.hass.config.location_name = "Location"
     submitted = {}
+    menu = await flow.async_step_init()
+    assert menu["type"] == FlowResultType.MENU
 
     for step, keys in [
-        ("init", [CONF_PLACE_SEARCH]),
+        ("place_search", [CONF_PLACE_SEARCH]),
         ("place", [CONF_PLACE_ID]),
-        ("weather_name", [CONF_WEATHER_NAME]),
+        ("weather_name", [CONF_WEATHER_NAME, CONF_OBSERVATION_STATION]),
         (
             "sensors_create",
             [CONF_OBSERVATIONS_CREATE, CONF_FORECASTS_CREATE, CONF_WARNINGS_CREATE],
@@ -235,3 +239,241 @@ async def test_options_flow_completes_without_changing_entry_data(
         CONF_LONGITUDE: 138.6,
     }
     assert entry_data == original_data
+
+
+@pytest.mark.asyncio
+async def test_options_station_selection_and_auto_reset(entry_data):
+    flow = make_flow(entry_data, {CONF_OBSERVATION_STATION: "12345"})
+    flow.location = {
+        "id": entry_data[CONF_PLACE_ID],
+        "name": "Location",
+        "location_hierarchy": {
+            "nearest": {"id": 11111, "name": "Nearest", "distance": 1000},
+            "nearby": [{"id": "12345", "name": "Preferred", "distance": 2500}],
+        },
+    }
+    result = await flow.async_step_weather_name()
+    field = next(
+        key
+        for key in result["data_schema"].schema
+        if key.schema == CONF_OBSERVATION_STATION
+    )
+    assert field.default() == "12345"
+    choices = result["data_schema"].schema[field].container
+    assert choices["12345"] == "Preferred (12345) — 2.5 km"
+    assert "auto" in choices
+    invalid = await flow.async_step_weather_name(
+        {CONF_WEATHER_NAME: "Home", CONF_OBSERVATION_STATION: "99999"}
+    )
+    assert invalid["errors"] == {CONF_OBSERVATION_STATION: "bad_station"}
+    await flow.async_step_weather_name(
+        {CONF_WEATHER_NAME: "Home", CONF_OBSERVATION_STATION: "auto"}
+    )
+    assert flow.data[CONF_OBSERVATION_STATION] == "auto"
+    assert entry_data[CONF_OBSERVATIONS_BASENAME] == "Station"
+
+
+@pytest.fixture
+def location_client(monkeypatch):
+    client = AsyncMock()
+    place = {
+        "id": "old-place",
+        "name": "Location",
+        "coordinate": {"latitude": -34.8, "longitude": 138.7},
+        "gridcells": {"forecast": {"x": 10, "y": 20}},
+        "timezone": "Australia/Adelaide",
+        "location_hierarchy": {"nearest": {"id": "12345", "name": "Nearest"}},
+    }
+    client.autocomplete_places.return_value = {"candidates": [place]}
+    client.search_coordinates.return_value = {
+        "place": {**place, "distance": 1000},
+        "coordinate_information": {
+            "gridcells": {"forecast": {"x": 11, "y": 21}},
+            "timezone": "Australia/Adelaide",
+        },
+    }
+    client.place_details.return_value = {"place": place}
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.config_flow.NewApiClient",
+        lambda *_args: client,
+    )
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.config_flow.async_get_clientsession",
+        lambda _hass: None,
+    )
+    return client
+
+
+@pytest.mark.asyncio
+async def test_keep_existing_location_reuses_saved_coordinates(
+    entry_data, location_client
+):
+    flow = make_flow(
+        entry_data, {**entry_data, CONF_LATITUDE: -34.91, CONF_LONGITUDE: 138.61}
+    )
+    await flow.async_step_init()
+    result = await flow.async_step_existing()
+    assert result["step_id"] == "weather_name"
+    location_client.autocomplete_places.assert_not_awaited()
+    location_client.place_details.assert_awaited_once_with("old-place")
+    assert flow.data[CONF_LATITUDE] == -34.91
+    assert flow.data[CONF_LONGITUDE] == 138.61
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["coordinates", "zone"])
+async def test_coordinate_and_zone_selection_resolve_without_suburb_search(
+    entry_data, location_client, mode
+):
+    flow = make_flow(entry_data, {})
+    flow.hass.states = SimpleNamespace(
+        async_all=MagicMock(
+            return_value=[
+                SimpleNamespace(
+                    entity_id="zone.home",
+                    name="Home",
+                    attributes={CONF_LATITUDE: -34.91, CONF_LONGITUDE: 138.61},
+                ),
+                SimpleNamespace(
+                    entity_id="zone.invalid", name="Invalid", attributes={}
+                ),
+            ]
+        )
+    )
+    await flow.async_step_init()
+    result = await getattr(flow, f"async_step_{mode}")()
+    assert result["step_id"] == mode
+    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    if mode == "coordinates":
+        assert set(defaults) == {CONF_LATITUDE, CONF_LONGITUDE}
+        assert defaults[CONF_LATITUDE] == entry_data[CONF_LATITUDE]
+        assert defaults[CONF_LONGITUDE] == entry_data[CONF_LONGITUDE]
+        invalid = await flow.async_step_coordinates(
+            {CONF_LATITUDE: 91, CONF_LONGITUDE: 138.61}
+        )
+        assert invalid["errors"] == {"base": "bad_coordinates"}
+        result = await flow.async_step_coordinates(
+            {CONF_LATITUDE: -34.91, CONF_LONGITUDE: 138.61}
+        )
+    else:
+        assert set(defaults) == {"location_zone"}
+        assert defaults["location_zone"] == "zone.home"
+        invalid = await flow.async_step_zone({"location_zone": "zone.invalid"})
+        assert invalid["errors"] == {"base": "bad_coordinates"}
+        result = await flow.async_step_zone({"location_zone": "zone.home"})
+    assert result["step_id"] == "weather_name"
+    location_client.autocomplete_places.assert_not_awaited()
+    location_client.place_details.assert_awaited_once_with("old-place")
+    location_client.search_coordinates.assert_awaited_once_with(-34.91, 138.61)
+    assert flow.data[CONF_LATITUDE] == -34.91
+    assert flow.data[CONF_LONGITUDE] == 138.61
+    assert flow.data[CONF_PLACE_ID] == "old-place"
+
+
+@pytest.mark.asyncio
+async def test_initial_coordinate_defaults_use_ha_home(location_client):
+    flow = ConfigFlow()
+    flow.hass = MagicMock(spec=HomeAssistant)
+    flow.hass.config = SimpleNamespace(
+        latitude=-35.0, longitude=139.0, location_name="Home"
+    )
+    await flow.async_step_user()
+    result = await flow.async_step_coordinates()
+    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    assert defaults[CONF_LATITUDE] == -35.0
+    assert defaults[CONF_LONGITUDE] == 139.0
+    result = await flow.async_step_coordinates(
+        {CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.1}
+    )
+    assert result["step_id"] == "weather_name"
+    location_client.autocomplete_places.assert_not_awaited()
+    location_client.place_details.assert_awaited_once_with("old-place")
+    location_client.search_coordinates.assert_awaited_once_with(-35.1, 139.1)
+    assert flow.data[CONF_LATITUDE] == -35.1
+    assert flow.data[CONF_LONGITUDE] == 139.1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing", [False, True])
+async def test_location_menu_has_only_available_methods(
+    entry_data, location_client, existing
+):
+    if existing:
+        flow = make_flow(entry_data, {})
+        result = await flow.async_step_init()
+    else:
+        flow = ConfigFlow()
+        flow.hass = MagicMock(spec=HomeAssistant)
+        flow.hass.config = SimpleNamespace(location_name="Home")
+        result = await flow.async_step_user()
+    assert result["type"] == FlowResultType.MENU
+    expected = ["place_search", "coordinates", "zone"]
+    if existing:
+        expected.insert(0, "existing")
+    assert list(result["menu_options"]) == expected
+    assert {str(key) for key in result["data_schema"].schema} == {"next_step_id"}
+    result = await flow.async_step_place_search()
+    assert result["step_id"] == "place_search"
+    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    assert defaults == {CONF_PLACE_SEARCH: "Location" if existing else ""}
+    location_client.autocomplete_places.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", ["bad_location", "cannot_connect"])
+async def test_coordinate_resolution_retry_preserves_coordinates(
+    entry_data, location_client, error
+):
+    flow = make_flow(entry_data, {})
+    await flow.async_step_init()
+    response = location_client.search_coordinates.return_value
+    if error == "bad_location":
+        location_client.search_coordinates.return_value = {"place": None}
+    else:
+        location_client.search_coordinates.side_effect = BoMApiError(503, "example")
+    coordinates = {CONF_LATITUDE: -34.91, CONF_LONGITUDE: 138.61}
+    result = await flow.async_step_coordinates(coordinates)
+    assert result["step_id"] == "coordinates"
+    assert result["errors"] == {"base": error}
+    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    assert defaults == coordinates
+    location_client.autocomplete_places.assert_not_awaited()
+    location_client.search_coordinates.side_effect = None
+    location_client.search_coordinates.return_value = response
+    result = await flow.async_step_coordinates(coordinates)
+    assert result["step_id"] == "weather_name"
+
+
+@pytest.mark.asyncio
+async def test_remote_grid_saved_and_kept(entry_data, location_client):
+    flow = make_flow(entry_data, {})
+    await flow.async_step_init()
+    response = location_client.search_coordinates.return_value
+    response["place"]["distance"] = 12001
+    result = await flow.async_step_coordinates(
+        {CONF_LATITUDE: -34.91, CONF_LONGITUDE: 138.61}
+    )
+    assert result["step_id"] == "weather_name"
+    assert flow.data[CONF_FORECAST_LOCATION] == response["coordinate_information"]
+    flow = make_flow(entry_data, flow.data)
+    await flow.async_step_init()
+    result = await flow.async_step_existing()
+    assert result["step_id"] == "weather_name"
+    assert flow.data[CONF_FORECAST_LOCATION] == response["coordinate_information"]
+    location_client.search_coordinates.assert_awaited_once_with(-34.91, 138.61)
+
+
+@pytest.mark.asyncio
+async def test_named_place_selection_does_not_use_coordinate_search(location_client):
+    flow = ConfigFlow()
+    flow.hass = MagicMock(spec=HomeAssistant)
+    flow.hass.config = SimpleNamespace(location_name="Home")
+    await flow.async_step_user()
+    result = await flow.async_step_place_search({CONF_PLACE_SEARCH: "Location"})
+    assert result["step_id"] == "place"
+    result = await flow.async_step_place({CONF_PLACE_ID: "old-place"})
+    assert result["step_id"] == "weather_name"
+    assert flow.data[CONF_LATITUDE] == -34.8
+    assert flow.data[CONF_LONGITUDE] == 138.7
+    assert CONF_FORECAST_LOCATION not in flow.data
+    location_client.search_coordinates.assert_not_awaited()

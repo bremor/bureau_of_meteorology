@@ -17,6 +17,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from custom_components import bureau_of_meteorology as integration
 from custom_components.bureau_of_meteorology.const import (
     COLLECTOR,
+    CONF_FORECAST_LOCATION,
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     DOMAIN,
@@ -120,20 +121,28 @@ async def test_setup_entry_forwards_platforms_when_location_data_loaded(
 
 
 @pytest.mark.asyncio
-async def test_setup_migrates_an_unambiguous_saved_location(setup_env, monkeypatch):
+@pytest.mark.parametrize("remote", [False, True])
+async def test_setup_resolves_saved_coordinates_without_place(
+    setup_env, monkeypatch, remote
+):
     hass, entry = setup_env
     entry.data.pop(CONF_PLACE_ID)
     entry.data.pop(CONF_PLACE_NAME)
     place = {
         "id": "migrated-place",
         "name": "Melbourne",
-        "coordinate": {"latitude": -37.81, "longitude": 144.96},
+        "coordinate": {"latitude": -37.82, "longitude": 144.95},
     }
-    monkeypatch.setattr(
-        integration,
-        "search_places",
-        AsyncMock(return_value=[place]),
+    override = (
+        {
+            "gridcells": {"forecast": {"x": 3, "y": 4}},
+            "timezone": "Australia/Melbourne",
+        }
+        if remote
+        else None
     )
+    resolver = AsyncMock(return_value=(place, override))
+    monkeypatch.setattr(integration, "resolve_coordinates", resolver)
 
     async def fake_update(self):
         self.locations_data = {"data": {"timezone": "Australia/Melbourne"}}
@@ -143,34 +152,28 @@ async def test_setup_migrates_an_unambiguous_saved_location(setup_env, monkeypat
     assert await integration.async_setup_entry(hass, entry) is True
     assert entry.data[CONF_PLACE_ID] == "migrated-place"
     assert entry.data[CONF_PLACE_NAME] == "Melbourne"
+    assert entry.data[CONF_LATITUDE] == -37.81
+    assert entry.data[CONF_LONGITUDE] == 144.96
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    assert (collector.latitude, collector.longitude) == (-37.81, 144.96)
+    assert entry.data.get(CONF_FORECAST_LOCATION) == override
+    assert collector.forecast_location == override
+    assert resolver.await_args.args[1:] == (-37.81, 144.96)
 
 
 @pytest.mark.asyncio
-async def test_setup_requires_manual_place_selection_when_match_is_ambiguous(
-    setup_env, monkeypatch
-):
+async def test_setup_rejects_unresolved_coordinates(setup_env, monkeypatch):
     hass, entry = setup_env
     entry.data.pop(CONF_PLACE_ID)
     entry.data.pop(CONF_PLACE_NAME)
-    candidates = [
-        {
-            "id": "place-one",
-            "name": "Melbourne City",
-            "coordinate": {"latitude": -37.81, "longitude": 144.96},
-        },
-        {
-            "id": "place-two",
-            "name": "Melbourne Central",
-            "coordinate": {"latitude": -37.811, "longitude": 144.961},
-        },
-    ]
     monkeypatch.setattr(
         integration,
-        "search_places",
-        AsyncMock(return_value=candidates),
+        "resolve_coordinates",
+        AsyncMock(side_effect=ValueError("No place")),
     )
-
-    with pytest.raises(ConfigEntryNotReady, match="Choose the matching BoM place"):
+    with pytest.raises(
+        ConfigEntryNotReady, match="Unable to resolve the saved coordinates"
+    ):
         await integration.async_setup_entry(hass, entry)
 
     hass.config_entries.async_update_entry.assert_not_called()
@@ -276,3 +279,23 @@ async def test_unload_failure_leaves_registry_and_listener_untouched(
     registry_get.assert_not_called()
     listener.assert_not_called()
     assert entry.entry_id in hass.data[DOMAIN]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [({}, "12345"), ({"observation_station": "auto"}, "auto")],
+)
+async def test_setup_uses_station_option_before_entry_data(
+    setup_env, monkeypatch, options, expected
+):
+    hass, entry = setup_env
+    entry.data["observation_station"] = "12345"
+    entry.options = options
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Melbourne"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+    assert await integration.async_setup_entry(hass, entry)
+    assert hass.data[DOMAIN][entry.entry_id][COLLECTOR].station_id == expected

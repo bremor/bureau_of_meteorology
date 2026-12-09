@@ -21,10 +21,12 @@ from .const import (
     ATTR_API_NOW_LATER_LABEL,
     ATTR_API_NOW_TEMP_LATER,
     COLLECTOR,
+    CONF_FORECAST_LOCATION,
     CONF_FORECASTS_BASENAME,
     CONF_FORECASTS_CREATE,
     CONF_FORECASTS_DAYS,
     CONF_FORECASTS_MONITORED,
+    CONF_OBSERVATION_STATION,
     CONF_OBSERVATIONS_BASENAME,
     CONF_OBSERVATIONS_CREATE,
     CONF_OBSERVATIONS_MONITORED,
@@ -39,7 +41,10 @@ from .const import (
 )
 from .PyBoM.api_client import BoMApiError, NewApiClient
 from .PyBoM.new_collector import NewApiCollector
-from .PyBoM.places import find_unambiguous_nearby_place, search_places
+from .PyBoM.places import (
+    resolve_coordinates,
+    valid_coordinates,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,44 +82,45 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry):
     return True
 
 
+def saved_location_config(data, options):
+    """Read a coherent place/coordinate selection, preferring saved options."""
+    if options.get(CONF_PLACE_ID):
+        return options
+    if data.get(CONF_PLACE_ID):
+        return data
+    return {**data, **options}
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up BOM from a config entry."""
-    if entry.options.get(CONF_PLACE_ID):
-        place_config = entry.options
-    elif entry.data.get(CONF_PLACE_ID):
-        place_config = entry.data
-    else:
-        place_config = {**entry.data, **entry.options}
+    place_config = saved_location_config(entry.data, entry.options)
     place_id = place_config.get(CONF_PLACE_ID)
     latitude = place_config.get(CONF_LATITUDE)
     longitude = place_config.get(CONF_LONGITUDE)
 
     if not place_id:
-        if not isinstance(latitude, (int, float)) or not isinstance(
-            longitude, (int, float)
-        ):
+        if not valid_coordinates(latitude, longitude):
             raise ConfigEntryNotReady(
                 "The saved location has no coordinates; choose a BoM place in Configure"
             )
         client = NewApiClient(async_get_clientsession(hass))
         try:
-            candidates = await search_places(
-                client,
-                entry.data.get(CONF_PLACE_NAME) or entry.title,
+            place, forecast_override = await resolve_coordinates(
+                client, latitude, longitude
             )
-        except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+        except (
+            BoMApiError,
+            aiohttp.ClientError,
+            TimeoutError,
+            KeyError,
+            TypeError,
+            ValueError,
+            AttributeError,
+        ) as err:
             raise ConfigEntryNotReady(
-                "Unable to resolve the saved location using BoM place search"
+                "Unable to resolve the saved coordinates using BoM"
             ) from err
-        place = find_unambiguous_nearby_place(candidates, latitude, longitude)
-        if place is None:
-            raise ConfigEntryNotReady(
-                "Choose the matching BoM place in Configure before this entry can load"
-            )
-        coordinate = place["coordinate"]
         place_id = place["id"]
-        latitude = coordinate["latitude"]
-        longitude = coordinate["longitude"]
         new_data = {
             **entry.data,
             CONF_PLACE_ID: place_id,
@@ -122,13 +128,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             CONF_LATITUDE: latitude,
             CONF_LONGITUDE: longitude,
         }
+        if forecast_override is not None:
+            new_data[CONF_FORECAST_LOCATION] = forecast_override
+        else:
+            new_data.pop(CONF_FORECAST_LOCATION, None)
         hass.config_entries.async_update_entry(entry, data=new_data)
+        place_config = new_data
 
-    if latitude is None or longitude is None:
-        raise ConfigEntryNotReady("The selected BoM place has no coordinates")
+    if not valid_coordinates(latitude, longitude):
+        raise ConfigEntryNotReady("The selected BoM location has invalid coordinates")
 
     client = NewApiClient(async_get_clientsession(hass))
-    collector = NewApiCollector(client, place_id, latitude, longitude)
+    station_id = entry.options.get(
+        CONF_OBSERVATION_STATION, entry.data.get(CONF_OBSERVATION_STATION, "auto")
+    )
+    collector = NewApiCollector(
+        client,
+        place_id,
+        latitude,
+        longitude,
+        station_id,
+        forecast_location=place_config.get(CONF_FORECAST_LOCATION),
+    )
     coordinator = BomDataUpdateCoordinator(hass=hass, collector=collector)
     try:
         await coordinator.async_refresh()

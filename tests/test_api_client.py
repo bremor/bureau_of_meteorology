@@ -1064,3 +1064,16 @@ def test_missing_icons_and_rain_bounds_are_not_invented(
     assert hour["mdi_icon"] is None
     assert day["rain_amount_range"] == daily_range
     assert hour["rain_amount_range"] == hourly_range
+
+
+@pytest.mark.asyncio
+async def test_coordinate_search_uses_website_parameters():
+    session = Session()
+    await NewApiClient(session).search_coordinates(-12.460834, 130.844442)
+    assert session.calls[0]["url"] == f"{API_BASE}/locations/places/search"
+    assert session.calls[0]["params"] == {
+        "coordinate": '"130.844,-12.461"',
+        "filter": "type:place,nearby_type:bom_stn",
+        "radius": "100000",
+        "website-sort": "true",
+    }

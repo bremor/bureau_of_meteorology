@@ -18,6 +18,7 @@ from .const import MAP_MDI_ICON
 
 API_BASE = "https://api.bom.gov.au/apikey/v1"
 PLACE_AUTOCOMPLETE_URL = f"{API_BASE}/locations/places/autocomplete"
+PLACE_SEARCH_URL = f"{API_BASE}/locations/places/search"
 PLACE_DETAILS_URL = f"{API_BASE}/locations/places/details/place"
 PLACE_AUTOCOMPLETE_FILTER = (
     "nearby_type:bom_stn,elevation:300,capability:SENSOR_TEMPERATURE_DB,"
@@ -143,6 +144,18 @@ class NewApiClient:
             headers={
                 "Origin": "https://www.bom.gov.au",
                 "Referer": "https://www.bom.gov.au/",
+            },
+        )
+
+    async def search_coordinates(self, latitude: float, longitude: float):
+        """Resolve coordinates using BoM's location search."""
+        return await self._get_json(
+            PLACE_SEARCH_URL,
+            params={
+                "coordinate": f'"{longitude:.3f},{latitude:.3f}"',
+                "filter": "type:place,nearby_type:bom_stn",
+                "radius": "100000",
+                "website-sort": "true",
             },
         )
 
@@ -442,10 +455,13 @@ class NewApiPayloadMapper:
         }
 
     @classmethod
-    def observations_to_legacy(cls, place_details, observation_payload):
+    def observations_to_legacy(
+        cls, place_details, observation_payload, *, station=None
+    ):
         """Convert a station observation to the legacy observations structure."""
         place = place_details.get("place", {})
         nearest = (place.get("location_hierarchy", {}) or {}).get("nearest") or {}
+        selected = nearest if station is None else station
         observation = observation_payload.get("obs", {})
         station = observation_payload.get("stn") or {}
         identity = station.get("identity") or {}
@@ -501,9 +517,9 @@ class NewApiPayloadMapper:
                 "rain_since_9am": precip.get("since_0900lct_total_mm"),
                 "humidity": temp.get("rel_hum_percent"),
                 "station": {
-                    "bom_id": str(identity.get("bom_stn_num") or nearest.get("id")),
-                    "name": identity.get("bom_stn_name") or nearest.get("name"),
-                    "distance": nearest.get("distance"),
+                    "bom_id": str(identity.get("bom_stn_num") or selected.get("id")),
+                    "name": identity.get("bom_stn_name") or selected.get("name"),
+                    "distance": selected.get("distance"),
                 },
             },
         }

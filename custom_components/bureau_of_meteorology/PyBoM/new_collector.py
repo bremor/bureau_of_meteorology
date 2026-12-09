@@ -19,6 +19,7 @@ from .api_client import (
     NewApiPayloadMapper,
     _parse_utc_timestamp,
 )
+from .places import observation_stations
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -216,11 +217,16 @@ class NewApiCollector:
         place_id: str,
         latitude: float,
         longitude: float,
+        station_id: str = "auto",
+        *,
+        forecast_location: dict[str, Any] | None = None,
     ) -> None:
         self.client = client
         self.place_id = place_id
         self.latitude = latitude
         self.longitude = longitude
+        self.station_id = station_id
+        self.forecast_location = forecast_location
         self.place_details: dict[str, Any] | None = None
         self.locations_data: dict[str, Any] | None = None
         self.observations_data: dict[str, Any] = {
@@ -431,12 +437,22 @@ class NewApiCollector:
             if not success or details is None:
                 self.last_update_success = False
                 return self._coordinator_data()
+            if self.forecast_location is not None:
+                details = {
+                    **details,
+                    "place": {**details["place"], **self.forecast_location},
+                }
             self.place_details = details
             self.locations_data = NewApiPayloadMapper.place_to_location(details)
 
         place = self.place_details.get("place", {})
         nearest = (place.get("location_hierarchy") or {}).get("nearest") or {}
-        station_id = nearest.get("id")
+        if self.station_id == "auto":
+            station_id = nearest.get("id")
+            station = nearest
+        else:
+            station_id = self.station_id
+            station = observation_stations(place).get(station_id, {"id": station_id})
         if not station_id:
             self.last_update_success = False
             _LOGGER.error(
@@ -469,7 +485,7 @@ class NewApiCollector:
 
         if observation_payload is not None:
             self.observations_data = NewApiPayloadMapper.observations_to_legacy(
-                self.place_details, observation_payload
+                self.place_details, observation_payload, station=station
             )
             self._flatten_observations(self.observations_data["data"])
         if warnings_payload is not None and warnings_ok:
