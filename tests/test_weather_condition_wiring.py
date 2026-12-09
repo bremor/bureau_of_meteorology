@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1] / "custom_components/bureau_of_meteor
 spec = importlib.util.spec_from_file_location(
     "bom_conditions_wiring", ROOT / "conditions.py"
 )
+assert spec is not None
+assert spec.loader is not None
 conditions = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(conditions)
 
@@ -26,6 +28,7 @@ def mapping(path, name):
             isinstance(node, ast.AnnAssign)
             and isinstance(node.target, ast.Name)
             and node.target.id == name
+            and node.value is not None
         ):
             return ast.literal_eval(node.value)
         if isinstance(node, ast.Assign) and any(

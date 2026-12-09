@@ -79,6 +79,8 @@ class WeatherBase(WeatherEntity):
         self._update_callback()
 
     async def async_forecast_daily(self) -> list[Forecast]:
+        if self.collector.locations_data is None:
+            raise RuntimeError("BoM place details are not loaded")
         tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
         return [
             Forecast(
@@ -93,6 +95,8 @@ class WeatherBase(WeatherEntity):
         ]
 
     async def async_forecast_hourly(self) -> list[Forecast]:
+        if self.collector.locations_data is None:
+            raise RuntimeError("BoM place details are not loaded")
         tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
         return [
             Forecast(

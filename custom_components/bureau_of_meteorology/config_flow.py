@@ -1,5 +1,7 @@
 """Config flow for BOM."""
 
+from __future__ import annotations
+
 import logging
 
 import aiohttp
@@ -49,16 +51,17 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @callback
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
-    ) -> config_entries.OptionsFlow:
+    ) -> BomOptionsFlow:
         return BomOptionsFlow(config_entry)
 
     async def async_step_user(self, user_input=None):
         """Handle the initial step."""
+        # Voluptuous infers its untyped default parameter as the UNDEFINED sentinel.
         data_schema = vol.Schema(
             {
                 vol.Required(
                     CONF_PLACE_SEARCH,
-                    default=getattr(self.hass.config, "location_name", ""),
+                    default=getattr(self.hass.config, "location_name", ""),  # pyright: ignore[reportArgumentType]
                 ): str,
             }
         )
@@ -152,11 +155,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_sensors_create(self, user_input=None):
         """Handle the observations step."""
+        # Voluptuous infers its untyped default parameter as the UNDEFINED sentinel.
         data_schema = vol.Schema(
             {
-                vol.Required(CONF_OBSERVATIONS_CREATE, default=True): bool,
-                vol.Required(CONF_FORECASTS_CREATE, default=True): bool,
-                vol.Required(CONF_WARNINGS_CREATE, default=True): bool,
+                vol.Required(CONF_OBSERVATIONS_CREATE, default=True): bool,  # pyright: ignore[reportArgumentType]
+                vol.Required(CONF_FORECASTS_CREATE, default=True): bool,  # pyright: ignore[reportArgumentType]
+                vol.Required(CONF_WARNINGS_CREATE, default=True): bool,  # pyright: ignore[reportArgumentType]
             }
         )
 

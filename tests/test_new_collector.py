@@ -12,16 +12,27 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from custom_components.bureau_of_meteorology.PyBoM.api_client import (
+    PLACE_AUTOCOMPLETE_FILTER,
+    NewApiClient,
+)
 from custom_components.bureau_of_meteorology.PyBoM.new_collector import (
     NewApiCollector,
 )
 
 
-class FakeApiClient:
+class FakeApiClient(NewApiClient):
     def __init__(self):
         self.fail_observations = False
 
-    async def place_details(self, _place_id):
+    async def place_details(
+        self,
+        place_id,
+        *,
+        filter=PLACE_AUTOCOMPLETE_FILTER,
+        radius=100000,
+        nearby_limit=10,
+    ):
         return {
             "place": {
                 "id": "p1",
@@ -66,7 +77,7 @@ class FakeApiClient:
             },
         }
 
-    async def daily_forecasts(self, *_args):
+    async def daily_forecasts(self, x, y, timezone):
         return {
             "meta": {"issue_time_utc": "2026-07-21T10:33:26Z"},
             "fcst": {
@@ -91,7 +102,7 @@ class FakeApiClient:
             },
         }
 
-    async def hourly_forecasts(self, *_args):
+    async def hourly_forecasts(self, x, y, timezone):
         return {
             "meta": {"local_timezone": "Australia/Darwin"},
             "fcst": [
@@ -116,7 +127,7 @@ class FakeApiClient:
             ],
         }
 
-    async def three_hourly_forecasts(self, *_args):
+    async def three_hourly_forecasts(self, x, y, timezone):
         return {
             "fcst": [
                 {
@@ -140,7 +151,7 @@ class FakeApiClient:
             ]
         }
 
-    async def astronomical_forecasts(self, *_args):
+    async def astronomical_forecasts(self, longitude, latitude):
         return {
             "meta": {"local_timezone": "Australia/Darwin"},
             "fcst": {
@@ -156,8 +167,8 @@ class FakeApiClient:
             },
         }
 
-    async def forecast_texts(self, area_codes, _timezone):
-        assert area_codes == ["NT_ME001", "NT_PT001"]
+    async def forecast_texts(self, aac, timezone):
+        assert aac == ["NT_ME001", "NT_PT001"]
         return {
             "fcst": {
                 "daily": [
@@ -178,7 +189,7 @@ class FakeApiClient:
             }
         }
 
-    async def warnings(self, *_args):
+    async def warnings(self, longitude, latitude):
         return {"warnings": [{"id": "warning-1"}]}
 
 
@@ -189,6 +200,7 @@ async def test_new_collector_loads_and_maps_all_active_data():
     state = await collector.async_update()
 
     assert collector.last_update_success is True
+    assert collector.locations_data is not None
     assert collector.locations_data["data"]["name"] == "Darwin"
     assert collector.observations_data["data"]["temp"] == 24
     assert collector.observations_data["data"]["wind_speed_kilometre"] == 7
@@ -237,3 +249,20 @@ async def test_failed_refresh_keeps_cached_payload_and_reports_failure(monkeypat
 
     assert collector.last_update_success is False
     assert collector.observations_data == cached_observations
+
+
+@pytest.mark.asyncio
+async def test_missing_forecast_grid_preserves_payloads_and_marks_refresh_failed():
+    collector = NewApiCollector(FakeApiClient(), "p1", -12.46, 130.84)
+    await collector.async_update()
+    daily = copy.deepcopy(collector.daily_forecasts_data)
+    hourly = copy.deepcopy(collector.hourly_forecasts_data)
+    assert collector.place_details is not None
+    collector.place_details["place"]["gridcells"] = {}
+    collector._last_update = 0
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector.daily_forecasts_data == daily
+    assert collector.hourly_forecasts_data == hourly

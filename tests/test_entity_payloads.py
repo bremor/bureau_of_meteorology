@@ -123,6 +123,25 @@ async def test_weather_hourly_forecast_builds_expected_dicts():
     ]
 
 
+@pytest.mark.asyncio
+async def test_weather_forecast_requires_place_details():
+    collector = _collector(locations_data=None)
+    weather = WeatherDaily(_hass_data(collector), "Home")
+
+    with pytest.raises(RuntimeError, match="BoM place details are not loaded"):
+        await weather.async_forecast_daily()
+
+
+def test_observation_attributes_require_place_details():
+    collector = _collector(locations_data=None)
+    sensor = ObservationSensor(
+        _hass_data(collector), "Home", "temp", SensorEntityDescription(key="temp")
+    )
+
+    with pytest.raises(RuntimeError, match="BoM place details are not loaded"):
+        _ = sensor.extra_state_attributes
+
+
 def test_observation_sensor_state_and_attributes_for_temperature_and_dew_point():
     collector = _collector(
         observations_data={

@@ -231,9 +231,11 @@ class NewApiCollector:
 
         observation_payload, observations_ok = observations_result
         warnings_payload, warnings_ok = warnings_result
-        self.daily_forecasts_data, self.hourly_forecasts_data, forecasts_ok = (
-            forecasts_result
-        )
+        daily_forecasts, hourly_forecasts, forecasts_ok = forecasts_result
+        if daily_forecasts is not None:
+            self.daily_forecasts_data = daily_forecasts
+        if hourly_forecasts is not None:
+            self.hourly_forecasts_data = hourly_forecasts
 
         if observation_payload is not None:
             self.observations_data = NewApiPayloadMapper.observations_to_legacy(

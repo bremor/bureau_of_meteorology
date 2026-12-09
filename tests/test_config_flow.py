@@ -2,6 +2,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -9,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
+from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.bureau_of_meteorology.config_flow import ConfigFlow
@@ -51,9 +54,13 @@ def entry_data():
 
 
 def make_flow(data, options):
-    entry = SimpleNamespace(data=data, options=options, title="Location")
+    entry = MagicMock(spec=ConfigEntry)
+    entry.data = data
+    entry.options = options
+    entry.title = "Location"
     flow = ConfigFlow.async_get_options_flow(entry)
-    flow.hass = SimpleNamespace(config=SimpleNamespace(latitude=-35.0, longitude=139.0))
+    flow.hass = MagicMock(spec=HomeAssistant)
+    flow.hass.config = SimpleNamespace(latitude=-35.0, longitude=139.0)
     flow.location = {
         "name": "Location",
         "location_hierarchy": {

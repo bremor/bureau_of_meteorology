@@ -241,6 +241,8 @@ class ObservationSensor(SensorBase):
         """Return the state attributes of the sensor."""
         attr = {}
 
+        if self.collector.locations_data is None:
+            raise RuntimeError("BoM place details are not loaded")
         tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
         for key in self.collector.observations_data["metadata"]:
             try:
@@ -328,6 +330,8 @@ class ForecastSensor(SensorBase):
 
         # If there is no data for this day, do not add attributes for this day.
         if self.day < len(self.collector.daily_forecasts_data["data"]):
+            if self.collector.locations_data is None:
+                raise RuntimeError("BoM place details are not loaded")
             tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
             for key in self.collector.daily_forecasts_data["metadata"]:
                 try:
@@ -362,6 +366,8 @@ class ForecastSensor(SensorBase):
         # If there is no data for this day, return state as 'None'.
         if self.day < len(self.collector.daily_forecasts_data["data"]):
             if self.device_class == SensorDeviceClass.TIMESTAMP:
+                if self.collector.locations_data is None:
+                    raise RuntimeError("BoM place details are not loaded")
                 tzinfo = zoneinfo.ZoneInfo(
                     self.collector.locations_data["data"]["timezone"]
                 )
@@ -385,6 +391,8 @@ class ForecastSensor(SensorBase):
                     # BOM occasionally sends a start time without an end time.
                     return None
                 else:
+                    if self.collector.locations_data is None:
+                        raise RuntimeError("BoM place details are not loaded")
                     utc = UTC
                     local = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
                     start_time = datetime.strptime(self.collector.daily_forecasts_data["data"][self.day]["uv_start_time"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=utc).astimezone(local)
