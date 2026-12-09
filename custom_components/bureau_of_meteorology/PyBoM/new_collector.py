@@ -5,19 +5,192 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
+from datetime import date
 from typing import Any
 
 import aiohttp
 
-from .api_client import BoMApiError, NewApiClient, NewApiPayloadMapper
+from .api_client import (
+    BoMApiError,
+    NewApiClient,
+    NewApiPayloadMapper,
+    _parse_utc_timestamp,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 MAX_RETRIES = 3
 RETRY_DELAY_BASE = 2
 MIN_UPDATE_INTERVAL = 5 * 60
+
+
+def _valid_date(value: Any) -> bool:
+    if _parse_utc_timestamp(value) is not None:
+        return True
+    try:
+        date.fromisoformat(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _mapping_or_none(value: Any) -> bool:
+    return value is None or isinstance(value, dict)
+
+
+def _valid_numbers(data: dict[str, Any], keys: tuple[str, ...]) -> bool:
+    return all(
+        (value := data.get(key)) is None
+        or (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        )
+        for key in keys
+    )
+
+
+def _valid_air_fields(item: dict[str, Any]) -> bool:
+    if not _mapping_or_none(item.get("atm")):
+        return False
+    air = item.get("atm") or {}
+    if not _mapping_or_none(air.get("surf_air")):
+        return False
+    air = air.get("surf_air") or {}
+    if not all(
+        _mapping_or_none(air.get(key))
+        for key in ("weather", "precip", "radiation", "wind")
+    ):
+        return False
+    weather = air.get("weather") or {}
+    icon_code = weather.get("icon_code")
+    return (
+        (icon_code is None or isinstance(icon_code, (str, int)))
+        and _valid_numbers(
+            air, ("temp_max_cel", "temp_min_cel", "temp_cel", "hum_relative_percent")
+        )
+        and _valid_numbers(
+            air.get("precip") or {},
+            (
+                "exceeding_75percentchance_total_mm",
+                "exceeding_25percentchance_total_mm",
+                "exceeding_50percentchance_total_mm",
+                "any_probability_percent",
+                "precip_any_probability_percent",
+            ),
+        )
+        and _valid_numbers(
+            air.get("radiation") or {}, ("uv_clear_sky_max_code", "uv_clear_sky_code")
+        )
+        and _valid_numbers(
+            air.get("wind") or {},
+            ("dirn_10m_deg_t", "speed_10m_avg_mps", "gust_speed_10m_max_mps"),
+        )
+    )
+
+
+def _valid_daily(payload: Any) -> bool:
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("fcst"), dict)
+        or not _mapping_or_none(payload.get("meta"))
+    ):
+        return False
+    rows = payload["fcst"].get("daily")
+    return (
+        isinstance(rows, list)
+        and bool(rows)
+        and all(
+            isinstance(item, dict)
+            and _valid_date(item.get("date_utc"))
+            and _valid_air_fields(item)
+            for item in rows
+        )
+    )
+
+
+def _valid_hourly(payload: Any) -> bool:
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("fcst"), list)
+        or not _mapping_or_none(payload.get("meta"))
+    ):
+        return False
+    days = payload["fcst"]
+    if not days or not all(
+        isinstance(day, dict) and isinstance(day.get("1hourly", []), list)
+        for day in days
+    ):
+        return False
+    rows = [item for day in days for item in day.get("1hourly", [])]
+    return bool(rows) and all(
+        isinstance(item, dict)
+        and _parse_utc_timestamp(item.get("time_utc")) is not None
+        and _valid_air_fields(item)
+        for item in rows
+    )
+
+
+def _valid_warnings(payload: Any) -> bool:
+    return (
+        isinstance(payload, dict)
+        and isinstance(payload.get("warnings"), list)
+        and all(
+            isinstance(item, dict)
+            and isinstance(item.get("id"), str)
+            and bool(item["id"].strip())
+            for item in payload["warnings"]
+        )
+    )
+
+
+def _valid_optional_daily(payload: Any) -> bool:
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("fcst"), dict)
+        or not _mapping_or_none(payload.get("meta"))
+    ):
+        return False
+    rows = payload["fcst"].get("daily")
+    if not isinstance(rows, list):
+        return False
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or not _valid_air_fields(row)
+            or (row.get("date_utc") is not None and not _valid_date(row["date_utc"]))
+        ):
+            return False
+        if not _mapping_or_none(row.get("terr")):
+            return False
+        terrain = row.get("terr") or {}
+        if not _mapping_or_none(row.get("astro")) or not _mapping_or_none(
+            terrain.get("surf_land")
+        ):
+            return False
+    return True
+
+
+def _valid_three_hourly(payload: Any) -> bool:
+    if not isinstance(payload, dict) or not isinstance(payload.get("fcst"), list):
+        return False
+    for day in payload["fcst"]:
+        if not isinstance(day, dict) or not isinstance(day.get("3hourly", []), list):
+            return False
+        if not all(
+            isinstance(row, dict)
+            and _valid_air_fields(row)
+            and all(
+                row.get(key) is None or _parse_utc_timestamp(row[key]) is not None
+                for key in ("start_time_utc", "end_time_utc")
+            )
+            for row in day.get("3hourly", [])
+        ):
+            return False
+    return True
 
 
 class NewApiCollector:
@@ -54,6 +227,7 @@ class NewApiCollector:
         self.hourly_forecasts_data: dict[str, Any] = {"metadata": {}, "data": []}
         self.warnings_data: dict[str, Any] = {"metadata": {}, "data": []}
         self.last_update_success = False
+        self.warnings_update_success = False
         self._cache: dict[str, dict[str, Any]] = {}
         self._last_update = 0.0
 
@@ -61,7 +235,8 @@ class NewApiCollector:
         self,
         key: str,
         request: Callable[[], Awaitable[dict[str, Any]]],
-    ) -> tuple[dict[str, Any] | None, bool]:
+        validator: Callable[[Any], bool] | None = None,
+    ) -> tuple[dict[str, Any] | None, bool, bool]:
         for attempt in range(MAX_RETRIES):
             try:
                 data = await request()
@@ -81,15 +256,23 @@ class NewApiCollector:
                 _LOGGER.error("BoM %s request failed: %s", key, err)
                 cached = self._cache.get(key)
                 return (
-                    (copy.deepcopy(cached["data"]), False)
+                    (copy.deepcopy(cached["data"]), False, False)
                     if cached is not None
-                    else (None, False)
+                    else (None, False, False)
                 )
 
+            if validator is not None and not validator(data):
+                _LOGGER.error("BoM %s response is malformed or incomplete", key)
+                cached = self._cache.get(key)
+                return (
+                    (copy.deepcopy(cached["data"]), False, True)
+                    if cached is not None
+                    else (None, False, True)
+                )
             self._cache[key] = {"data": copy.deepcopy(data), "timestamp": time.time()}
-            return data, True
+            return data, True, False
 
-        return None, False
+        return None, False, False
 
     @staticmethod
     def _area_codes(place: dict[str, Any]) -> tuple[list[str], str | None]:
@@ -162,13 +345,30 @@ class NewApiCollector:
                 precis_code, timezone
             )
 
-        results = await asyncio.gather(
-            *(self._fetch(key, request) for key, request in requests.items())
-        )
-        payloads = {
-            key: data for key, (data, _success) in zip(requests, results, strict=True)
+        validators = {
+            "daily_forecasts": _valid_daily,
+            "hourly_forecasts": _valid_hourly,
+            "three_hourly_forecasts": _valid_three_hourly,
+            "astronomical_forecasts": _valid_optional_daily,
+            "forecast_texts": _valid_optional_daily,
+            "precis_forecast_texts": _valid_optional_daily,
         }
-        success = all(ok for _data, ok in results)
+        results = await asyncio.gather(
+            *(
+                self._fetch(key, request, validators.get(key))
+                for key, request in requests.items()
+            )
+        )
+        results_by_key = dict(zip(requests, results, strict=True))
+        success = all(
+            results_by_key[key][1] for key in ("daily_forecasts", "hourly_forecasts")
+        )
+        if not success:
+            return None, None, False
+        payloads = {
+            key: data if ok else None
+            for key, (data, ok, _invalid) in results_by_key.items()
+        }
         mapped = NewApiPayloadMapper.forecasts_to_legacy(
             payloads.get("daily_forecasts"),
             payloads.get("hourly_forecasts"),
@@ -197,10 +397,10 @@ class NewApiCollector:
         data: dict[str, Any] = {}
         observation = (self.observations_data or {}).get("data") or {}
         data.update(observation)
-        self._flatten_observations(data)
         first_day = (self.daily_forecasts_data or {}).get("data") or []
         if first_day:
             data.update(first_day[0])
+        data["warnings"] = len(self.warnings_data["data"])
         return data
 
     async def async_update(self) -> dict[str, Any]:
@@ -211,7 +411,7 @@ class NewApiCollector:
         self._last_update = now
         self.last_update_success = True
         if self.place_details is None:
-            details, success = await self._fetch(
+            details, success, _invalid = await self._fetch(
                 "place_details", lambda: self.client.place_details(self.place_id)
             )
             if not success or details is None:
@@ -238,12 +438,14 @@ class NewApiCollector:
             self._fetch(
                 "warnings",
                 lambda: self.client.warnings(self.longitude, self.latitude),
+                _valid_warnings,
             ),
             self._request_forecasts(place),
         )
 
-        observation_payload, observations_ok = observations_result
-        warnings_payload, warnings_ok = warnings_result
+        observation_payload, observations_ok, _ = observations_result
+        warnings_payload, warnings_ok, warnings_invalid = warnings_result
+        self.warnings_update_success = warnings_ok
         daily_forecasts, hourly_forecasts, forecasts_ok = forecasts_result
         if daily_forecasts is not None:
             self.daily_forecasts_data = daily_forecasts
@@ -255,10 +457,12 @@ class NewApiCollector:
                 self.place_details, observation_payload
             )
             self._flatten_observations(self.observations_data["data"])
-        if warnings_payload is not None:
+        if warnings_payload is not None and warnings_ok:
             self.warnings_data = NewApiPayloadMapper.warnings_to_legacy(
                 warnings_payload
             )
 
-        self.last_update_success = observations_ok and warnings_ok and forecasts_ok
+        self.last_update_success = (
+            observations_ok and (warnings_ok or warnings_invalid) and forecasts_ok
+        )
         return self._coordinator_data()

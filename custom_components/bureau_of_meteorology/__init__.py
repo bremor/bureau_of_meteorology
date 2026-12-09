@@ -16,6 +16,10 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
+    ATTR_API_NON_NOW_LABEL,
+    ATTR_API_NON_TEMP_NOW,
+    ATTR_API_NOW_LATER_LABEL,
+    ATTR_API_NOW_TEMP_LATER,
     COLLECTOR,
     CONF_FORECASTS_BASENAME,
     CONF_FORECASTS_CREATE,
@@ -157,66 +161,59 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
     """Remove unconfigured entities and unload the config entry."""
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not unload_ok:
+        return False
 
+    def setting(key, default=None):
+        return entry.options.get(key, entry.data.get(key, default))
+
+    entities_to_keep = set()
+    if setting(CONF_OBSERVATIONS_CREATE) is True:
+        name = setting(CONF_OBSERVATIONS_BASENAME)
+        for observation in setting(CONF_OBSERVATIONS_MONITORED, []):
+            entities_to_keep.add(("sensor", f"{name}_{observation}"))
+
+    if setting(CONF_FORECASTS_CREATE) is True:
+        name = setting(CONF_FORECASTS_BASENAME)
+        now_fields = {
+            ATTR_API_NON_NOW_LABEL,
+            ATTR_API_NON_TEMP_NOW,
+            ATTR_API_NOW_LATER_LABEL,
+            ATTR_API_NOW_TEMP_LATER,
+        }
+        for forecast in setting(CONF_FORECASTS_MONITORED, []):
+            if forecast in now_fields:
+                entities_to_keep.add(("sensor", f"{name}_{forecast}"))
+            else:
+                for day in range(setting(CONF_FORECASTS_DAYS, 0) + 1):
+                    entities_to_keep.add(("sensor", f"{name}_{day}_{forecast}"))
+
+    if setting(CONF_WARNINGS_CREATE) is True:
+        name = entry.options.get(
+            CONF_WARNINGS_BASENAME,
+            entry.data.get(
+                CONF_WARNINGS_BASENAME,
+                entry.options.get(
+                    CONF_FORECASTS_BASENAME, entry.data.get(CONF_FORECASTS_BASENAME)
+                ),
+            ),
+        )
+        if name is not None:
+            entities_to_keep.add(("sensor", f"{name}_warnings"))
+
+    name = setting(CONF_WEATHER_NAME, "Home")
+    entities_to_keep.update({("weather", name), ("weather", f"{name}_hourly")})
     entity_registry = er.async_get(hass)
-    entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
-    entities_to_keep = []
-
-    # if observations are enabled, keep the configured observation sensors
-    if entry.options.get(CONF_OBSERVATIONS_CREATE) is True:
-        for observation in entry.options.get(CONF_OBSERVATIONS_MONITORED):
-            entities_to_keep.append(
-                f"sensor.{str(entry.options.get(CONF_OBSERVATIONS_BASENAME)).lower()}_{str(observation).lower()}"
-            )
-
-    # if forecasts are enabled, keep the configured forecast sensors
-    if entry.options.get(CONF_FORECASTS_CREATE) is True:
-        for day in range(entry.options.get(CONF_FORECASTS_DAYS, 0) + 1):
-            for forecast in entry.options.get(CONF_FORECASTS_MONITORED):
-                if forecast in [
-                    "now_now_label",
-                    "now_temp_now",
-                    "now_later_label",
-                    "now_temp_later",
-                ]:
-                    if day == 0:
-                        entities_to_keep.append(
-                            f"sensor.{str(entry.options.get(CONF_FORECASTS_BASENAME)).lower()}_{str(forecast).lower()}"
-                        )
-                    else:
-                        entities_to_keep.append(
-                            f"sensor.{str(entry.options.get(CONF_FORECASTS_BASENAME)).lower()}_{day}_{str(forecast).lower()}"
-                        )
-
-    # if warnings are enabled, keep the warnings sensor
-    if entry.options.get(CONF_WARNINGS_CREATE) is True:
-        basename = entry.options.get(CONF_WARNINGS_BASENAME)
-        if basename is None:
-            basename = entry.options.get(CONF_FORECASTS_BASENAME)
-            if basename:
-                entities_to_keep.append(f"sensor.{str(basename).lower()}_warnings")
-
-    # if the weather entity basename has not changed, keep the weather entities
-    weather_name = entry.options.get(
-        CONF_WEATHER_NAME, entry.data.get(CONF_WEATHER_NAME, "Home")
-    )
-    entities_to_keep.append(f"weather.{str(weather_name).lower()}")
-    entities_to_keep.append(f"weather.{str(weather_name).lower()}_hourly")
-
-    _LOGGER.debug("Keeping %s", entities_to_keep)
-
-    # remove any sensors that are not configured
-    for entity in entities:
-        if entity.entity_id not in entities_to_keep:
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        domain = entity.entity_id.partition(".")[0]
+        if (domain, entity.unique_id) not in entities_to_keep:
             entity_registry.async_remove(entity_id=entity.entity_id)
             _LOGGER.debug("Removing %s from entity registry", entity.entity_id)
 
-    if unload_ok:
-        update_listener = hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER]
-        update_listener()
-        hass.data[DOMAIN].pop(entry.entry_id)
-
-    return unload_ok
+    update_listener = hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER]
+    update_listener()
+    hass.data[DOMAIN].pop(entry.entry_id)
+    return True
 
 
 class BomDataUpdateCoordinator(DataUpdateCoordinator):

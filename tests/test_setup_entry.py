@@ -20,6 +20,7 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     DOMAIN,
+    UPDATE_LISTENER,
 )
 from custom_components.bureau_of_meteorology.PyBoM import (
     new_collector as collector_module,
@@ -174,3 +175,104 @@ async def test_setup_requires_manual_place_selection_when_match_is_ambiguous(
 
     hass.config_entries.async_update_entry.assert_not_called()
     hass.config_entries.async_forward_entry_setups.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unload_preserves_configured_unique_ids_and_removes_deselected(
+    setup_env, monkeypatch
+):
+    hass, entry = setup_env
+    entry.data.update(
+        {
+            "observations_create": True,
+            "observations_basename": "Station",
+            "observations_monitored": ["temp", "humidity"],
+            "forecasts_create": True,
+            "forecasts_basename": "Forecast",
+            "forecasts_days": 1,
+            "forecasts_monitored": ["temp_max", "now_now_label"],
+            "warnings_create": True,
+            "warnings_basename": "Alerts",
+            "weather_name": "Home",
+        }
+    )
+    entry.options = {"observations_monitored": ["temp"]}
+    listener = MagicMock()
+    hass.data[DOMAIN] = {entry.entry_id: {UPDATE_LISTENER: listener}}
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    registry = SimpleNamespace(async_remove=MagicMock())
+    entities = [
+        SimpleNamespace(entity_id="sensor.my_custom_name", unique_id="Station_temp"),
+        SimpleNamespace(
+            entity_id="sensor.disabled",
+            unique_id="Forecast_0_temp_max",
+            disabled_by="user",
+        ),
+        SimpleNamespace(entity_id="sensor.tomorrow", unique_id="Forecast_1_temp_max"),
+        SimpleNamespace(
+            entity_id="sensor.today_label", unique_id="Forecast_now_now_label"
+        ),
+        SimpleNamespace(entity_id="sensor.alerts", unique_id="Alerts_warnings"),
+        SimpleNamespace(entity_id="weather.custom", unique_id="Home"),
+        SimpleNamespace(entity_id="weather.custom_hourly", unique_id="Home_hourly"),
+        SimpleNamespace(entity_id="sensor.old_humidity", unique_id="Station_humidity"),
+        SimpleNamespace(entity_id="sensor.old_day", unique_id="Forecast_2_temp_max"),
+    ]
+    monkeypatch.setattr(integration.er, "async_get", lambda _hass: registry)
+    monkeypatch.setattr(
+        integration.er,
+        "async_entries_for_config_entry",
+        lambda _registry, _id: entities,
+    )
+
+    assert await integration.async_unload_entry(hass, entry) is True
+
+    assert {
+        call.kwargs["entity_id"] for call in registry.async_remove.call_args_list
+    } == {
+        "sensor.old_humidity",
+        "sensor.old_day",
+    }
+    listener.assert_called_once()
+    assert entry.entry_id not in hass.data[DOMAIN]
+
+
+@pytest.mark.asyncio
+async def test_unload_preserves_warning_using_forecast_basename_fallback(
+    setup_env, monkeypatch
+):
+    hass, entry = setup_env
+    entry.data.update({"warnings_create": True, "forecasts_basename": "Forecast"})
+    hass.data[DOMAIN] = {entry.entry_id: {UPDATE_LISTENER: MagicMock()}}
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    registry = SimpleNamespace(async_remove=MagicMock())
+    entities = [
+        SimpleNamespace(entity_id="sensor.custom_alerts", unique_id="Forecast_warnings")
+    ]
+    monkeypatch.setattr(integration.er, "async_get", lambda _hass: registry)
+    monkeypatch.setattr(
+        integration.er,
+        "async_entries_for_config_entry",
+        lambda _registry, _id: entities,
+    )
+
+    assert await integration.async_unload_entry(hass, entry) is True
+    registry.async_remove.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unload_failure_leaves_registry_and_listener_untouched(
+    setup_env, monkeypatch
+):
+    hass, entry = setup_env
+    listener = MagicMock()
+    hass.data[DOMAIN] = {entry.entry_id: {UPDATE_LISTENER: listener}}
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=False)
+    registry_get = MagicMock()
+    monkeypatch.setattr(integration.er, "async_get", registry_get)
+
+    assert await integration.async_unload_entry(hass, entry) is False
+
+    registry_get.assert_not_called()
+    listener.assert_not_called()
+    assert entry.entry_id in hass.data[DOMAIN]

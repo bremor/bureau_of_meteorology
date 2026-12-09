@@ -77,7 +77,7 @@ async def test_weather_daily_forecast_builds_expected_dicts():
             "datetime": "2024-01-01T09:30:00",
             "native_temperature": 31,
             "condition": "sunny",
-            "templow": 24,
+            "native_templow": 24,
             "native_precipitation": 5,
             "precipitation_probability": 60,
         }
@@ -116,11 +116,53 @@ async def test_weather_hourly_forecast_builds_expected_dicts():
             "precipitation_probability": 30,
             "wind_bearing": 150,
             "native_wind_speed": 18,
-            "wind_gust_speed": 28,
+            "native_wind_gust_speed": 28,
             "humidity": 55,
             "uv_index": 4,
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_weather_forecasts_allow_missing_condition():
+    collector = _collector(
+        daily_forecasts_data={
+            "data": [
+                {
+                    "date": "2024-01-01T00:00:00Z",
+                    "temp_max": 31,
+                    "temp_min": 24,
+                    "icon_descriptor": None,
+                    "rain_amount_max": None,
+                    "rain_chance": None,
+                }
+            ]
+        },
+        hourly_forecasts_data={
+            "data": [
+                {
+                    "time": "2024-01-01T00:00:00Z",
+                    "temp": 29,
+                    "icon_descriptor": None,
+                    "rain_amount_max": None,
+                    "rain_chance": None,
+                    "wind_direction": None,
+                    "wind_speed_kilometre": None,
+                    "wind_gust_speed_kilometre": None,
+                    "relative_humidity": None,
+                    "uv": None,
+                }
+            ]
+        },
+    )
+    data = _hass_data(collector)
+
+    assert (await WeatherDaily(data, "Home").async_forecast_daily())[0][
+        "condition"
+    ] is None
+    assert (await WeatherHourly(data, "Home").async_forecast_hourly())[0][
+        "condition"
+    ] is None
 
 
 @pytest.mark.asyncio

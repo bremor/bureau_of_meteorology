@@ -433,6 +433,11 @@ class WarningsSensor(SensorBase):
         return f"{self.location_name}_{self.sensor_name}"
 
     @property
+    def available(self) -> bool:
+        """Do not present stale warnings after an invalid response."""
+        return super().available and self.collector.warnings_update_success
+
+    @property
     def native_value(self):
         """Return the state of the device."""
         return (self.coordinator.data or {}).get(self.entity_description.key)

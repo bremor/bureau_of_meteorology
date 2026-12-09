@@ -15,6 +15,7 @@ def test_warning_sensor_exposes_new_api_payload_and_availability():
     warnings = [{"id": "warning-1", "title": "Synthetic warning"}]
     collector = SimpleNamespace(
         last_update_success=True,
+        warnings_update_success=True,
         warnings_data={
             "metadata": {"source": "synthetic"},
             "data": warnings,
@@ -37,6 +38,9 @@ def test_warning_sensor_exposes_new_api_payload_and_availability():
         "attribution": ATTRIBUTION,
     }
 
+    collector.warnings_update_success = False
+    assert sensor.available is False
+    collector.warnings_update_success = True
     collector.last_update_success = False
     assert sensor.available is False
     collector.last_update_success = True

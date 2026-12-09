@@ -3,6 +3,7 @@
 import copy
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import aiohttp
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from custom_components.bureau_of_meteorology.const import WARNING_SENSOR_TYPES
 from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     PLACE_AUTOCOMPLETE_FILTER,
     BoMApiError,
@@ -20,6 +22,7 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
 from custom_components.bureau_of_meteorology.PyBoM.new_collector import (
     NewApiCollector,
 )
+from custom_components.bureau_of_meteorology.sensor import WarningsSensor
 
 
 class FakeApiClient(NewApiClient):
@@ -213,6 +216,23 @@ async def test_new_collector_loads_and_maps_all_active_data():
     assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
     assert collector.warnings_data["data"] == [{"id": "warning-1"}]
     assert state["temp"] == 24
+    assert state["warnings"] == 1
+    assert {
+        key: state[key]
+        for key in (
+            "wind_direction",
+            "wind_speed_kilometre",
+            "wind_speed_knot",
+            "gust_speed_kilometre",
+            "gust_speed_knot",
+        )
+    } == {
+        "wind_direction": "W",
+        "wind_speed_kilometre": 7,
+        "wind_speed_knot": 4,
+        "gust_speed_kilometre": 14,
+        "gust_speed_knot": 8,
+    }
 
 
 @pytest.mark.asyncio
@@ -274,11 +294,12 @@ async def test_forecast_texts_skipped_without_usable_forecast_codes():
 
 
 @pytest.mark.asyncio
-async def test_failed_forecast_text_refresh_marks_update_failed(monkeypatch):
+async def test_failed_forecast_text_refresh_clears_text_without_failing_update(
+    monkeypatch, caplog
+):
     client = FakeApiClient()
     collector = NewApiCollector(client, "p1", -12.46, 130.84)
     await collector.async_update()
-    cached_daily = copy.deepcopy(collector.daily_forecasts_data)
     client.forecast_texts = AsyncMock(side_effect=BoMApiError(422, "forecast_texts"))
     collector._last_update = 0
     monkeypatch.setattr(
@@ -288,8 +309,12 @@ async def test_failed_forecast_text_refresh_marks_update_failed(monkeypatch):
 
     await collector.async_update()
 
-    assert collector.last_update_success is False
-    assert collector.daily_forecasts_data == cached_daily
+    assert collector.last_update_success is True
+    assert collector.daily_forecasts_data["data"][0]["extended_text"] is None
+    assert collector.daily_forecasts_data["data"][0]["short_text"] is None
+    assert collector.daily_forecasts_data["data"][0]["fire_danger"] is None
+    assert collector.daily_forecasts_data["data"][0]["temp_max"] == 30
+    assert "BoM forecast_texts request failed" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -308,6 +333,8 @@ async def test_collector_throttle_returns_current_data_without_changing_status(
 
     assert second == first
     assert collector.last_update_success is False
+    assert second["wind_speed_kilometre"] == 7
+    assert second["gust_speed_kilometre"] == 14
 
 
 @pytest.mark.asyncio
@@ -344,3 +371,208 @@ async def test_missing_forecast_grid_preserves_payloads_and_marks_refresh_failed
     assert collector.last_update_success is False
     assert collector.daily_forecasts_data == daily
     assert collector.hourly_forecasts_data == hourly
+
+
+@pytest.mark.asyncio
+async def test_missing_wind_is_explicitly_missing_in_coordinator_data():
+    client = FakeApiClient()
+    observation = await client.latest_observations("14015")
+    observation["obs"]["wind"] = {}
+    client.latest_observations = AsyncMock(return_value=observation)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    data = await collector.async_update()
+
+    assert data["wind_direction"] is None
+    assert data["wind_speed_kilometre"] is None
+    assert data["gust_speed_kilometre"] is None
+
+
+@pytest.mark.parametrize(
+    ("method", "invalid_payload"),
+    [
+        ("daily_forecasts", {}),
+        ("daily_forecasts", {"fcst": {"daily": []}}),
+        ("daily_forecasts", {"fcst": {"daily": [{"date_utc": "bad"}]}}),
+        ("hourly_forecasts", {"fcst": []}),
+        ("hourly_forecasts", {"fcst": [{"1hourly": [{"time_utc": "bad"}]}]}),
+        ("hourly_forecasts", {"fcst": [{"1hourly": "invalid"}]}),
+        (
+            "daily_forecasts",
+            {
+                "fcst": {
+                    "daily": [
+                        {
+                            "date_utc": "2026-07-22",
+                            "atm": {"surf_air": {"temp_max_cel": "not a number"}},
+                        }
+                    ]
+                }
+            },
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_invalid_core_forecast_does_not_replace_data_or_cache(
+    method, invalid_payload
+):
+    client = FakeApiClient()
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    old_daily = copy.deepcopy(collector.daily_forecasts_data)
+    old_hourly = copy.deepcopy(collector.hourly_forecasts_data)
+    old_cache = copy.deepcopy(collector._cache[method])
+    setattr(client, method, AsyncMock(return_value=invalid_payload))
+    collector._last_update = 0
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector.daily_forecasts_data == old_daily
+    assert collector.hourly_forecasts_data == old_hourly
+    assert collector._cache[method] == old_cache
+
+
+@pytest.mark.parametrize("invalid", [{}, {"warnings": None}, {"warnings": [{}]}])
+@pytest.mark.asyncio
+async def test_malformed_warnings_only_disable_warning_sensor_and_recover(invalid):
+    client = FakeApiClient()
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    old_warnings = copy.deepcopy(collector.warnings_data)
+    old_cache = copy.deepcopy(collector._cache["warnings"])
+    coordinator = SimpleNamespace(last_update_success=True, data={})
+    sensor = WarningsSensor(
+        {"collector": collector, "coordinator": coordinator},
+        "Home",
+        "warnings",
+        WARNING_SENSOR_TYPES[0],
+    )
+    client.warnings = AsyncMock(return_value=invalid)
+    collector._last_update = 0
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.warnings_update_success is False
+    assert sensor.available is False
+    assert collector.warnings_data == old_warnings
+    assert collector._cache["warnings"] == old_cache
+
+    client.warnings = AsyncMock(return_value={"warnings": []})
+    collector._last_update = 0
+    await collector.async_update()
+    assert sensor.available is True
+    assert sensor.state == 0
+    assert collector.warnings_data["data"] == []
+
+
+@pytest.mark.asyncio
+async def test_warning_transport_failure_retains_existing_global_failure_behavior(
+    monkeypatch,
+):
+    client = FakeApiClient()
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    old_warnings = copy.deepcopy(collector.warnings_data)
+    client.warnings = AsyncMock(side_effect=BoMApiError(503, "warnings"))
+    collector._last_update = 0
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector.warnings_update_success is False
+    assert collector.warnings_data == old_warnings
+
+
+@pytest.mark.asyncio
+async def test_null_optional_weather_fields_do_not_invalidate_core_forecasts():
+    client = FakeApiClient()
+    daily = await client.daily_forecasts(316, 651, "Australia/Darwin")
+    hourly = await client.hourly_forecasts(316, 651, "Australia/Darwin")
+    daily["fcst"]["daily"][0]["atm"]["surf_air"]["weather"] = None
+    daily["fcst"]["daily"][0]["atm"]["surf_air"]["precip"] = None
+    hourly["fcst"][0]["1hourly"][0]["atm"]["surf_air"]["wind"] = None
+    client.daily_forecasts = AsyncMock(return_value=daily)
+    client.hourly_forecasts = AsyncMock(return_value=hourly)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.daily_forecasts_data["data"][0]["icon_descriptor"] is None
+    assert collector.daily_forecasts_data["data"][0]["rain_amount_range"] is None
+    assert collector.hourly_forecasts_data["data"][0]["wind_speed_kilometre"] is None
+
+
+@pytest.mark.asyncio
+async def test_malformed_optional_response_does_not_replace_cache_or_break_core():
+    client = FakeApiClient()
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    old_cache = copy.deepcopy(collector._cache["three_hourly_forecasts"])
+    client.three_hourly_forecasts = AsyncMock(return_value={"fcst": "bad"})
+    collector._last_update = 0
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] is None
+    assert collector._cache["three_hourly_forecasts"] == old_cache
+
+
+@pytest.mark.parametrize(
+    "method", ["astronomical_forecasts", "three_hourly_forecasts", "forecast_texts"]
+)
+@pytest.mark.parametrize("previous_success", [False, True])
+@pytest.mark.asyncio
+async def test_optional_failure_clears_only_affected_values_and_recovers(
+    method, previous_success, monkeypatch
+):
+    client = FakeApiClient()
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    if previous_success:
+        await collector.async_update()
+    original = getattr(client, method)
+    setattr(client, method, AsyncMock(side_effect=BoMApiError(503, method)))
+    collector._last_update = 0
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+
+    data = await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert data["temp"] == 24
+    daily = collector.daily_forecasts_data["data"][0]
+    hourly = collector.hourly_forecasts_data["data"][0]
+    assert daily["temp_max"] == 30
+    if method == "forecast_texts":
+        assert daily["extended_text"] is None
+        assert daily["fire_danger"] is None
+    else:
+        assert daily["extended_text"] == "Sunny in Darwin"
+    if method == "astronomical_forecasts":
+        assert daily["astronomical_sunrise_time"] is None
+        assert hourly["is_night"] is None
+    else:
+        assert daily["astronomical_sunrise_time"] is not None
+    if method == "three_hourly_forecasts":
+        assert hourly["icon_descriptor"] is None
+        assert hourly["rain_amount_range"] is None
+    else:
+        assert hourly["icon_descriptor"] == "rain"
+
+    setattr(client, method, original)
+    collector._last_update = 0
+    await collector.async_update()
+    assert collector.last_update_success is True
+    assert (
+        collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Darwin"
+    )
+    assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"

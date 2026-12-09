@@ -399,6 +399,9 @@ station observations, grid forecasts and coordinate warnings, and maps those
 payloads to the structures consumed by the existing entities.
 
 Existing config entries retain their custom entity names and sensor selections.
+Configured registry entries retain their entity IDs, including custom IDs,
+when the integration reloads; deselected entities are removed after a
+successful unload.
 For entries that only store coordinates, setup searches by the saved location
 title and automatically migrates only a clearly nearest candidate within 10 km.
 If the result is ambiguous or too far away, setup asks the user to select a BoM
@@ -408,6 +411,20 @@ For hourly forecasts, the adapter derives day or night from the forecast's
 local timezone and that local day's astronomical sunrise and sunset. If those
 inputs are unavailable or invalid, `is_night` is `null`; forecast rain fields
 are mapped to the flattened values consumed by existing entities.
+
+Daily and hourly forecast responses must contain usable dates and times.
+Malformed core forecast responses fail the refresh without replacing the
+last-good forecasts. Text, astronomy and three-hourly forecasts are optional:
+if one fails, its affected fields are cleared while core data remains
+available. Missing or unknown icon codes and incomplete rain ranges are
+reported as unavailable rather than guessed. Weather forecasts use Home
+Assistant's native low-temperature and wind-gust fields.
+
+A valid empty warnings list means there are no warnings. A malformed warning
+response instead makes the warnings sensor unavailable until a valid response
+arrives; it does not make otherwise successful core data unavailable.
+Supported warning types, issue and expiry times, and cancellation or final
+phases are mapped to the legacy fields.
 
 Some differences remain. The newer daily forecast does not expose the legacy
 sliding “now” labels and temperatures; the adapter uses the daily maximum and

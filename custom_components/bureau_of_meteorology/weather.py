@@ -86,8 +86,8 @@ class WeatherBase(WeatherEntity):
             Forecast(
                 datetime=iso8601.parse_date(data["date"]).astimezone(tzinfo).replace(tzinfo=None).isoformat(),
                 native_temperature=data["temp_max"],
-                condition=MAP_CONDITION[data["icon_descriptor"]],
-                templow=data["temp_min"],
+                condition=MAP_CONDITION.get(data["icon_descriptor"]),
+                native_templow=data["temp_min"],
                 native_precipitation=data["rain_amount_max"],
                 precipitation_probability=data["rain_chance"],
             )
@@ -102,12 +102,12 @@ class WeatherBase(WeatherEntity):
             Forecast(
                 datetime=iso8601.parse_date(data["time"]).astimezone(tzinfo).replace(tzinfo=None).isoformat(),
                 native_temperature=data["temp"],
-                condition=MAP_CONDITION[data["icon_descriptor"]],
+                condition=MAP_CONDITION.get(data["icon_descriptor"]),
                 native_precipitation=data["rain_amount_max"],
                 precipitation_probability=data["rain_chance"],
                 wind_bearing=data["wind_direction"],
                 native_wind_speed=data["wind_speed_kilometre"],
-                wind_gust_speed=data["wind_gust_speed_kilometre"],
+                native_wind_gust_speed=data["wind_gust_speed_kilometre"],
                 humidity=data["relative_humidity"],
                 uv_index=data["uv"],
             )

@@ -381,7 +381,40 @@ def test_warning_mapper_preserves_warnings_and_handles_empty_list():
     assert NewApiPayloadMapper.warnings_to_legacy({"warnings": warnings})["data"] == [
         {"id": "warning-1"}
     ]
-    assert NewApiPayloadMapper.warnings_to_legacy({})["data"] == []
+    assert NewApiPayloadMapper.warnings_to_legacy({"warnings": []})["data"] == []
+
+
+@pytest.mark.parametrize(
+    ("warning_type", "issue_type", "severity", "expected_type", "phase"),
+    [
+        ("WST", "New", [], "severe_thunderstorm_warning", "new"),
+        ("STW", "Final", [], "severe_thunderstorm_warning", "final"),
+        ("WSW", "Cancellation", [], "severe_weather_warning", "cancelled"),
+        ("SWW", "Update", ["CAN"], "severe_weather_warning", "cancelled"),
+        ("OTHER", "Update", [], "OTHER", "update"),
+    ],
+)
+def test_warning_mapper_normalizes_known_fields_and_preserves_originals(
+    warning_type, issue_type, severity, expected_type, phase
+):
+    source = {
+        "id": "warning-1",
+        "type": warning_type,
+        "issue_type": issue_type,
+        "severity_code": severity,
+        "issue_datetime_utc": "2026-07-22T00:00:00Z",
+        "expires_datetime_utc": "2026-07-23T00:00:00Z",
+        "title": "Warning",
+    }
+
+    warning = NewApiPayloadMapper.warnings_to_legacy({"warnings": [source]})["data"][0]
+
+    assert warning["type"] == expected_type
+    assert warning["phase"] == phase
+    assert warning["issue_time"] == source["issue_datetime_utc"]
+    assert warning["expiry_time"] == source["expires_datetime_utc"]
+    assert warning["title"] == "Warning"
+    assert source["type"] == warning_type
 
 
 def test_forecast_mapper_combines_grid_astro_and_text_payloads():
@@ -631,7 +664,7 @@ def test_forecast_mapper_uses_half_open_three_hour_bucket_boundaries():
     ] == [
         "rain",
         "sunny",
-        "cloudy",
+        None,
     ]
 
 
@@ -660,8 +693,8 @@ def test_forecast_mapper_handles_missing_hourly_buckets_and_null_values():
         {
             "time": "2026-07-22T00:00:00Z",
             "temp": None,
-            "icon_descriptor": "cloudy",
-            "mdi_icon": "mdi:weather-cloudy",
+            "icon_descriptor": None,
+            "mdi_icon": None,
             "rain_amount_min": None,
             "rain_amount_max": None,
             "rain_amount_range": None,
@@ -885,4 +918,68 @@ def test_forecast_mapper_ignores_buckets_missing_time_boundaries():
         None,
     )
 
-    assert result["hourly_forecasts_data"]["data"][0]["icon_descriptor"] == "cloudy"
+    assert result["hourly_forecasts_data"]["data"][0]["icon_descriptor"] is None
+
+
+@pytest.mark.parametrize(
+    ("precip", "daily_range", "hourly_range"),
+    [
+        ({}, None, None),
+        ({"exceeding_75percentchance_total_mm": 2}, None, None),
+        ({"exceeding_25percentchance_total_mm": 5}, None, None),
+        ({"exceeding_25percentchance_total_mm": 0}, 0, 0),
+        ({"exceeding_50percentchance_total_mm": 3}, 3, 3),
+        (
+            {
+                "exceeding_75percentchance_total_mm": 1,
+                "exceeding_25percentchance_total_mm": 5,
+            },
+            "1-5",
+            "1 to 5",
+        ),
+    ],
+)
+def test_missing_icons_and_rain_bounds_are_not_invented(
+    precip, daily_range, hourly_range
+):
+    weather = {"icon_code": 9999}
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {"surf_air": {"weather": weather, "precip": precip}},
+                }
+            ]
+        }
+    }
+    hourly = {"fcst": [{"1hourly": [{"time_utc": "2026-07-22T00:00:00Z"}]}]}
+    three_hourly = {
+        "fcst": [
+            {
+                "3hourly": [
+                    {
+                        "start_time_utc": "2026-07-22T00:00:00Z",
+                        "end_time_utc": "2026-07-22T03:00:00Z",
+                        "atm": {"surf_air": {"weather": weather, "precip": precip}},
+                    }
+                ]
+            }
+        ]
+    }
+
+    mapped = NewApiPayloadMapper.forecasts_to_legacy(
+        daily, hourly, three_hourly, None, None
+    )
+    mapped_daily = mapped["daily_forecasts_data"]
+    mapped_hourly = mapped["hourly_forecasts_data"]
+    assert mapped_daily is not None
+    assert mapped_hourly is not None
+    day = mapped_daily["data"][0]
+    hour = mapped_hourly["data"][0]
+    assert day["icon_descriptor"] is None
+    assert day["mdi_icon"] is None
+    assert hour["icon_descriptor"] is None
+    assert hour["mdi_icon"] is None
+    assert day["rain_amount_range"] == daily_range
+    assert hour["rain_amount_range"] == hourly_range
