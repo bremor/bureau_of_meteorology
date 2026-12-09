@@ -26,6 +26,11 @@ PLACE_AUTOCOMPLETE_FILTER = (
 DEFAULT_HEADERS = {"User-Agent": "MakeThisAPIOpenSource/1.0.0"}
 _LOGGER = logging.getLogger(__name__)
 
+FIRE_DANGER_COLOURS = {
+    "moderate": "#64bf30",
+    "high": "#fedd3a",
+}
+
 
 def _parse_utc_timestamp(value):
     """Parse an offset-aware timestamp for comparison as a UTC instant."""
@@ -383,12 +388,35 @@ class NewApiPayloadMapper:
         return indexed
 
     @staticmethod
-    def _fire_danger_rating(daily_text):
+    def _fire_danger_category(daily_text):
         land = (daily_text.get("terr") or {}).get("surf_land") or {}
         fire_danger = land.get("fire_danger")
         if isinstance(fire_danger, dict):
-            return fire_danger.get("rating") or fire_danger.get("category")
-        return fire_danger if isinstance(fire_danger, str) else None
+            rating = fire_danger.get("rating") or fire_danger.get("category")
+            default_colour = fire_danger.get("default_colour")
+            dark_mode_colour = fire_danger.get("dark_mode_colour")
+        else:
+            rating = fire_danger if isinstance(fire_danger, str) else None
+            default_colour = None
+            dark_mode_colour = None
+
+        if isinstance(rating, dict):
+            rating = rating.get("fire_district_code") or rating.get(
+                "public_district_code"
+            )
+        if not isinstance(rating, str):
+            rating = None
+
+        fallback_colour = (
+            FIRE_DANGER_COLOURS.get(rating.casefold())
+            if isinstance(rating, str)
+            else None
+        )
+        return rating, {
+            "text": rating,
+            "default_colour": default_colour or fallback_colour,
+            "dark_mode_colour": dark_mode_colour or fallback_colour,
+        }
 
     @staticmethod
     def _pick_precis_text(daily_text):
@@ -563,7 +591,7 @@ class NewApiPayloadMapper:
                 icon_descriptor = cls._icon_descriptor_from_code(
                     (surf_air.get("weather") or {}).get("icon_code")
                 )
-                fire_danger = cls._fire_danger_rating(text_item)
+                fire_danger, fire_danger_category = cls._fire_danger_category(text_item)
                 uv_max = radiation.get("uv_clear_sky_max_code")
                 rain_min, rain_max = cls._rain_range_from_precip(precip)
                 temp_max = surf_air.get("temp_max_cel")
@@ -595,11 +623,7 @@ class NewApiPayloadMapper:
                     ),
                     "rain_chance": None if rain_chance is None else round(rain_chance),
                     "fire_danger": fire_danger,
-                    "fire_danger_category": {
-                        "text": fire_danger,
-                        "default_colour": None,
-                        "dark_mode_colour": None,
-                    },
+                    "fire_danger_category": fire_danger_category,
                     "astronomical_sunrise_time": astro.get("sunrise_utc"),
                     "astronomical_sunset_time": astro.get("sunset_utc"),
                     "now_now_label": None,

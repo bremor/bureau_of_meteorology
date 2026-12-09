@@ -538,6 +538,87 @@ def test_forecast_mapper_combines_grid_astro_and_text_payloads():
     assert hourly["data"][0]["wind_speed_kilometre"] == 11
 
 
+@pytest.mark.parametrize(
+    ("fire_danger", "rating", "default_colour", "dark_mode_colour"),
+    [
+        ({"rating": "Moderate"}, "Moderate", "#64bf30", "#64bf30"),
+        ({"rating": "High"}, "High", "#fedd3a", "#fedd3a"),
+        (
+            {
+                "rating": "Extreme",
+                "default_colour": "#123456",
+                "dark_mode_colour": "#654321",
+            },
+            "Extreme",
+            "#123456",
+            "#654321",
+        ),
+        (
+            {
+                "rating": {
+                    "fire_district_code": "High",
+                    "public_district_code": "Moderate",
+                    "fire_behaviour_index": 30,
+                }
+            },
+            "High",
+            "#fedd3a",
+            "#fedd3a",
+        ),
+        (
+            {
+                "rating": {
+                    "fire_district_code": None,
+                    "public_district_code": "Moderate",
+                }
+            },
+            "Moderate",
+            "#64bf30",
+            "#64bf30",
+        ),
+        ({"rating": {"fire_behaviour_index": 20}}, None, None, None),
+        (None, None, None, None),
+    ],
+)
+def test_forecast_mapper_preserves_fire_danger_colours(
+    fire_danger, rating, default_colour, dark_mode_colour
+):
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        {
+            "fcst": {
+                "daily": [
+                    {
+                        "date_utc": "2026-07-22",
+                        "atm": {"surf_air": {}},
+                    }
+                ]
+            }
+        },
+        None,
+        None,
+        None,
+        {
+            "fcst": {
+                "daily": [
+                    {
+                        "date_utc": "2026-07-22",
+                        "terr": {"surf_land": {"fire_danger": fire_danger}},
+                    }
+                ]
+            }
+        },
+    )
+
+    daily = result["daily_forecasts_data"]["data"][0]
+    assert daily["fire_danger"] == rating
+    category = daily["fire_danger_category"]
+    assert category == {
+        "text": rating,
+        "default_colour": default_colour,
+        "dark_mode_colour": dark_mode_colour,
+    }
+
+
 def test_forecast_mapper_returns_empty_results_when_no_forecasts_are_available():
     result = NewApiPayloadMapper.forecasts_to_legacy(None, None, None, None, None)
 
