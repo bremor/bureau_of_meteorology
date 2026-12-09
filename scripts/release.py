@@ -118,9 +118,11 @@ def check_draft(repository, release, tag, branch):
         current["tag_name"] != tag
         or not current["draft"]
         or current["prerelease"] != (branch == "v2")
-        or (
-            branch == "v2"
-            and current.get("target_commitish") not in ("v2", "refs/heads/v2")
+        or current.get("target_commitish")
+        not in (
+            ("v2", "refs/heads/v2")
+            if branch == "v2"
+            else ("main", "refs/heads/main")
         )
     ):
         raise ValueError(f"Draft {tag} changed before publication")
