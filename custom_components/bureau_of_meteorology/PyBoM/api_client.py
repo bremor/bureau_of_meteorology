@@ -445,13 +445,13 @@ class NewApiPayloadMapper:
     def observations_to_legacy(cls, place_details, observation_payload):
         """Convert a station observation to the legacy observations structure."""
         place = place_details.get("place", {})
-        nearest = (place.get("location_hierarchy", {}) or {}).get("nearest", {})
+        nearest = (place.get("location_hierarchy", {}) or {}).get("nearest") or {}
         observation = observation_payload.get("obs", {})
-        station = observation_payload.get("stn", {})
-        identity = station.get("identity", {})
-        wind = observation.get("wind", {})
-        temp = observation.get("temp", {})
-        precip = observation.get("precip", {})
+        station = observation_payload.get("stn") or {}
+        identity = station.get("identity") or {}
+        wind = observation.get("wind") or {}
+        temp = observation.get("temp") or {}
+        precip = observation.get("precip") or {}
         speed = (
             wind.get("speed_10m_mps")
             if wind.get("speed_10m_mps") is not None
@@ -597,8 +597,13 @@ class NewApiPayloadMapper:
                 temp_max = surf_air.get("temp_max_cel")
                 temp_min = surf_air.get("temp_min_cel")
                 rain_chance = precip.get("any_probability_percent")
+                forecast_date = item["date_utc"]
+                if _parse_utc_timestamp(forecast_date) is None:
+                    forecast_date = (
+                        f"{date.fromisoformat(forecast_date).isoformat()}T00:00:00Z"
+                    )
                 converted = {
-                    "date": item.get("date_utc"),
+                    "date": forecast_date,
                     "temp_max": None if temp_max is None else round(temp_max),
                     "temp_min": None if temp_min is None else round(temp_min),
                     "icon_descriptor": icon_descriptor,

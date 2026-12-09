@@ -41,6 +41,20 @@ def _mapping_or_none(value: Any) -> bool:
     return value is None or isinstance(value, dict)
 
 
+def _valid_observations(payload: Any) -> bool:
+    if not isinstance(payload, dict) or not isinstance(payload.get("obs"), dict):
+        return False
+    observation = payload["obs"]
+    station = payload.get("stn")
+    return (
+        all(
+            _mapping_or_none(observation.get(key)) for key in ("wind", "temp", "precip")
+        )
+        and _mapping_or_none(station)
+        and (station is None or _mapping_or_none(station.get("identity")))
+    )
+
+
 def _valid_numbers(data: dict[str, Any], keys: tuple[str, ...]) -> bool:
     return all(
         (value := data.get(key)) is None
@@ -434,6 +448,7 @@ class NewApiCollector:
             self._fetch(
                 f"observations_{station_id}",
                 lambda: self.client.latest_observations(str(station_id)),
+                _valid_observations,
             ),
             self._fetch(
                 "warnings",

@@ -236,6 +236,79 @@ async def test_new_collector_loads_and_maps_all_active_data():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("section", "missing_fields"),
+    [
+        (
+            "wind",
+            (
+                "wind_direction",
+                "wind_speed_kilometre",
+                "wind_speed_knot",
+                "gust_speed_kilometre",
+                "gust_speed_knot",
+            ),
+        ),
+        ("temp", ("temp", "temp_feels_like", "humidity")),
+        ("precip", ("rain_since_9am",)),
+    ],
+)
+async def test_null_observation_sections_expose_missing_values(section, missing_fields):
+    client = FakeApiClient()
+    payload = await client.latest_observations("14015")
+    payload["obs"][section] = None
+    client.latest_observations = AsyncMock(return_value=payload)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert all(
+        collector.observations_data["data"][key] is None for key in missing_fields
+    )
+    if section != "wind":
+        assert collector.observations_data["data"]["wind_speed_kilometre"] == 7
+    if section != "temp":
+        assert collector.observations_data["data"]["temp"] == 24
+    if section != "precip":
+        assert collector.observations_data["data"]["rain_since_9am"] == 1.2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("station", [None, {"identity": None}])
+async def test_null_station_details_use_place_fallback(station):
+    client = FakeApiClient()
+    payload = await client.latest_observations("14015")
+    payload["stn"] = station
+    client.latest_observations = AsyncMock(return_value=payload)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14015"
+    assert collector.observations_data["data"]["station"]["name"] == "Darwin Airport"
+
+
+@pytest.mark.asyncio
+async def test_invalid_observation_section_preserves_cache_and_reports_failure(caplog):
+    client = FakeApiClient()
+    payload = await client.latest_observations("14015")
+    client.latest_observations = AsyncMock(return_value=payload)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    cached_observations = copy.deepcopy(collector.observations_data)
+    payload["obs"]["wind"] = []
+    collector._last_update = 0
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector.observations_data == cached_observations
+    assert "observations_14015 response is malformed or incomplete" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_forecast_texts_excludes_unrelated_area_codes():
     client = FakeApiClient()
     details = await client.place_details("p1")

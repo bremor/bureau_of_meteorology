@@ -1,6 +1,7 @@
 """Tests for entity behavior consuming the new API collector's mapped payloads."""
 
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +14,10 @@ if str(ROOT) not in sys.path:
 from homeassistant.components.sensor import SensorEntityDescription
 from homeassistant.util import slugify
 
+from custom_components.bureau_of_meteorology.conditions import resolve_condition
 from custom_components.bureau_of_meteorology.const import OBSERVATION_SENSOR_TYPES
+from custom_components.bureau_of_meteorology.PyBoM.api_client import NewApiPayloadMapper
+from custom_components.bureau_of_meteorology.PyBoM.new_collector import _valid_date
 from custom_components.bureau_of_meteorology.sensor import (
     ForecastSensor,
     ObservationSensor,
@@ -82,6 +86,59 @@ async def test_weather_daily_forecast_builds_expected_dicts():
             "precipitation_probability": 60,
         }
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source_date", "mapped_date", "local_datetime"),
+    [
+        ("2026-07-22", "2026-07-22T00:00:00Z", "2026-07-22T08:00:00"),
+        ("20260722", "2026-07-22T00:00:00Z", "2026-07-22T08:00:00"),
+        ("2026-W30-3", "2026-07-22T00:00:00Z", "2026-07-22T08:00:00"),
+        ("2026-07-21T16:00:00Z", "2026-07-21T16:00:00Z", "2026-07-22T00:00:00"),
+        (
+            "2026-07-22T00:00:00+08:00",
+            "2026-07-22T00:00:00+08:00",
+            "2026-07-22T00:00:00",
+        ),
+    ],
+)
+async def test_daily_forecast_dates_work_for_weather_and_current_condition(
+    source_date, mapped_date, local_datetime
+):
+    assert _valid_date(source_date)
+    daily = NewApiPayloadMapper.forecasts_to_legacy(
+        {
+            "fcst": {
+                "daily": [
+                    {
+                        "date_utc": source_date,
+                        "atm": {"surf_air": {"weather": {"icon_code": 1}}},
+                    }
+                ]
+            }
+        },
+        None,
+        None,
+        None,
+        None,
+    )["daily_forecasts_data"]
+    assert daily["data"][0]["date"] == mapped_date
+
+    now = datetime(2026, 7, 22, 3, tzinfo=UTC)
+    cache = {"daily_forecasts": {"timestamp": now.timestamp()}}
+    collector = _collector(
+        daily_forecasts_data=daily,
+        locations_data={"data": {"timezone": "Australia/Perth"}},
+        _cache=cache,
+    )
+    forecast = await WeatherDaily(_hass_data(collector), "Home").async_forecast_daily()
+
+    assert forecast[0]["datetime"] == local_datetime
+    assert resolve_condition(daily, None, cache, "Australia/Perth", {"sunny"}, now) == (
+        "sunny",
+        "daily",
+    )
 
 
 @pytest.mark.asyncio
@@ -270,6 +327,37 @@ async def test_sensor_registers_coordinator_listener_once(monkeypatch):
     await sensor.async_added_to_hass()
 
     assert len(listeners) == 1
+
+
+@pytest.mark.parametrize(
+    ("day", "key", "expected"),
+    [
+        (0, "temp_max", 22),
+        (1, "temp_max", 30),
+        (1, "rain_chance", 0),
+        (2, "temp_max", None),
+        (1, "missing", None),
+    ],
+)
+def test_forecast_native_value_uses_selected_day(day, key, expected):
+    collector = _collector(
+        daily_forecasts_data={
+            "metadata": {},
+            "data": [
+                {"temp_max": 22, "rain_chance": 50},
+                {"temp_max": 30, "rain_chance": 0},
+            ],
+        }
+    )
+    sensor = ForecastSensor(
+        _hass_data(collector, {"temp_max": 22, "rain_chance": 50}),
+        "Home",
+        day,
+        key,
+        SensorEntityDescription(key=key),
+    )
+
+    assert sensor.native_value == expected
 
 
 def _uv_forecast_sensor(uv_start_time, uv_end_time):

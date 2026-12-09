@@ -321,7 +321,10 @@ class ForecastSensor(SensorBase):
     @property
     def native_value(self):
         """Return the state of the device."""
-        return (self.coordinator.data or {}).get(self.entity_description.key)
+        forecasts = self.collector.daily_forecasts_data["data"]
+        if self.day < len(forecasts):
+            return forecasts[self.day].get(self.entity_description.key)
+        return None
 
     @property
     def extra_state_attributes(self):
