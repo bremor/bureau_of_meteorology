@@ -2,7 +2,6 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -22,6 +21,9 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_OBSERVATIONS_BASENAME,
     CONF_OBSERVATIONS_CREATE,
     CONF_OBSERVATIONS_MONITORED,
+    CONF_PLACE_ID,
+    CONF_PLACE_NAME,
+    CONF_PLACE_SEARCH,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -33,6 +35,8 @@ def entry_data():
     return {
         CONF_LATITUDE: -34.9,
         CONF_LONGITUDE: 138.6,
+        CONF_PLACE_ID: "old-place",
+        CONF_PLACE_NAME: "Location",
         CONF_WEATHER_NAME: "Home",
         CONF_OBSERVATIONS_CREATE: True,
         CONF_FORECASTS_CREATE: True,
@@ -47,15 +51,23 @@ def entry_data():
 
 
 def make_flow(data, options):
-    entry = SimpleNamespace(data=data, options=options)
+    entry = SimpleNamespace(data=data, options=options, title="Location")
     flow = ConfigFlow.async_get_options_flow(entry)
     flow.hass = SimpleNamespace(config=SimpleNamespace(latitude=-35.0, longitude=139.0))
-    flow.collector = SimpleNamespace(
-        locations_data={"data": {"name": "Location"}},
-        observations_data={"data": {"station": {"name": "Weather station"}}},
-        get_locations_data=AsyncMock(),
-        async_update=AsyncMock(),
-    )
+    flow.location = {
+        "name": "Location",
+        "location_hierarchy": {
+            "nearest": {"name": "Weather station"},
+        },
+    }
+    flow._place_candidates = [
+        {
+            "id": "new-place",
+            "name": "Location",
+            "state": "SA",
+            "coordinate": {"latitude": -34.9, "longitude": 138.6},
+        }
+    ]
     return flow
 
 
@@ -74,7 +86,8 @@ def test_cloud_polling_is_declared_in_manifest():
 @pytest.mark.parametrize(
     ("step", "keys"),
     [
-        ("init", [CONF_LATITUDE, CONF_LONGITUDE]),
+        ("init", [CONF_PLACE_SEARCH]),
+        ("place", [CONF_PLACE_ID]),
         ("weather_name", [CONF_WEATHER_NAME]),
         (
             "sensors_create",
@@ -106,10 +119,11 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_FORECASTS_MONITORED: ["temp_min"],
         CONF_FORECASTS_DAYS: 3,
         CONF_WARNINGS_BASENAME: "Updated warnings",
+        CONF_PLACE_NAME: "Updated location",
+        CONF_PLACE_SEARCH: "Updated location",
     }
     fallback = {
-        CONF_LATITUDE: -35.0,
-        CONF_LONGITUDE: 139.0,
+        CONF_PLACE_SEARCH: "Location",
         CONF_WEATHER_NAME: "Location",
         CONF_OBSERVATIONS_CREATE: True,
         CONF_FORECASTS_CREATE: True,
@@ -131,6 +145,11 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
     assert result["type"] == FlowResultType.FORM
     assert result["step_id"] == step
     expected = {"data": entry_data, "options": options, "fallback": fallback}[source]
+    if step == "place":
+        assert [key.schema for key in result["data_schema"].schema] == keys
+        return
+    if step == "init" and source == "data":
+        expected[CONF_PLACE_SEARCH] = entry_data[CONF_PLACE_NAME]
     defaults = {key.schema: key.default() for key in result["data_schema"].schema}
     assert defaults == {key: expected[key] for key in keys}
 
@@ -141,15 +160,35 @@ async def test_options_flow_completes_without_changing_entry_data(
 ):
     original_data = entry_data.copy()
     flow = make_flow(entry_data, {})
-    collector = flow.collector
+
+    class FakeApiClient:
+        async def autocomplete_places(self, _query):
+            return {"candidates": flow._place_candidates}
+
+        async def place_details(self, _place_id):
+            return {
+                "place": {
+                    "id": "new-place",
+                    "name": "Location",
+                    "coordinate": {"latitude": -34.9, "longitude": 138.6},
+                    "location_hierarchy": {"nearest": {"name": "Weather station"}},
+                }
+            }
+
     monkeypatch.setattr(
-        "custom_components.bureau_of_meteorology.config_flow.Collector",
-        lambda *_args: collector,
+        "custom_components.bureau_of_meteorology.config_flow.NewApiClient",
+        lambda *_args: FakeApiClient(),
     )
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.config_flow.async_get_clientsession",
+        lambda _hass: None,
+    )
+    flow.hass.config.location_name = "Location"
     submitted = {}
 
     for step, keys in [
-        ("init", [CONF_LATITUDE, CONF_LONGITUDE]),
+        ("init", [CONF_PLACE_SEARCH]),
+        ("place", [CONF_PLACE_ID]),
         ("weather_name", [CONF_WEATHER_NAME]),
         (
             "sensors_create",
@@ -165,13 +204,27 @@ async def test_options_flow_completes_without_changing_entry_data(
         ),
         ("warnings_basename", [CONF_WARNINGS_BASENAME]),
     ]:
-        user_input = {key: entry_data[key] for key in keys}
-        submitted.update(user_input)
+        user_input = {
+            key: (
+                "Location"
+                if key == CONF_PLACE_SEARCH
+                else "new-place"
+                if key == CONF_PLACE_ID
+                else entry_data[key]
+            )
+            for key in keys
+        }
+        if CONF_PLACE_SEARCH not in user_input:
+            submitted.update(user_input)
         result = await getattr(flow, f"async_step_{step}")(user_input)
         assert not result.get("errors")
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert result["data"] == submitted
+    assert result["data"] == {
+        **submitted,
+        CONF_PLACE_ID: "new-place",
+        CONF_PLACE_NAME: "Location",
+        CONF_LATITUDE: -34.9,
+        CONF_LONGITUDE: 138.6,
+    }
     assert entry_data == original_data
-    collector.get_locations_data.assert_awaited_once()
-    collector.async_update.assert_awaited_once()

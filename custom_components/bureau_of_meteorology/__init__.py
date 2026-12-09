@@ -1,18 +1,19 @@
 """The BOM integration."""
-import asyncio
+
 import datetime
 import logging
 
-from aiohttp.client_exceptions import ClientConnectorError
+import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import debounce
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from homeassistant.helpers import config_validation as cv
 
 from .const import (
     COLLECTOR,
@@ -23,6 +24,8 @@ from .const import (
     CONF_OBSERVATIONS_BASENAME,
     CONF_OBSERVATIONS_CREATE,
     CONF_OBSERVATIONS_MONITORED,
+    CONF_PLACE_ID,
+    CONF_PLACE_NAME,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -30,7 +33,9 @@ from .const import (
     DOMAIN,
     UPDATE_LISTENER,
 )
-from .PyBoM.collector import Collector
+from .PyBoM.api_client import BoMApiError, NewApiClient
+from .PyBoM.new_collector import NewApiCollector
+from .PyBoM.places import find_unambiguous_nearby_place, search_places
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,7 +58,6 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry):
     _LOGGER.debug("Migrating from version %s", config_entry.version)
 
     if config_entry.version == 1:
-
         new = {**config_entry.data}
         if CONF_FORECASTS_BASENAME in new:
             new[CONF_WEATHER_NAME] = config_entry.data[CONF_FORECASTS_BASENAME]
@@ -61,26 +65,74 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry):
         config_entry.version = 2
         hass.config_entries.async_update_entry(config_entry, data=new)
 
+    if config_entry.version == 2:
+        config_entry.version = 3
+        hass.config_entries.async_update_entry(config_entry, data=config_entry.data)
+
     _LOGGER.info("Migration to version %s successful", config_entry.version)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up BOM from a config entry."""
-    collector = Collector(entry.data[CONF_LATITUDE], entry.data[CONF_LONGITUDE])
+    if entry.options.get(CONF_PLACE_ID):
+        place_config = entry.options
+    elif entry.data.get(CONF_PLACE_ID):
+        place_config = entry.data
+    else:
+        place_config = {**entry.data, **entry.options}
+    place_id = place_config.get(CONF_PLACE_ID)
+    latitude = place_config.get(CONF_LATITUDE)
+    longitude = place_config.get(CONF_LONGITUDE)
 
+    if not place_id:
+        if not isinstance(latitude, (int, float)) or not isinstance(
+            longitude, (int, float)
+        ):
+            raise ConfigEntryNotReady(
+                "The saved location has no coordinates; choose a BoM place in Configure"
+            )
+        client = NewApiClient(async_get_clientsession(hass))
+        try:
+            candidates = await search_places(
+                client,
+                entry.data.get(CONF_PLACE_NAME) or entry.title,
+            )
+        except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+            raise ConfigEntryNotReady(
+                "Unable to resolve the saved location using BoM place search"
+            ) from err
+        place = find_unambiguous_nearby_place(candidates, latitude, longitude)
+        if place is None:
+            raise ConfigEntryNotReady(
+                "Choose the matching BoM place in Configure before this entry can load"
+            )
+        coordinate = place["coordinate"]
+        place_id = place["id"]
+        latitude = coordinate["latitude"]
+        longitude = coordinate["longitude"]
+        new_data = {
+            **entry.data,
+            CONF_PLACE_ID: place_id,
+            CONF_PLACE_NAME: place["name"],
+            CONF_LATITUDE: latitude,
+            CONF_LONGITUDE: longitude,
+        }
+        hass.config_entries.async_update_entry(entry, data=new_data)
+
+    if latitude is None or longitude is None:
+        raise ConfigEntryNotReady("The selected BoM place has no coordinates")
+
+    client = NewApiClient(async_get_clientsession(hass))
+    collector = NewApiCollector(client, place_id, latitude, longitude)
+    coordinator = BomDataUpdateCoordinator(hass=hass, collector=collector)
     try:
-        await collector.async_update()
-    except ClientConnectorError as ex:
+        await coordinator.async_refresh()
+    except (BoMApiError, aiohttp.ClientError, TimeoutError) as ex:
         raise ConfigEntryNotReady from ex
 
-    # The collector logs and swallows request errors, so check that it
-    # actually got data before creating entities that depend on it.
     if collector.locations_data is None:
-        raise ConfigEntryNotReady("Unable to retrieve location data from BOM")
-
-    coordinator = BomDataUpdateCoordinator(hass=hass, collector=collector)
-    await coordinator.async_refresh()
+        raise ConfigEntryNotReady("Unable to retrieve place details from BoM")
 
     hass_data = hass.data.setdefault(DOMAIN, {})
     hass_data[entry.entry_id] = {
@@ -119,7 +171,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
 
     # if forecasts are enabled, keep the configured forecast sensors
     if entry.options.get(CONF_FORECASTS_CREATE) is True:
-        for day in range(0, entry.options.get(CONF_FORECASTS_DAYS, 0) + 1):
+        for day in range(entry.options.get(CONF_FORECASTS_DAYS, 0) + 1):
             for forecast in entry.options.get(CONF_FORECASTS_MONITORED):
                 if forecast in [
                     "now_now_label",
@@ -133,7 +185,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
                         )
                     else:
                         entities_to_keep.append(
-                            f"sensor.{str(entry.options.get(CONF_FORECASTS_BASENAME)).lower()}_{str(day)}_{str(forecast).lower()}"
+                            f"sensor.{str(entry.options.get(CONF_FORECASTS_BASENAME)).lower()}_{day}_{str(forecast).lower()}"
                         )
 
     # if warnings are enabled, keep the warnings sensor
@@ -170,7 +222,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
 class BomDataUpdateCoordinator(DataUpdateCoordinator):
     """Data update coordinator for Bureau of Meteorology."""
 
-    def __init__(self, hass: HomeAssistant, collector: Collector) -> None:
+    def __init__(self, hass: HomeAssistant, collector: NewApiCollector) -> None:
         """Initialise the data update coordinator."""
         self.collector = collector
         super().__init__(

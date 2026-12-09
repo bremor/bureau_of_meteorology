@@ -1,0 +1,248 @@
+"""Tests for entity behavior consuming the new API collector's mapped payloads."""
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from homeassistant.components.sensor import SensorEntityDescription
+from homeassistant.util import slugify
+
+from custom_components.bureau_of_meteorology.const import OBSERVATION_SENSOR_TYPES
+from custom_components.bureau_of_meteorology.sensor import (
+    ForecastSensor,
+    ObservationSensor,
+    calculate_dew_point,
+)
+from custom_components.bureau_of_meteorology.weather import WeatherDaily, WeatherHourly
+
+
+def _collector(**overrides):
+    fields = {
+        "last_update_success": True,
+        "locations_data": {"data": {"timezone": "Australia/Darwin"}},
+        "observations_data": {"metadata": {}, "data": {}},
+        "daily_forecasts_data": {"metadata": {}, "data": []},
+        "hourly_forecasts_data": {"metadata": {}, "data": []},
+        "warnings_data": {"metadata": {}, "data": []},
+        "_cache": {},
+    }
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
+def _hass_data(collector, data=None, add_listener=None):
+    coordinator = SimpleNamespace(
+        data=data or {},
+        last_update_success=True,
+        async_add_listener=add_listener or (lambda *_args, **_kwargs: None),
+    )
+    return {"collector": collector, "coordinator": coordinator}
+
+
+@pytest.mark.parametrize(
+    ("temperature", "humidity", "expected"),
+    [(25, 50, 13.8), (30, 80, 26.2), (20, 60, 12.0)],
+)
+def test_calculate_dew_point_matches_tetens_formula(temperature, humidity, expected):
+    assert calculate_dew_point(temperature, humidity) == expected
+
+
+@pytest.mark.asyncio
+async def test_weather_daily_forecast_builds_expected_dicts():
+    collector = _collector(
+        daily_forecasts_data={
+            "metadata": {},
+            "data": [
+                {
+                    "date": "2024-01-01T00:00:00+00:00",
+                    "temp_max": 31,
+                    "temp_min": 24,
+                    "icon_descriptor": "sunny",
+                    "rain_amount_max": 5,
+                    "rain_chance": 60,
+                }
+            ],
+        },
+    )
+    weather = WeatherDaily(_hass_data(collector), "Home")
+
+    assert await weather.async_forecast_daily() == [
+        {
+            "datetime": "2024-01-01T09:30:00",
+            "native_temperature": 31,
+            "condition": "sunny",
+            "templow": 24,
+            "native_precipitation": 5,
+            "precipitation_probability": 60,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_weather_hourly_forecast_builds_expected_dicts():
+    collector = _collector(
+        hourly_forecasts_data={
+            "metadata": {},
+            "data": [
+                {
+                    "time": "2024-01-01T12:00:00+00:00",
+                    "temp": 29,
+                    "icon_descriptor": "cloudy",
+                    "rain_amount_max": 2,
+                    "rain_chance": 30,
+                    "wind_direction": 150,
+                    "wind_speed_kilometre": 18,
+                    "wind_gust_speed_kilometre": 28,
+                    "relative_humidity": 55,
+                    "uv": 4,
+                }
+            ],
+        },
+    )
+    weather = WeatherHourly(_hass_data(collector), "Home")
+
+    assert await weather.async_forecast_hourly() == [
+        {
+            "datetime": "2024-01-01T21:30:00",
+            "native_temperature": 29,
+            "condition": "cloudy",
+            "native_precipitation": 2,
+            "precipitation_probability": 30,
+            "wind_bearing": 150,
+            "native_wind_speed": 18,
+            "wind_gust_speed": 28,
+            "humidity": 55,
+            "uv_index": 4,
+        }
+    ]
+
+
+def test_observation_sensor_state_and_attributes_for_temperature_and_dew_point():
+    collector = _collector(
+        observations_data={
+            "data": {
+                "temp": 25,
+                "humidity": 75,
+                "max_temp": {"value": 30, "time": "2024-01-01T00:30:00+00:00"},
+                "min_temp": {"value": 18, "time": "2024-01-01T00:30:00+00:00"},
+                "station": {"id": "abc"},
+            },
+            "metadata": {"source": "test"},
+        },
+    )
+    hass_data = _hass_data(
+        collector,
+        {
+            "temp": 25,
+            "dew_point": 20.3,
+            "max_temp": 30,
+        },
+    )
+    temp_sensor = ObservationSensor(
+        hass_data, "Home", "temp", SensorEntityDescription(key="temp")
+    )
+    dew_sensor = ObservationSensor(
+        hass_data, "Home", "dew_point", SensorEntityDescription(key="dew_point")
+    )
+    max_sensor = ObservationSensor(
+        hass_data, "Home", "max_temp", SensorEntityDescription(key="max_temp")
+    )
+
+    assert temp_sensor.state == 25
+    assert dew_sensor.state == 20.3
+    assert max_sensor.state == 30
+    assert (
+        max_sensor.extra_state_attributes["time_observed"]
+        == "2024-01-01T10:00:00+09:30"
+    )
+    assert max_sensor.extra_state_attributes["id"] == "abc"
+
+
+def _observation_sensor(sensor_name):
+    return ObservationSensor(
+        _hass_data(_collector()),
+        "Home",
+        sensor_name,
+        SensorEntityDescription(key=sensor_name),
+    )
+
+
+def test_observation_sensor_name_keeps_lowercase_after_digits():
+    assert _observation_sensor("rain_since_9am").name == "Home Rain Since 9am"
+
+
+@pytest.mark.parametrize(
+    "sensor_name", [description.key for description in OBSERVATION_SENSOR_TYPES]
+)
+def test_observation_sensor_name_change_does_not_change_entity_ids(sensor_name):
+    previous_name = f"Home {sensor_name.replace('_', ' ').title()}"
+    name = _observation_sensor(sensor_name).name
+
+    assert slugify(name) == slugify(previous_name)
+    if sensor_name != "rain_since_9am":
+        assert name == previous_name
+
+
+@pytest.mark.asyncio
+async def test_sensor_registers_coordinator_listener_once(monkeypatch):
+    listeners = []
+    collector = _collector()
+
+    def async_add_listener(callback):
+        listeners.append(callback)
+        return lambda: None
+
+    sensor = ObservationSensor(
+        _hass_data(collector, add_listener=async_add_listener),
+        "Home",
+        "temp",
+        SensorEntityDescription(key="temp"),
+    )
+    monkeypatch.setattr(sensor, "_update_callback", lambda: None)
+
+    await sensor.async_added_to_hass()
+
+    assert len(listeners) == 1
+
+
+def _uv_forecast_sensor(uv_start_time, uv_end_time):
+    collector = _collector(
+        locations_data={"data": {"timezone": "Australia/Melbourne"}},
+        daily_forecasts_data={
+            "metadata": {},
+            "data": [
+                {
+                    "uv_category": "moderate",
+                    "uv_start_time": uv_start_time,
+                    "uv_end_time": uv_end_time,
+                    "uv_max_index": 4,
+                }
+            ],
+        },
+    )
+    return ForecastSensor(
+        _hass_data(collector),
+        "Home",
+        0,
+        "uv_forecast",
+        SensorEntityDescription(key="uv_forecast"),
+    )
+
+
+def test_forecast_sensor_uv_state_is_unavailable_without_end_time():
+    sensor = _uv_forecast_sensor("2026-04-05T23:10:00Z", None)
+    assert sensor.state is None
+
+
+def test_forecast_sensor_uv_state_formats_localized_times():
+    sensor = _uv_forecast_sensor("2026-04-05T23:10:00Z", "2026-04-06T04:20:00Z")
+    assert sensor.state == (
+        "Sun protection recommended from 9:10am to 2:20pm, "
+        "UV Index predicted to reach 4 [Moderate]"
+    )

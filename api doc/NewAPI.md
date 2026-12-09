@@ -6,9 +6,10 @@ Examples are trimmed responses for Australian locations.
 
 ## New place/grid/station API
 
-The integration currently uses the legacy geohash API. The new API client in
-`custom_components/bureau_of_meteorology/PyBoM/api_client.py` is not wired into
-setup, data refresh, sensors or weather entities. It supports endpoints under:
+The active integration uses the newer place/grid/station API through
+`custom_components/bureau_of_meteorology/PyBoM/api_client.py` and
+`custom_components/bureau_of_meteorology/PyBoM/new_collector.py`. It supports
+endpoints under:
 
 - <https://api.bom.gov.au/apikey/v1>
 
@@ -134,8 +135,8 @@ Endpoints:
 The text endpoint also accepts multiple `aac` parameters in one request, for
 example `?aac=NSW_PW005&aac=NSW_FW004&aac=NSW_MW009&timezone=Australia%2FSydney`.
 Depending on the requested areas, its raw response can include fire danger,
-UV advice, and coastal wind and sea conditions. The legacy payload adapter
-does not currently expose all of these fields.
+UV advice, and coastal wind and sea conditions. The integration maps fire
+danger when present, but does not expose every text field as a sensor.
 
 Example values for Darwin City:
 
@@ -388,22 +389,40 @@ Sample output:
 
 ## Client usage and integration status
 
-The standalone client accepts an existing `aiohttp` session and returns raw API
-responses. Separate helpers can convert some place, forecast, observation and
-warning payloads to legacy-shaped data. No integration flow currently calls
-the new client or selects between the new and legacy APIs.
+The client accepts an existing `aiohttp` session and returns raw API
+responses. The active collector resolves canonical place details, fetches
+station observations, grid forecasts and coordinate warnings, and maps those
+payloads to the structures consumed by the existing entities.
+
+Existing config entries retain their custom entity names and sensor selections.
+For entries that only store coordinates, setup searches by the saved location
+title and automatically migrates only a clearly nearest candidate within 10 km.
+If the result is ambiguous or too far away, setup asks the user to select a BoM
+place in the Configure flow.
 
 For hourly forecasts, the adapter derives day or night from the forecast's
 local timezone and that local day's astronomical sunrise and sunset. If those
-inputs are unavailable or invalid, `is_night` is `null`. Before integrating
-these mapped forecasts with the legacy collector, the integration must account
-for their flattened rain fields and the collector's treatment of unknown
-day/night values as daytime.
+inputs are unavailable or invalid, `is_night` is `null`; forecast rain fields
+are mapped to the flattened values consumed by existing entities.
 
-## Current legacy geohash API
+Some differences remain. The newer daily forecast does not expose the legacy
+sliding “now” labels and temperatures; the adapter uses the daily maximum and
+overnight minimum as approximate replacements. Fire-danger values are mapped
+when the requested forecast text payload contains them, but the new API's
+regional coverage and color metadata may differ. Warning coordinates are
+truncated to hundredths before lookup, so behavior near warning boundaries is
+not guaranteed to match legacy geohash results. Tidal forecasts and historical
+observations are available from the API but are not features of this
+integration.
 
-The integration currently fetches its data directly from the legacy geohash
-endpoints; they are not a fallback from the new API.
+These APIs are undocumented and may change without notice. Tests validate
+requests, payload mapping and collector integration with mocked responses; live
+BoM service behavior is not guaranteed by those tests.
+
+## Retired legacy geohash API
+
+The integration no longer calls these endpoints; they are not used as a
+fallback from the new API.
 
 Legacy endpoint family:
 

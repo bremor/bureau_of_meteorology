@@ -6,12 +6,11 @@ not a running Home Assistant integration test.
 """
 
 import ast
-import asyncio
-from datetime import datetime, timezone
 import importlib.util
+import unittest
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-import unittest
 
 ROOT = Path(__file__).resolve().parents[1] / "custom_components/bureau_of_meteorology"
 spec = importlib.util.spec_from_file_location(
@@ -38,7 +37,7 @@ def mapping(path, name):
 
 class WeatherWiringTests(unittest.TestCase):
     def setUp(self):
-        self.now = datetime(2026, 10, 22, 15, 30, tzinfo=timezone.utc)
+        self.now = datetime(2026, 10, 22, 15, 30, tzinfo=UTC)
         tree = ast.parse((ROOT / "weather.py").read_text(encoding="utf-8"))
         node = next(
             n
@@ -58,12 +57,13 @@ class WeatherWiringTests(unittest.TestCase):
         node.bases = []
         namespace = {
             "datetime": SimpleNamespace(now=lambda zone: self.now),
+            "UTC": UTC,
             "timezone": timezone,
             "resolve_condition": conditions.resolve_condition,
             "MAP_CONDITION": mapping(ROOT / "const.py", "MAP_CONDITION"),
             "MAP_MDI_ICON": mapping(ROOT / "PyBoM/const.py", "MAP_MDI_ICON"),
         }
-        exec(
+        exec(  # noqa: S102 - executes only the local production source AST under test.
             compile(
                 ast.Module(body=[node], type_ignores=[]),
                 "<production weather properties>",
@@ -136,40 +136,10 @@ class WeatherWiringTests(unittest.TestCase):
             self.weather.extra_state_attributes, {"condition_source": "unavailable"}
         )
 
-    def test_raw_nighttime_sunny_icon_is_formatted_before_hourly_fallback(self):
-        # This shape matches the live BOM 2026-10-26 hourly response: the raw
-        # descriptor can be sunny while is_night is true. Use the real formatter.
-        tree = ast.parse((ROOT / "PyBoM/collector.py").read_text(encoding="utf-8"))
-        formatter = next(
-            n
-            for n in ast.walk(tree)
-            if isinstance(n, ast.AsyncFunctionDef)
-            and n.name == "format_hourly_forecast_data"
+    def test_clear_descriptor_flows_through_weather_condition(self):
+        self.weather.collector.hourly_forecasts_data["data"][0]["icon_descriptor"] = (
+            "clear"
         )
-        helper_tree = ast.parse((ROOT / "PyBoM/helpers.py").read_text(encoding="utf-8"))
-        flatten = next(
-            n
-            for n in helper_tree.body
-            if isinstance(n, ast.FunctionDef) and n.name == "flatten_dict"
-        )
-        namespace = {"MAP_MDI_ICON": mapping(ROOT / "PyBoM/const.py", "MAP_MDI_ICON")}
-        exec(
-            compile(
-                ast.Module(body=[flatten, formatter], type_ignores=[]),
-                "<production BOM formatter>",
-                "exec",
-            ),
-            namespace,
-        )
-        self.weather.collector.hourly_forecasts_data["data"][0].update(
-            {
-                "icon_descriptor": "sunny",
-                "is_night": True,
-                "rain": {"amount": {"min": 0, "max": None}, "chance": 0},
-                "wind": {"speed_kilometre": 5},
-            }
-        )
-        asyncio.run(namespace["format_hourly_forecast_data"](self.weather.collector))
         self.assertEqual(self.weather.condition, "clear-night")
         self.assertEqual(self.weather.icon, "mdi:weather-night")
         self.assertEqual(

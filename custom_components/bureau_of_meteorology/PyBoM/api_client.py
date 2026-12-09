@@ -108,8 +108,8 @@ class BoMApiError(RuntimeError):
 class NewApiClient:
     """Make requests to BoM's newer place/grid/station API.
 
-    The caller owns the aiohttp session. This client is intentionally separate
-    from the active integration collector until the new API is ready to use.
+    The caller owns the aiohttp session. The active collector and config flows
+    share this client for data refreshes and place selection.
     """
 
     def __init__(self, session: aiohttp.ClientSession) -> None:
@@ -364,6 +364,33 @@ class NewApiPayloadMapper:
         return None
 
     @staticmethod
+    def _index_text_by_date(text_items):
+        """Merge text payloads requested for multiple areas by forecast date."""
+        indexed = {}
+
+        def merge(target, source):
+            if not isinstance(source, dict):
+                return
+            for key, value in source.items():
+                if isinstance(value, dict):
+                    merge(target.setdefault(key, {}), value)
+                elif value is not None and value != "":
+                    target[key] = value
+
+        for item in text_items:
+            date_value = item.get("date_utc")
+            if date_value:
+                merge(indexed.setdefault(date_value, {}), item)
+        return indexed
+
+    @staticmethod
+    def _fire_danger_rating(daily_text):
+        fire_danger = daily_text.get("terr", {}).get("surf_land", {}).get("fire_danger")
+        if isinstance(fire_danger, dict):
+            return fire_danger.get("rating") or fire_danger.get("category")
+        return fire_danger if isinstance(fire_danger, str) else None
+
+    @staticmethod
     def _pick_precis_text(daily_text):
         return (
             daily_text.get("atm", {})
@@ -501,8 +528,8 @@ class NewApiPayloadMapper:
             astro_by_date = {
                 item.get("date_utc"): item.get("astro", {}) for item in astro_items
             }
-            text_by_date = {item.get("date_utc"): item for item in text_items}
-            precis_by_date = {item.get("date_utc"): item for item in precis_items}
+            text_by_date = cls._index_text_by_date(text_items)
+            precis_by_date = cls._index_text_by_date(precis_items)
             converted_daily = []
             for index, item in enumerate(daily_items):
                 surf_air = item.get("atm", {}).get("surf_air", {})
@@ -514,6 +541,7 @@ class NewApiPayloadMapper:
                 icon_descriptor = cls._icon_descriptor_from_code(
                     surf_air.get("weather", {}).get("icon_code")
                 )
+                fire_danger = cls._fire_danger_rating(text_item)
                 uv_max = radiation.get("uv_clear_sky_max_code")
                 rain_min, rain_max = cls._rain_range_from_precip(precip)
                 converted = {
@@ -547,9 +575,9 @@ class NewApiPayloadMapper:
                         if precip.get("any_probability_percent") is None
                         else round(precip.get("any_probability_percent"))
                     ),
-                    "fire_danger": None,
+                    "fire_danger": fire_danger,
                     "fire_danger_category": {
-                        "text": None,
+                        "text": fire_danger,
                         "default_colour": None,
                         "dark_mode_colour": None,
                     },

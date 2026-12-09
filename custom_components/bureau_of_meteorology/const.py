@@ -7,13 +7,11 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-
 from homeassistant.const import (
     PERCENTAGE,
-    DEGREE,
-    UnitOfTemperature,
     UnitOfLength,
     UnitOfSpeed,
+    UnitOfTemperature,
 )
 
 ATTRIBUTION: Final = "Data provided by the Australian Bureau of Meteorology"
@@ -32,6 +30,9 @@ CONF_OBSERVATIONS_CREATE: Final = "observations_create"
 CONF_OBSERVATIONS_MONITORED: Final = "observations_monitored"
 CONF_WARNINGS_CREATE: Final = "warnings_create"
 CONF_WARNINGS_BASENAME: Final = "warnings_basename"
+CONF_PLACE_ID: Final = "place_id"
+CONF_PLACE_NAME: Final = "place_name"
+CONF_PLACE_SEARCH: Final = "place_search"
 
 COORDINATOR: Final = "coordinator"
 DOMAIN: Final = "bureau_of_meteorology"

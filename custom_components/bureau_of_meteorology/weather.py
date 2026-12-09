@@ -2,22 +2,24 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone, tzinfo
+import zoneinfo
+from datetime import UTC, datetime
 
 import iso8601
-import zoneinfo
-from homeassistant.components.weather import Forecast, WeatherEntity, WeatherEntityFeature
+from homeassistant.components.weather import (
+    Forecast,
+    WeatherEntity,
+    WeatherEntityFeature,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfSpeed, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from zoneinfo import ZoneInfo
 
 from . import BomDataUpdateCoordinator
+from .conditions import resolve_condition
 from .const import (
     ATTRIBUTION,
     COLLECTOR,
@@ -25,12 +27,11 @@ from .const import (
     COORDINATOR,
     DOMAIN,
     MAP_CONDITION,
-    SHORT_ATTRIBUTION,
     MODEL_NAME,
+    SHORT_ATTRIBUTION,
 )
-from .PyBoM.collector import Collector
 from .PyBoM.const import MAP_MDI_ICON
-from .conditions import resolve_condition
+from .PyBoM.new_collector import NewApiCollector
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ class WeatherBase(WeatherEntity):
 
     def __init__(self, hass_data, location_name) -> None:
         """Initialize the sensor."""
-        self.collector: Collector = hass_data[COLLECTOR]
+        self.collector: NewApiCollector = hass_data[COLLECTOR]
         self.coordinator: BomDataUpdateCoordinator = hass_data[COORDINATOR]
         self.location_name: str = location_name
         self._attr_device_info = DeviceInfo(
@@ -127,10 +128,7 @@ class WeatherBase(WeatherEntity):
     @property
     def available(self) -> bool:
         """Do not publish retained observations after a failed refresh."""
-        return (
-            self.coordinator.last_update_success
-            and self.collector.last_update_success
-        )
+        return self.coordinator.last_update_success and self.collector.last_update_success
 
     @property
     def native_temperature(self):
@@ -187,7 +185,7 @@ class WeatherBase(WeatherEntity):
             self.collector._cache,
             (self.collector.locations_data or {}).get("data", {}).get("timezone"),
             MAP_CONDITION,
-            datetime.now(timezone.utc),
+            datetime.now(UTC),
         )
 
     @property
