@@ -386,6 +386,187 @@ Sample output:
 }
 ```
 
+Populated warning list sample output (trimmed):
+
+```json
+{
+  "warnings": [
+    {
+      "id": "IDD21013",
+      "issue_datetime_utc": "2026-12-09T03:45:14Z",
+      "expires_datetime_utc": "2026-12-10T09:45:14Z",
+      "title": "Heatwave warning",
+      "sub_title": "Northern Territory",
+      "area_summary": null,
+      "phenomena_summary": null,
+      "severity_code": [
+        "SEV"
+      ],
+      "issue_type": "Alert",
+      "type": "WHW",
+      "area_state_code": "NT",
+      "link_details": null,
+      "disturbance_name": null,
+      "disturbance_type": null,
+      "incident_refs": null,
+      "dist_title": null
+    }
+  ]
+}
+```
+
+Warning details:
+
+- GET /warnings/warning/{product_id}
+
+Example product ID: IDQ21035 (severe thunderstorm warning).
+
+Sample output (trimmed):
+
+```json
+{
+  "ref": {
+    "product": {
+      "number": "IDQ21035",
+      "type": "W",
+      "link": null
+    },
+    "status": "O",
+    "service": "WSW",
+    "sub_service": "WST",
+    "type": "WST"
+  },
+  "meta": {
+    "source": {
+      "copyright": "http://www.bom.gov.au/other/copyright.shtml",
+      "disclaimer": "http://www.bom.gov.au/other/disclaimer.shtml",
+      "office": "QLDRO",
+      "region": "Queensland",
+      "name": "Australian Government Bureau of Meteorology"
+    },
+    "issue_datetime_utc": "2026-12-09T09:44:40Z",
+    "valid_begin_datetime_utc": "2026-12-09T09:44:33Z",
+    "valid_end_datetime_utc": "2026-12-09T10:44:32Z"
+  },
+  "warning": {
+    "id": "IDQ21035",
+    "area_state_code": "QLD",
+    "issue_type": "Update",
+    "onset_datetime_utc": "2026-12-09T09:44:33Z",
+    "expires_datetime_utc": "2026-12-09T12:44:33Z",
+    "next_issue": "The next warning is due to be issued by 8:45 pm.",
+    "title": "<p>Severe Thunderstorm Warning - Southeast Queensland</p> <p>for DAMAGING WINDS, LARGE HAILSTONES and HEAVY RAINFALL</p>",
+    "sub_title": "<p>Noosa and parts of Gympie, South Burnett, Sunshine Coast and Somerset Council Areas.</p>\n<p></p>",
+    "scope": "Public",
+    "phenomena_summary": "<p>for DAMAGING WINDS, LARGE HAILSTONES and HEAVY RAINFALL</p>",
+    "info": [
+      {
+        "phase": "REN",
+        "type": "WST",
+        "severity_code": "STD",
+        "priority": "W",
+        "category": "Met",
+        "onset_datetime_utc": "2026-12-09T09:44:33Z",
+        "end_datetime_utc": "2026-12-09T10:44:32Z",
+        "phenomenon_list": [
+          "W",
+          "LH",
+          "R"
+        ],
+        "index": "1",
+        "link_image": "/products/IDQ21047",
+        "phenomena": "<p>DAMAGING WINDS, LARGE HAILSTONES and HEAVY RAINFALL</p>",
+        "is_hazard": "true",
+        "area_summary": "Gympie, Somerset, South Burnett, Sunshine Coast and Noosa",
+        "area": [
+          {
+            "geocode": [
+              {
+                "type": "aac:metropolitan",
+                "code": "QLD_ME004",
+                "name": "Greater Brisbane and Surrounds"
+              },
+              {
+                "type": "aac:metropolitan",
+                "code": "QLD_ME006",
+                "name": "Sunshine Coast",
+                "parent_code": "QLD_ME004"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The details response contains `ref`, `meta` and `warning` objects. The
+`warning.info` array contains individual sections of the same warning. Fields
+vary by warning type and may be omitted or null. Text fields can contain HTML
+fragments or plain text. Additional observed fields include:
+
+- meta: `issue_next_datetime_utc`
+- warning: `area_summary`, `issued_at`, `advice`, `advice_contact`,
+  `instruction`, `postamble1`, `validity_text`
+- warning.info: `summary`, `situation`, `for_text`, `flood_status`,
+  `prediction`, `sequence`, `river_site_obs`
+
+Observed warning type codes include `WST` (severe thunderstorm), `WMS`
+(marine wind), `WFL` (flood) and `WHW` (heatwave). List severity codes are
+arrays, whereas section severity codes are strings. Section `is_hazard` is
+represented by the strings `"true"` and `"false"` in the observed responses.
+Section phases can vary within one warning, including partial cancellations.
+Useful text can also occur in non-hazard sections. Product validity times
+and warning expiry times are separate fields.
+
+Flood river observation section sample output (trimmed):
+
+```json
+{
+  "type": "WFL",
+  "is_hazard": "false",
+  "area": [
+    {
+      "geocode": [
+        {
+          "type": "aac:river_obs_site",
+          "code": "QLD_RO0833",
+          "name": "Paroo River at Caiwarro"
+        }
+      ]
+    }
+  ],
+  "river_site_obs": [
+    {
+      "height_m": "1.40",
+      "height_change_tendency": "steady",
+      "height_obs_datetime_utc": "2026-12-08T23:00:00Z",
+      "lat_dec_deg": -28.683,
+      "lon_dec_deg": 144.783,
+      "datum": "LGH"
+    }
+  ]
+}
+```
+
+River observation heights are strings in the observed response. The associated
+observation site is identified by the `aac:river_obs_site` geocode in the
+same section.
+
+Warning graphics:
+
+- GET /products/{product_id}
+
+The `warning.info[].link_image` field can contain an API-relative product
+path such as `/products/IDQ21047`. The observed product request returned
+binary `image/png` content. Multiple sections can reference the same graphic.
+The supplied marine, flood and heatwave details samples do not contain image
+references. Heatwave graphic discovery remains unverified.
+
+The warning details and graphic routes were observed in browser traffic;
+third-party access and usage permissions have not been established.
+
 ## Client usage and integration status
 
 The standalone client accepts an existing `aiohttp` session and returns raw API
