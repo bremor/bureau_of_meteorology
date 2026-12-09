@@ -57,6 +57,23 @@ async def async_setup(hass: HomeAssistant, config: dict):
     return True
 
 
+@callback
+def _async_update_entry_version(
+    hass: HomeAssistant, config_entry: ConfigEntry, data, version: int
+) -> None:
+    """Save migrated data and the new entry version.
+
+    Current Home Assistant refuses direct writes to ``ConfigEntry.version`` and
+    takes the version through ``async_update_entry``. Older releases (such as
+    2023.9) have no ``version`` argument there, so set it directly on those.
+    """
+    try:
+        hass.config_entries.async_update_entry(config_entry, data=data, version=version)
+    except TypeError:
+        config_entry.version = version
+        hass.config_entries.async_update_entry(config_entry, data=data)
+
+
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry):
     """Migrate old entry."""
     _LOGGER.debug("Migrating from version %s", config_entry.version)
@@ -66,12 +83,10 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry):
         if CONF_FORECASTS_BASENAME in new:
             new[CONF_WEATHER_NAME] = config_entry.data[CONF_FORECASTS_BASENAME]
 
-        config_entry.version = 2
-        hass.config_entries.async_update_entry(config_entry, data=new)
+        _async_update_entry_version(hass, config_entry, new, 2)
 
     if config_entry.version == 2:
-        config_entry.version = 3
-        hass.config_entries.async_update_entry(config_entry, data=config_entry.data)
+        _async_update_entry_version(hass, config_entry, config_entry.data, 3)
 
     _LOGGER.info("Migration to version %s successful", config_entry.version)
     return True
