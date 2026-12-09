@@ -4,17 +4,23 @@
             "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
         },
         "error": {
-            "bad_location": "Unsupported Lat/Lon",
+            "bad_location": "No matching BoM place found",
             "cannot_connect": "Cannot connect",
             "unknown": "Unknown error"
         },
         "step": {
             "user": {
                 "title": "Set up Australian Bureau of Meteorology",
-                "description": "Latitude and longitude will be used to find the nearest weather station and to generate a forecast for your location. The default values come from your homeassistant \"Home\" zone (See Settings/Areas & Zones/Zones).",
+                "description": "Search for a place to use for observations and forecasts.",
                 "data": {
-                    "latitude": "Latitude",
-                    "longitude": "Longitude"
+                    "place_search": "Place name or suburb"
+                }
+            },
+            "place": {
+                "title": "Select BoM place",
+                "description": "Choose the matching Bureau of Meteorology place.",
+                "data": {
+                    "place_id": "Place"
                 }
             },
             "weather_name": {
@@ -64,17 +70,23 @@
             "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
         },
         "error": {
-            "bad_location": "Unsupported Lat/Lon",
+            "bad_location": "No matching BoM place found",
             "cannot_connect": "Cannot connect",
             "unknown": "Unknown error"
         },
         "step": {
             "init": {
                 "title": "Configure Australian Bureau of Meteorology",
-                "description": "Change the latitude and longitude used to find the nearest weather station.",
+                "description": "Search for a place to use for observations and forecasts.",
                 "data": {
-                    "latitude": "Latitude",
-                    "longitude": "Longitude"
+                    "place_search": "Place name or suburb"
+                }
+            },
+            "place": {
+                "title": "Select BoM place",
+                "description": "Choose the matching Bureau of Meteorology place.",
+                "data": {
+                    "place_id": "Place"
                 }
             },
             "weather_name": {

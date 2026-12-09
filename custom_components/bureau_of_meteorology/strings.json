@@ -3,10 +3,16 @@
     "step": {
       "user": {
         "title": "[%key:common::config_flow::title%]",
-        "description": "[%key:common::config_flow::description%]",
+        "description": "Search for a place to use for observations and forecasts.",
         "data": {
-          "latitude": "[%key:common::config_flow::data::latitude%]",
-          "longitude": "[%key:common::config_flow::data::longitude%]"
+          "place_search": "Place name or suburb"
+        }
+      },
+      "place": {
+        "title": "Select BoM place",
+        "description": "Choose the matching Bureau of Meteorology place.",
+        "data": {
+          "place_id": "Place"
         }
       },
       "weather_name": {
@@ -63,10 +69,16 @@
     "step": {
       "init": {
         "title": "[%key:common::config_flow::title%]",
-        "description": "[%key:common::config_flow::description%]",
+        "description": "Search for a place to use for observations and forecasts.",
         "data": {
-          "latitude": "[%key:common::config_flow::data::latitude%]",
-          "longitude": "[%key:common::config_flow::data::longitude%]"
+          "place_search": "Place name or suburb"
+        }
+      },
+      "place": {
+        "title": "Select BoM place",
+        "description": "Choose the matching Bureau of Meteorology place.",
+        "data": {
+          "place_id": "Place"
         }
       },
       "weather_name": {

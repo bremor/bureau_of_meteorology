@@ -26,6 +26,11 @@ PLACE_AUTOCOMPLETE_FILTER = (
 DEFAULT_HEADERS = {"User-Agent": "MakeThisAPIOpenSource/1.0.0"}
 _LOGGER = logging.getLogger(__name__)
 
+FIRE_DANGER_COLOURS = {
+    "moderate": "#64bf30",
+    "high": "#fedd3a",
+}
+
 
 def _parse_utc_timestamp(value):
     """Parse an offset-aware timestamp for comparison as a UTC instant."""
@@ -108,8 +113,8 @@ class BoMApiError(RuntimeError):
 class NewApiClient:
     """Make requests to BoM's newer place/grid/station API.
 
-    The caller owns the aiohttp session. This client is intentionally separate
-    from the active integration collector until the new API is ready to use.
+    The caller owns the aiohttp session. The active collector and config flows
+    share this client for data refreshes and place selection.
     """
 
     def __init__(self, session: aiohttp.ClientSession) -> None:
@@ -338,19 +343,18 @@ class NewApiPayloadMapper:
 
         low_value = None if low is None else max(0, math.floor(low))
         high_value = None if high is None else max(0, round(high))
-        if high_value is None:
-            high_value = low_value
         if low_value is None:
             low_value = 0 if high_value == 0 else None
         return (low_value, high_value)
 
     @classmethod
     def _icon_descriptor_from_code(cls, icon_code):
-        return cls.ICON_CODE_MAP.get(icon_code, "cloudy")
+        return cls.ICON_CODE_MAP.get(icon_code)
 
     @staticmethod
     def _pick_text_detail(daily_text):
-        weather = daily_text.get("atm", {}).get("surf_air", {}).get("weather", {})
+        air = (daily_text.get("atm") or {}).get("surf_air") or {}
+        weather = air.get("weather") or {}
         for key in (
             "locality_text",
             "metropolitan_text",
@@ -364,13 +368,60 @@ class NewApiPayloadMapper:
         return None
 
     @staticmethod
-    def _pick_precis_text(daily_text):
-        return (
-            daily_text.get("atm", {})
-            .get("surf_air", {})
-            .get("weather", {})
-            .get("precis_text")
+    def _index_text_by_date(text_items):
+        """Merge text payloads requested for multiple areas by forecast date."""
+        indexed = {}
+
+        def merge(target, source):
+            if not isinstance(source, dict):
+                return
+            for key, value in source.items():
+                if isinstance(value, dict):
+                    merge(target.setdefault(key, {}), value)
+                elif value is not None and value != "":
+                    target[key] = value
+
+        for item in text_items:
+            date_value = item.get("date_utc")
+            if date_value:
+                merge(indexed.setdefault(date_value, {}), item)
+        return indexed
+
+    @staticmethod
+    def _fire_danger_category(daily_text):
+        land = (daily_text.get("terr") or {}).get("surf_land") or {}
+        fire_danger = land.get("fire_danger")
+        if isinstance(fire_danger, dict):
+            rating = fire_danger.get("rating") or fire_danger.get("category")
+            default_colour = fire_danger.get("default_colour")
+            dark_mode_colour = fire_danger.get("dark_mode_colour")
+        else:
+            rating = fire_danger if isinstance(fire_danger, str) else None
+            default_colour = None
+            dark_mode_colour = None
+
+        if isinstance(rating, dict):
+            rating = rating.get("fire_district_code") or rating.get(
+                "public_district_code"
+            )
+        if not isinstance(rating, str):
+            rating = None
+
+        fallback_colour = (
+            FIRE_DANGER_COLOURS.get(rating.casefold())
+            if isinstance(rating, str)
+            else None
         )
+        return rating, {
+            "text": rating,
+            "default_colour": default_colour or fallback_colour,
+            "dark_mode_colour": dark_mode_colour or fallback_colour,
+        }
+
+    @staticmethod
+    def _pick_precis_text(daily_text):
+        air = (daily_text.get("atm") or {}).get("surf_air") or {}
+        return (air.get("weather") or {}).get("precis_text")
 
     @classmethod
     def place_to_location(cls, place_details):
@@ -394,13 +445,13 @@ class NewApiPayloadMapper:
     def observations_to_legacy(cls, place_details, observation_payload):
         """Convert a station observation to the legacy observations structure."""
         place = place_details.get("place", {})
-        nearest = (place.get("location_hierarchy", {}) or {}).get("nearest", {})
+        nearest = (place.get("location_hierarchy", {}) or {}).get("nearest") or {}
         observation = observation_payload.get("obs", {})
-        station = observation_payload.get("stn", {})
-        identity = station.get("identity", {})
-        wind = observation.get("wind", {})
-        temp = observation.get("temp", {})
-        precip = observation.get("precip", {})
+        station = observation_payload.get("stn") or {}
+        identity = station.get("identity") or {}
+        wind = observation.get("wind") or {}
+        temp = observation.get("temp") or {}
+        precip = observation.get("precip") or {}
         speed = (
             wind.get("speed_10m_mps")
             if wind.get("speed_10m_mps") is not None
@@ -460,9 +511,35 @@ class NewApiPayloadMapper:
     @classmethod
     def warnings_to_legacy(cls, warnings_payload):
         """Convert coordinate warnings to the legacy warnings structure."""
+        warning_types = {
+            "WST": "severe_thunderstorm_warning",
+            "STW": "severe_thunderstorm_warning",
+            "WSW": "severe_weather_warning",
+            "SWW": "severe_weather_warning",
+        }
+        warnings = []
+        for item in warnings_payload["warnings"]:
+            warning = dict(item)
+            warning_type = warning.get("type")
+            if isinstance(warning_type, str):
+                warning["type"] = warning_types.get(warning_type, warning_type)
+            if "issue_datetime_utc" in warning:
+                warning["issue_time"] = warning["issue_datetime_utc"]
+            if "expires_datetime_utc" in warning:
+                warning["expiry_time"] = warning["expires_datetime_utc"]
+            issue_type = warning.get("issue_type")
+            severity = warning.get("severity_code")
+            if not isinstance(severity, (str, list)):
+                severity = []
+            if isinstance(issue_type, str) or "CAN" in severity:
+                phase = issue_type.casefold() if isinstance(issue_type, str) else ""
+                if phase.startswith("cancel") or "CAN" in severity:
+                    phase = "cancelled"
+                warning["phase"] = phase
+            warnings.append(warning)
         return {
             "metadata": {"response_timestamp": cls._timestamp()},
-            "data": warnings_payload.get("warnings", []),
+            "data": warnings,
         }
 
     @classmethod
@@ -499,37 +576,40 @@ class NewApiPayloadMapper:
         daily_forecasts_data = None
         if daily_items:
             astro_by_date = {
-                item.get("date_utc"): item.get("astro", {}) for item in astro_items
+                item.get("date_utc"): item.get("astro") or {} for item in astro_items
             }
-            text_by_date = {item.get("date_utc"): item for item in text_items}
-            precis_by_date = {item.get("date_utc"): item for item in precis_items}
+            text_by_date = cls._index_text_by_date(text_items)
+            precis_by_date = cls._index_text_by_date(precis_items)
             converted_daily = []
             for index, item in enumerate(daily_items):
-                surf_air = item.get("atm", {}).get("surf_air", {})
-                precip = surf_air.get("precip", {})
-                radiation = surf_air.get("radiation", {})
+                surf_air = (item.get("atm") or {}).get("surf_air") or {}
+                precip = surf_air.get("precip") or {}
+                radiation = surf_air.get("radiation") or {}
                 astro = astro_by_date.get(item.get("date_utc"), {})
                 text_item = text_by_date.get(item.get("date_utc"), {})
                 precis_item = precis_by_date.get(item.get("date_utc"), {})
                 icon_descriptor = cls._icon_descriptor_from_code(
-                    surf_air.get("weather", {}).get("icon_code")
+                    (surf_air.get("weather") or {}).get("icon_code")
                 )
+                fire_danger, fire_danger_category = cls._fire_danger_category(text_item)
                 uv_max = radiation.get("uv_clear_sky_max_code")
                 rain_min, rain_max = cls._rain_range_from_precip(precip)
+                temp_max = surf_air.get("temp_max_cel")
+                temp_min = surf_air.get("temp_min_cel")
+                rain_chance = precip.get("any_probability_percent")
+                forecast_date = item["date_utc"]
+                if _parse_utc_timestamp(forecast_date) is None:
+                    forecast_date = (
+                        f"{date.fromisoformat(forecast_date).isoformat()}T00:00:00Z"
+                    )
                 converted = {
-                    "date": item.get("date_utc"),
-                    "temp_max": (
-                        None
-                        if surf_air.get("temp_max_cel") is None
-                        else round(surf_air.get("temp_max_cel"))
-                    ),
-                    "temp_min": (
-                        None
-                        if surf_air.get("temp_min_cel") is None
-                        else round(surf_air.get("temp_min_cel"))
-                    ),
+                    "date": forecast_date,
+                    "temp_max": None if temp_max is None else round(temp_max),
+                    "temp_min": None if temp_min is None else round(temp_min),
                     "icon_descriptor": icon_descriptor,
-                    "mdi_icon": MAP_MDI_ICON[icon_descriptor],
+                    "mdi_icon": MAP_MDI_ICON.get(icon_descriptor)
+                    if icon_descriptor is not None
+                    else None,
                     "short_text": cls._pick_precis_text(precis_item)
                     or cls._pick_precis_text(text_item),
                     "extended_text": cls._pick_text_detail(text_item),
@@ -540,19 +620,15 @@ class NewApiPayloadMapper:
                     "rain_amount_min": rain_min,
                     "rain_amount_max": rain_max,
                     "rain_amount_range": (
-                        rain_min if rain_min == rain_max else f"{rain_min}-{rain_max}"
-                    ),
-                    "rain_chance": (
                         None
-                        if precip.get("any_probability_percent") is None
-                        else round(precip.get("any_probability_percent"))
+                        if rain_min is None or rain_max is None
+                        else rain_min
+                        if rain_min == rain_max
+                        else f"{rain_min}-{rain_max}"
                     ),
-                    "fire_danger": None,
-                    "fire_danger_category": {
-                        "text": None,
-                        "default_colour": None,
-                        "dark_mode_colour": None,
-                    },
+                    "rain_chance": None if rain_chance is None else round(rain_chance),
+                    "fire_danger": fire_danger,
+                    "fire_danger_category": fire_danger_category,
                     "astronomical_sunrise_time": astro.get("sunrise_utc"),
                     "astronomical_sunset_time": astro.get("sunset_utc"),
                     "now_now_label": None,
@@ -596,7 +672,7 @@ class NewApiPayloadMapper:
             converted_hourly = []
             for day in hourly_items:
                 for item in day.get("1hourly", []):
-                    surf_air = item.get("atm", {}).get("surf_air", {})
+                    surf_air = (item.get("atm") or {}).get("surf_air") or {}
                     time_utc = item.get("time_utc")
                     is_night = None
                     if local_timezone is not None:
@@ -631,53 +707,48 @@ class NewApiPayloadMapper:
                             ),
                             None,
                         )
-                    bucket_air = (bucket or {}).get("atm", {}).get("surf_air", {})
-                    bucket_precip = bucket_air.get("precip", {})
+                    bucket_air = ((bucket or {}).get("atm") or {}).get("surf_air") or {}
+                    bucket_precip = bucket_air.get("precip") or {}
                     rain_min, rain_max = cls._rain_range_from_precip(bucket_precip)
                     icon_descriptor = cls._icon_descriptor_from_code(
-                        bucket_air.get("weather", {}).get("icon_code")
+                        (bucket_air.get("weather") or {}).get("icon_code")
                     )
-                    wind = surf_air.get("wind", {})
+                    wind = surf_air.get("wind") or {}
+                    temp = surf_air.get("temp_cel")
+                    rain_chance = bucket_precip.get("precip_any_probability_percent")
+                    wind_speed = wind.get("speed_10m_avg_mps")
+                    wind_gust = wind.get("gust_speed_10m_max_mps")
                     converted_hourly.append(
                         {
                             "time": time_utc,
-                            "temp": (
-                                None
-                                if surf_air.get("temp_cel") is None
-                                else round(surf_air.get("temp_cel"), 1)
-                            ),
+                            "temp": None if temp is None else round(temp, 1),
                             "icon_descriptor": icon_descriptor,
-                            "mdi_icon": MAP_MDI_ICON[icon_descriptor],
+                            "mdi_icon": MAP_MDI_ICON.get(icon_descriptor)
+                            if icon_descriptor is not None
+                            else None,
                             "rain_amount_min": rain_min,
                             "rain_amount_max": rain_max,
                             "rain_amount_range": (
-                                rain_min
+                                None
+                                if rain_min is None or rain_max is None
+                                else rain_min
                                 if rain_min == rain_max
                                 else f"{rain_min} to {rain_max}"
                             ),
-                            "rain_chance": (
-                                None
-                                if bucket_precip.get("precip_any_probability_percent")
-                                is None
-                                else round(
-                                    bucket_precip.get("precip_any_probability_percent")
-                                )
-                            ),
+                            "rain_chance": None
+                            if rain_chance is None
+                            else round(rain_chance),
                             "wind_direction": cls._wind_direction_from_degrees(
                                 wind.get("dirn_10m_deg_t")
                             ),
-                            "wind_speed_kilometre": (
-                                None
-                                if wind.get("speed_10m_avg_mps") is None
-                                else round(wind.get("speed_10m_avg_mps") * 3.6)
-                            ),
-                            "wind_gust_speed_kilometre": (
-                                None
-                                if wind.get("gust_speed_10m_max_mps") is None
-                                else round(wind.get("gust_speed_10m_max_mps") * 3.6)
-                            ),
+                            "wind_speed_kilometre": None
+                            if wind_speed is None
+                            else round(wind_speed * 3.6),
+                            "wind_gust_speed_kilometre": None
+                            if wind_gust is None
+                            else round(wind_gust * 3.6),
                             "relative_humidity": surf_air.get("hum_relative_percent"),
-                            "uv": surf_air.get("radiation", {}).get(
+                            "uv": (surf_air.get("radiation") or {}).get(
                                 "uv_clear_sky_code"
                             ),
                             "is_night": is_night,

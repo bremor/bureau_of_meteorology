@@ -1,29 +1,35 @@
 """Platform for sensor integration."""
 import logging
-from datetime import datetime, tzinfo, timezone
+import math  #Required for calculated observations (e.g dew point)
+import string
+import zoneinfo
+from datetime import UTC, datetime
 from typing import Any
 
 import iso8601
-import zoneinfo
-import math #Required for calculated observations (e.g dew point)
-import string
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+)
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
     ATTR_ATTRIBUTION,
     ATTR_DATE,
     ATTR_STATE,
 )
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType
-from homeassistant.helpers.entity import DeviceInfo, Entity, EntityCategory
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from zoneinfo import ZoneInfo
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import BomDataUpdateCoordinator
 from .const import (
+    ATTR_API_NON_NOW_LABEL,
+    ATTR_API_NON_TEMP_NOW,
+    ATTR_API_NOW_LATER_LABEL,
+    ATTR_API_NOW_TEMP_LATER,
     ATTRIBUTION,
     COLLECTOR,
     CONF_FORECASTS_BASENAME,
@@ -37,17 +43,13 @@ from .const import (
     CONF_WARNINGS_CREATE,
     COORDINATOR,
     DOMAIN,
-    SHORT_ATTRIBUTION,
+    FORECAST_SENSOR_TYPES,
     MODEL_NAME,
     OBSERVATION_SENSOR_TYPES,
-    FORECAST_SENSOR_TYPES,
+    SHORT_ATTRIBUTION,
     WARNING_SENSOR_TYPES,
-    ATTR_API_NON_NOW_LABEL,
-    ATTR_API_NON_TEMP_NOW,
-    ATTR_API_NOW_LATER_LABEL,
-    ATTR_API_NOW_TEMP_LATER,
 )
-from .PyBoM.collector import Collector
+from .PyBoM.new_collector import NewApiCollector
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,11 +89,11 @@ async def async_setup_entry(
                     hass_data,
                     observation_basename,
                     observation,
-                    [
+                    next(
                         description
                         for description in OBSERVATION_SENSOR_TYPES
                         if description.key == observation
-                    ][0],
+                    ),
                 )
             )
 
@@ -106,7 +108,7 @@ async def async_setup_entry(
             CONF_FORECASTS_MONITORED, config_entry.data.get(CONF_FORECASTS_MONITORED)
         )
 
-        for day in range(0, forecast_days + 1):
+        for day in range(forecast_days + 1):
             for forecast in forecasts_monitored:
                 if forecast in [
                     ATTR_API_NON_NOW_LABEL,
@@ -120,11 +122,11 @@ async def async_setup_entry(
                                 hass_data,
                                 forecast_basename,
                                 forecast,
-                                [
+                                next(
                                     description
                                     for description in FORECAST_SENSOR_TYPES
                                     if description.key == forecast
-                                ][0],
+                                ),
                             )
                         )
                 else:
@@ -134,11 +136,11 @@ async def async_setup_entry(
                             forecast_basename,
                             day,
                             forecast,
-                            [
+                            next(
                                 description
                                 for description in FORECAST_SENSOR_TYPES
                                 if description.key == forecast
-                            ][0],
+                            ),
                         )
                     )
 
@@ -160,11 +162,11 @@ async def async_setup_entry(
                     hass_data, 
                     warnings_basename, 
                     "warnings",
-                    [
+                    next(
                         description
                         for description in WARNING_SENSOR_TYPES
                         if description.key == "warnings"
-                    ][0],
+                    ),
                 )
             )
 
@@ -178,7 +180,7 @@ class SensorBase(CoordinatorEntity[BomDataUpdateCoordinator], SensorEntity):
     def __init__(self, hass_data, location_name, sensor_name, description: SensorEntityDescription,) -> None:
         """Initialize the sensor."""
         super().__init__(hass_data[COORDINATOR])
-        self.collector: Collector = hass_data[COLLECTOR]
+        self.collector: NewApiCollector = hass_data[COLLECTOR]
         self.coordinator: BomDataUpdateCoordinator = hass_data[COORDINATOR]
         self.location_name: str = location_name
         self.sensor_name: str = sensor_name
@@ -207,6 +209,11 @@ class SensorBase(CoordinatorEntity[BomDataUpdateCoordinator], SensorEntity):
         """Entities do not individually poll."""
         return False
 
+    @property
+    def available(self) -> bool:
+        """Only report sensor values from a successful refresh."""
+        return self.coordinator.last_update_success and self.collector.last_update_success
+
     async def async_update(self):
         """Refresh the data on the collector object."""
         await self.collector.async_update()
@@ -227,13 +234,15 @@ class ObservationSensor(SensorBase):
     @property
     def native_value(self):
         """Return the state of the device."""
-        return self.coordinator.data.get(self.entity_description.key)
+        return (self.coordinator.data or {}).get(self.entity_description.key)
 
     @property
     def extra_state_attributes(self):
         """Return the state attributes of the sensor."""
         attr = {}
 
+        if self.collector.locations_data is None:
+            raise RuntimeError("BoM place details are not loaded")
         tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
         for key in self.collector.observations_data["metadata"]:
             try:
@@ -312,7 +321,10 @@ class ForecastSensor(SensorBase):
     @property
     def native_value(self):
         """Return the state of the device."""
-        return self.coordinator.data.get(self.entity_description.key)
+        forecasts = self.collector.daily_forecasts_data["data"]
+        if self.day < len(forecasts):
+            return forecasts[self.day].get(self.entity_description.key)
+        return None
 
     @property
     def extra_state_attributes(self):
@@ -321,6 +333,8 @@ class ForecastSensor(SensorBase):
 
         # If there is no data for this day, do not add attributes for this day.
         if self.day < len(self.collector.daily_forecasts_data["data"]):
+            if self.collector.locations_data is None:
+                raise RuntimeError("BoM place details are not loaded")
             tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
             for key in self.collector.daily_forecasts_data["metadata"]:
                 try:
@@ -329,10 +343,22 @@ class ForecastSensor(SensorBase):
                     attr[key] = self.collector.daily_forecasts_data["metadata"][key]
             attr[ATTR_ATTRIBUTION] = ATTRIBUTION
             attr[ATTR_DATE] = iso8601.parse_date(self.collector.daily_forecasts_data["data"][self.day]["date"]).astimezone(tzinfo).isoformat()
-            if (self.sensor_name == "fire_danger") and (self.current_state != None):
-                if self.collector.daily_forecasts_data["data"][self.day]["fire_danger_category"]["default_colour"]:
-                    attr["color_fill"] = self.collector.daily_forecasts_data["data"][self.day]["fire_danger_category"]["default_colour"]
-                    attr["color_text"] =  "#ffffff" if (self.collector.daily_forecasts_data["data"][self.day]["fire_danger_category"]["text"] == "Catastrophic") else "#000000"
+            if (
+                self.sensor_name == "fire_danger"
+                and self.current_state is not None
+                and self.collector.daily_forecasts_data["data"][self.day][
+                    "fire_danger_category"
+                ]["default_colour"]
+            ):
+                fire_danger_category = self.collector.daily_forecasts_data["data"][
+                    self.day
+                ]["fire_danger_category"]
+                attr["color_fill"] = fire_danger_category["default_colour"]
+                attr["color_text"] = (
+                    "#ffffff"
+                    if fire_danger_category["text"] == "Catastrophic"
+                    else "#000000"
+                )
             if self.sensor_name.startswith("extended"):
                 attr[ATTR_STATE] = self.collector.daily_forecasts_data["data"][self.day]["extended_text"]
         return attr
@@ -343,6 +369,8 @@ class ForecastSensor(SensorBase):
         # If there is no data for this day, return state as 'None'.
         if self.day < len(self.collector.daily_forecasts_data["data"]):
             if self.device_class == SensorDeviceClass.TIMESTAMP:
+                if self.collector.locations_data is None:
+                    raise RuntimeError("BoM place details are not loaded")
                 tzinfo = zoneinfo.ZoneInfo(
                     self.collector.locations_data["data"]["timezone"]
                 )
@@ -366,7 +394,9 @@ class ForecastSensor(SensorBase):
                     # BOM occasionally sends a start time without an end time.
                     return None
                 else:
-                    utc = timezone.utc
+                    if self.collector.locations_data is None:
+                        raise RuntimeError("BoM place details are not loaded")
+                    utc = UTC
                     local = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
                     start_time = datetime.strptime(self.collector.daily_forecasts_data["data"][self.day]["uv_start_time"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=utc).astimezone(local)
                     end_time = datetime.strptime(self.collector.daily_forecasts_data["data"][self.day]["uv_end_time"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=utc).astimezone(local)
@@ -406,9 +436,14 @@ class WarningsSensor(SensorBase):
         return f"{self.location_name}_{self.sensor_name}"
 
     @property
+    def available(self) -> bool:
+        """Do not present stale warnings after an invalid response."""
+        return super().available and self.collector.warnings_update_success
+
+    @property
     def native_value(self):
         """Return the state of the device."""
-        return self.coordinator.data.get(self.entity_description.key)
+        return (self.coordinator.data or {}).get(self.entity_description.key)
 
     @property
     def extra_state_attributes(self):
@@ -445,7 +480,7 @@ class NowLaterSensor(SensorBase):
     @property
     def native_value(self):
         """Return the state of the device."""
-        return self.coordinator.data.get(self.entity_description.key)
+        return (self.coordinator.data or {}).get(self.entity_description.key)
 
     @property
     def extra_state_attributes(self):
@@ -457,6 +492,8 @@ class NowLaterSensor(SensorBase):
     @property
     def state(self):
         """Return the state of the sensor."""
+        if not self.collector.daily_forecasts_data["data"]:
+            return None
         self.current_state = self.collector.daily_forecasts_data["data"][0][
             self.sensor_name
         ]

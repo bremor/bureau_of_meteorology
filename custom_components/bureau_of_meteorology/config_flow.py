@@ -1,11 +1,16 @@
 """Config flow for BOM."""
+
+from __future__ import annotations
+
 import logging
 
+import aiohttp
 import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
 from homeassistant import config_entries, exceptions
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     CONF_FORECASTS_BASENAME,
@@ -15,70 +20,107 @@ from .const import (
     CONF_OBSERVATIONS_BASENAME,
     CONF_OBSERVATIONS_CREATE,
     CONF_OBSERVATIONS_MONITORED,
+    CONF_PLACE_ID,
+    CONF_PLACE_NAME,
+    CONF_PLACE_SEARCH,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
     DOMAIN,
-    OBSERVATION_SENSOR_TYPES,
     FORECAST_SENSOR_TYPES,
-    WARNING_SENSOR_TYPES,
+    OBSERVATION_SENSOR_TYPES,
 )
-from .PyBoM.collector import Collector
+from .PyBoM.api_client import BoMApiError, NewApiClient
+from .PyBoM.places import candidate_label, search_places
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _station_name(location):
+    """Return the selected place's nearest weather station name."""
+    nearest = (location.get("location_hierarchy") or {}).get("nearest") or {}
+    return nearest.get("name") or location["name"]
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for BOM."""
 
-    VERSION = 2
+    VERSION = 3
+
     @staticmethod
     @callback
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
-    ) -> config_entries.OptionsFlow:
+    ) -> BomOptionsFlow:
         return BomOptionsFlow(config_entry)
 
     async def async_step_user(self, user_input=None):
         """Handle the initial step."""
+        # Voluptuous infers its untyped default parameter as the UNDEFINED sentinel.
         data_schema = vol.Schema(
             {
-                vol.Required(CONF_LATITUDE, default=self.hass.config.latitude): float,
-                vol.Required(CONF_LONGITUDE, default=self.hass.config.longitude): float,
+                vol.Required(
+                    CONF_PLACE_SEARCH,
+                    default=getattr(self.hass.config, "location_name", ""),  # pyright: ignore[reportArgumentType]
+                ): str,
             }
         )
 
         errors = {}
         if user_input is not None:
             try:
-                # Create the collector object with the given long. and lat.
-                self.collector = Collector(
-                    user_input[CONF_LATITUDE],
-                    user_input[CONF_LONGITUDE],
+                self._api_client = NewApiClient(async_get_clientsession(self.hass))
+                self._place_candidates = await search_places(
+                    self._api_client, user_input[CONF_PLACE_SEARCH]
                 )
-
-                # Save the user input into self.data so it's retained
-                self.data = user_input
-
-                # Check if location is valid
-                await self.collector.get_locations_data()
-                if self.collector.locations_data is None:
-                    _LOGGER.debug(f"Unsupported Lat/Lon")
+                if not self._place_candidates:
                     errors["base"] = "bad_location"
                 else:
-                    # Populate observations and daily forecasts data
-                    await self.collector.async_update()
-
-                    # Move onto the next step of the config flow
-                    return await self.async_step_weather_name()
-
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
+                    self.data = {}
+                    return await self.async_step_place()
+            except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                _LOGGER.exception("Unable to search BoM places")
+                errors["base"] = "cannot_connect"
 
         # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
         return self.async_show_form(
             step_id="user", data_schema=data_schema, errors=errors
+        )
+
+    async def async_step_place(self, user_input=None):
+        """Handle the canonical place selection."""
+        places = {
+            candidate["id"]: candidate_label(candidate)
+            for candidate in self._place_candidates
+        }
+        data_schema = vol.Schema({vol.Required(CONF_PLACE_ID): vol.In(places)})
+        errors = {}
+        if user_input is not None:
+            try:
+                place_details = await self._api_client.place_details(
+                    user_input[CONF_PLACE_ID]
+                )
+                place = place_details["place"]
+                coordinate = place["coordinate"]
+                self.data.update(
+                    {
+                        CONF_PLACE_ID: place["id"],
+                        CONF_PLACE_NAME: place["name"],
+                        CONF_LATITUDE: coordinate["latitude"],
+                        CONF_LONGITUDE: coordinate["longitude"],
+                    }
+                )
+                self.location = place
+                return await self.async_step_weather_name()
+            except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                _LOGGER.exception("Unable to load BoM place details")
+                errors["base"] = "cannot_connect"
+            except (KeyError, TypeError):
+                _LOGGER.exception("BoM returned invalid place details")
+                errors["base"] = "bad_location"
+
+        return self.async_show_form(
+            step_id="place", data_schema=data_schema, errors=errors
         )
 
     async def async_step_weather_name(self, user_input=None):
@@ -87,7 +129,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             {
                 vol.Required(
                     CONF_WEATHER_NAME,
-                    default=self.collector.locations_data["data"]["name"],
+                    default=self.location["name"],
                 ): str,
             }
         )
@@ -113,11 +155,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_sensors_create(self, user_input=None):
         """Handle the observations step."""
+        # Voluptuous infers its untyped default parameter as the UNDEFINED sentinel.
         data_schema = vol.Schema(
             {
-                vol.Required(CONF_OBSERVATIONS_CREATE, default=True): bool,
-                vol.Required(CONF_FORECASTS_CREATE, default=True): bool,
-                vol.Required(CONF_WARNINGS_CREATE, default=True): bool,
+                vol.Required(CONF_OBSERVATIONS_CREATE, default=True): bool,  # pyright: ignore[reportArgumentType]
+                vol.Required(CONF_FORECASTS_CREATE, default=True): bool,  # pyright: ignore[reportArgumentType]
+                vol.Required(CONF_WARNINGS_CREATE, default=True): bool,  # pyright: ignore[reportArgumentType]
             }
         )
 
@@ -136,7 +179,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return await self.async_step_warnings_basename()
                 else:
                     return self.async_create_entry(
-                        title=self.collector.locations_data["data"]["name"],
+                        title=self.location["name"],
                         data=self.data,
                     )
 
@@ -161,7 +204,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             {
                 vol.Required(
                     CONF_OBSERVATIONS_BASENAME,
-                    default=self.collector.observations_data["data"]["station"]["name"],
+                    default=_station_name(self.location),
                 ): str,
                 vol.Required(CONF_OBSERVATIONS_MONITORED): cv.multi_select(monitored),
             }
@@ -179,7 +222,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return await self.async_step_warnings_basename()
                 else:
                     return self.async_create_entry(
-                        title=self.collector.locations_data["data"]["name"],
+                        title=self.location["name"],
                         data=self.data,
                     )
 
@@ -204,7 +247,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             {
                 vol.Required(
                     CONF_FORECASTS_BASENAME,
-                    default=self.collector.locations_data["data"]["name"],
+                    default=self.location["name"],
                 ): str,
                 vol.Required(CONF_FORECASTS_MONITORED): cv.multi_select(monitored),
                 vol.Required(CONF_FORECASTS_DAYS): vol.All(
@@ -221,7 +264,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if self.data[CONF_WARNINGS_CREATE]:
                     return await self.async_step_warnings_basename()
                 return self.async_create_entry(
-                    title=self.collector.locations_data["data"]["name"], data=self.data
+                    title=self.location["name"], data=self.data
                 )
 
             except CannotConnect:
@@ -241,7 +284,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             {
                 vol.Required(
                     CONF_WARNINGS_BASENAME,
-                    default=self.collector.locations_data["data"]["name"],
+                    default=self.location["name"],
                 ): str,
             }
         )
@@ -251,7 +294,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 self.data.update(user_input)
                 return self.async_create_entry(
-                    title=self.collector.locations_data["data"]["name"], data=self.data
+                    title=self.location["name"], data=self.data
                 )
             except CannotConnect:
                 errors["base"] = "cannot_connect"
@@ -279,57 +322,72 @@ class BomOptionsFlow(config_entries.OptionsFlow):
         data_schema = vol.Schema(
             {
                 vol.Required(
-                    CONF_LATITUDE,
+                    CONF_PLACE_SEARCH,
                     default=self._config_entry.options.get(
-                        CONF_LATITUDE,
+                        CONF_PLACE_NAME,
                         self._config_entry.data.get(
-                            CONF_LATITUDE, self.hass.config.latitude
+                            CONF_PLACE_NAME, self._config_entry.title
                         ),
                     ),
-                ): float,
-                vol.Required(
-                    CONF_LONGITUDE,
-                    default=self._config_entry.options.get(
-                        CONF_LONGITUDE,
-                        self._config_entry.data.get(
-                            CONF_LONGITUDE, self.hass.config.longitude
-                        ),
-                    ),
-                ): float,
+                ): str,
             }
         )
 
         errors = {}
         if user_input is not None:
             try:
-                # Create the collector object with the given long. and lat.
-                self.collector = Collector(
-                    user_input[CONF_LATITUDE],
-                    user_input[CONF_LONGITUDE],
+                self._api_client = NewApiClient(async_get_clientsession(self.hass))
+                self._place_candidates = await search_places(
+                    self._api_client, user_input[CONF_PLACE_SEARCH]
                 )
-
-                # Save the user input into self.data so it's retained
-                self.data = user_input
-
-                # Check if location is valid
-                await self.collector.get_locations_data()
-                if self.collector.locations_data is None:
-                    _LOGGER.debug(f"Unsupported Lat/Lon")
+                if not self._place_candidates:
                     errors["base"] = "bad_location"
                 else:
-                    # Populate observations and daily forecasts data
-                    await self.collector.async_update()
-
-                    # Move onto the next step of the config flow
-                    return await self.async_step_weather_name()
-
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
+                    self.data = {}
+                    return await self.async_step_place()
+            except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                _LOGGER.exception("Unable to search BoM places")
+                errors["base"] = "cannot_connect"
 
         # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
         return self.async_show_form(
             step_id="init", data_schema=data_schema, errors=errors
+        )
+
+    async def async_step_place(self, user_input=None):
+        """Handle the canonical place selection."""
+        places = {
+            candidate["id"]: candidate_label(candidate)
+            for candidate in self._place_candidates
+        }
+        data_schema = vol.Schema({vol.Required(CONF_PLACE_ID): vol.In(places)})
+        errors = {}
+        if user_input is not None:
+            try:
+                place_details = await self._api_client.place_details(
+                    user_input[CONF_PLACE_ID]
+                )
+                place = place_details["place"]
+                coordinate = place["coordinate"]
+                self.data.update(
+                    {
+                        CONF_PLACE_ID: place["id"],
+                        CONF_PLACE_NAME: place["name"],
+                        CONF_LATITUDE: coordinate["latitude"],
+                        CONF_LONGITUDE: coordinate["longitude"],
+                    }
+                )
+                self.location = place
+                return await self.async_step_weather_name()
+            except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                _LOGGER.exception("Unable to load BoM place details")
+                errors["base"] = "cannot_connect"
+            except (KeyError, TypeError):
+                _LOGGER.exception("BoM returned invalid place details")
+                errors["base"] = "bad_location"
+
+        return self.async_show_form(
+            step_id="place", data_schema=data_schema, errors=errors
         )
 
     async def async_step_weather_name(self, user_input=None):
@@ -342,7 +400,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                         CONF_WEATHER_NAME,
                         self._config_entry.data.get(
                             CONF_WEATHER_NAME,
-                            self.collector.locations_data["data"]["name"],
+                            self.location["name"],
                         ),
                     ),
                 ): str,
@@ -411,7 +469,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                     return await self.async_step_warnings_basename()
                 else:
                     return self.async_create_entry(
-                        title=self.collector.locations_data["data"]["name"],
+                        title=self.location["name"],
                         data=self.data,
                     )
 
@@ -440,7 +498,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                         CONF_OBSERVATIONS_BASENAME,
                         self._config_entry.data.get(
                             CONF_OBSERVATIONS_BASENAME,
-                            self.collector.observations_data["data"]["station"]["name"],
+                            _station_name(self.location),
                         ),
                     ),
                 ): str,
@@ -466,7 +524,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                     return await self.async_step_warnings_basename()
                 else:
                     return self.async_create_entry(
-                        title=self.collector.locations_data["data"]["name"],
+                        title=self.location["name"],
                         data=self.data,
                     )
 
@@ -495,7 +553,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                         CONF_FORECASTS_BASENAME,
                         self._config_entry.data.get(
                             CONF_FORECASTS_BASENAME,
-                            self.collector.locations_data["data"]["name"],
+                            self.location["name"],
                         ),
                     ),
                 ): str,
@@ -524,7 +582,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                 if self.data[CONF_WARNINGS_CREATE]:
                     return await self.async_step_warnings_basename()
                 return self.async_create_entry(
-                    title=self.collector.locations_data["data"]["name"], data=self.data
+                    title=self.location["name"], data=self.data
                 )
 
             except CannotConnect:
@@ -548,7 +606,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                         CONF_WARNINGS_BASENAME,
                         self._config_entry.data.get(
                             CONF_WARNINGS_BASENAME,
-                            self.collector.locations_data["data"]["name"],
+                            self.location["name"],
                         ),
                     ),
                 ): str,
@@ -560,7 +618,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
             try:
                 self.data.update(user_input)
                 return self.async_create_entry(
-                    title=self.collector.locations_data["data"]["name"], data=self.data
+                    title=self.location["name"], data=self.data
                 )
             except CannotConnect:
                 errors["base"] = "cannot_connect"
