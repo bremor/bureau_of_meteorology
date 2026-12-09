@@ -3,6 +3,13 @@ name: Prepare Release
 on:
   workflow_dispatch:
     inputs:
+      branch:
+        description: "Release branch"
+        required: true
+        type: choice
+        options:
+          - main
+          - v2
       version:
         description: "Integration version to release, without the v prefix"
         required: true
@@ -17,7 +24,12 @@ jobs:
     name: Prepare release PR
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout main
+      - name: Require workflow from main
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          echo "Run this workflow from main, selecting the release branch in the input."
+          exit 1
+      - name: Checkout trusted workflow
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
@@ -26,12 +38,26 @@ jobs:
       - name: Validate version
         env:
           VERSION: ${{ inputs.version }}
+          BRANCH: ${{ inputs.branch }}
         run: |
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid version: $VERSION"
+          set -euo pipefail
+          python scripts/release.py check "$BRANCH" "$VERSION"
+          tag=$(git ls-remote origin "refs/tags/v${VERSION}")
+          if [[ -n "$tag" ]]; then
+            echo "Tag v${VERSION} already exists"
+            exit 1
+          fi
+          release_branch=$(git ls-remote origin "refs/heads/release/v${VERSION}")
+          if [[ -n "$release_branch" ]]; then
+            echo "Release branch release/v${VERSION} already exists"
             exit 1
           fi
 
+      - name: Checkout release branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
       - name: Update manifest version
         env:
           VERSION: ${{ inputs.version }}
@@ -44,6 +70,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          BASE_BRANCH: ${{ inputs.branch }}
         run: |
           branch="release/v${VERSION}"
           git config user.name "github-actions[bot]"
@@ -53,7 +80,7 @@ jobs:
           git commit -m "chore(release): v${VERSION}"
           git push --set-upstream origin "$branch"
           gh pr create \
-            --base main \
+            --base "$BASE_BRANCH" \
             --head "$branch" \
             --title "Prepare release v${VERSION}" \
             --body "Updates the Home Assistant integration version to v${VERSION}."
