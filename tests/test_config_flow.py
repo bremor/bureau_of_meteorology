@@ -242,7 +242,15 @@ async def test_options_flow_completes_without_changing_entry_data(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("state", "reloads"),
-    [(ConfigEntryState.SETUP_RETRY, True), (ConfigEntryState.LOADED, False)],
+    [
+        (ConfigEntryState.SETUP_RETRY, True),
+        (ConfigEntryState.SETUP_ERROR, True),
+        (ConfigEntryState.NOT_LOADED, True),
+        (ConfigEntryState.LOADED, False),
+        (ConfigEntryState.MIGRATION_ERROR, False),
+        (ConfigEntryState.SETUP_IN_PROGRESS, False),
+        (ConfigEntryState.FAILED_UNLOAD, False),
+    ],
 )
 async def test_options_flow_reloads_entry_that_is_not_loaded(
     entry_data, state, reloads
@@ -265,8 +273,10 @@ async def test_options_flow_reloads_entry_that_is_not_loaded(
         flow.hass.config_entries.async_update_entry.assert_called_once_with(
             flow._config_entry, options=result["data"]
         )
+        flow._config_entry.async_cancel_retry_setup.assert_called_once_with()
         flow.hass.config_entries.async_reload.assert_called_once_with("entry")
         flow.hass.async_create_task.assert_called_once()
     else:
         flow.hass.config_entries.async_update_entry.assert_not_called()
+        flow._config_entry.async_cancel_retry_setup.assert_not_called()
         flow.hass.async_create_task.assert_not_called()

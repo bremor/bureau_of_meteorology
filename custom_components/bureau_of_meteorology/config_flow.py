@@ -308,6 +308,15 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
+# Entry states where saving options should load the entry. Other states are
+# either loaded (the update listener reloads it) or cannot be reloaded.
+RELOAD_WHEN_NOT_LOADED = (
+    config_entries.ConfigEntryState.NOT_LOADED,
+    config_entries.ConfigEntryState.SETUP_ERROR,
+    config_entries.ConfigEntryState.SETUP_RETRY,
+)
+
+
 class BomOptionsFlow(config_entries.OptionsFlow):
     """Handle options."""
 
@@ -327,8 +336,10 @@ class BomOptionsFlow(config_entries.OptionsFlow):
         waiting for its next retry instead of using the new options.
         """
         entry = self._config_entry
-        if entry.state is not config_entries.ConfigEntryState.LOADED:
+        if entry.state in RELOAD_WHEN_NOT_LOADED:
             self.hass.config_entries.async_update_entry(entry, options=self.data)
+            # Cancel a pending retry now so it cannot race with the reload.
+            entry.async_cancel_retry_setup()
             self.hass.async_create_task(
                 self.hass.config_entries.async_reload(entry.entry_id)
             )
