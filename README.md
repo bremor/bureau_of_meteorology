@@ -11,16 +11,19 @@ This Home Assistant custom component uses the [Bureau of Meteorology (BOM)](http
 
 ## Installation (There are two methods, with HACS or manual)
 
-Install via HACS (default store) or install manually by copying the files in a new 'custom_components/bureau_of_meteorology' directory.
+In HACS, search for **Bureau of Meteorology** and download the integration.
+For a manual installation, copy the complete
+[`custom_components/bureau_of_meteorology`](custom_components/bureau_of_meteorology)
+folder into the `custom_components` directory alongside your Home Assistant
+`configuration.yaml`. Restart Home Assistant after either installation method.
 
 ## Configuration
 
-After you have installed the custom component (see above):
-
-1. Goto the `Configuration` -> `Integrations` page.
-2. On the bottom right of the page, click on the `+ Add Integration` sign to add an integration.
-3. Search for `Bureau of Meteorology`. (If you don't see it, try refreshing your browser page to reload the cache.)
-4. Click `Submit` so add the integration.
+1. Go to **Settings → Devices & services → Add integration**.
+2. Search for **Bureau of Meteorology**.
+3. Check the latitude and longitude for the Australian location you want forecasts for.
+   The form starts with your Home Assistant coordinates.
+4. Choose a name and select the observations, forecasts and warnings you want to enable.
 
 To update an existing location or its sensors, open the integration and click
 `Configure`. Saved options are used as defaults, falling back to the original
