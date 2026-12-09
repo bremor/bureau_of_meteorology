@@ -42,6 +42,27 @@ def test_release_drafter_separates_main_and_v2_drafts():
     assert workflow["concurrency"]["group"] == "release-publication"
 
 
+def test_release_drafter_runs_pinned_resolver_with_pushed_config():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/release_drafter.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    steps = workflow["jobs"]["update_release_draft"]["steps"]
+    checkout = next(
+        step for step in steps if step.get("name") == "Checkout v2 release tooling"
+    )
+    resolver = next(step for step in steps if step.get("id") == "version")
+
+    assert checkout["with"]["ref"] == "33ada4b1fa5174682c8071eee307844dae95c9b1"
+    assert checkout["with"]["persist-credentials"] == "false"
+    assert "refs/heads/v2" in checkout["if"] and "refs/heads/v2" in resolver["if"]
+    assert (
+        "contents/.github/release-drafter-v2.yml?ref=${GITHUB_SHA}" in resolver["run"]
+    )
+    assert ' > "$RUNNER_TEMP/release-drafter-v2.yml"' in resolver["run"]
+    assert '--config "$RUNNER_TEMP/release-drafter-v2.yml"' in resolver["run"]
+
+
 def test_prepare_workflow_uses_draft_version_for_v2():
     workflow = yaml.load(
         (ROOT / ".github/workflows/prepare_release.yml").read_text(),

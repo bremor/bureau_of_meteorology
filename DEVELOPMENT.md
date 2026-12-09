@@ -67,6 +67,12 @@ Prepare Release and Publish Release workflows and `scripts/release.py` on
 `main` include the v2 draft changes; dispatching those workflows from `main`
 uses the `main` copy of the tooling.
 
+Release Drafter runs its v2 version resolver from a pinned, reviewed commit,
+but reads the v2 configuration at the triggering commit. When updating the
+resolver, review the new revision and update the checkout pin in
+`.github/workflows/release_drafter.yml`; ensure that revision remains available
+in the repository.
+
 The tag is created only after the checks pass. The separate **Validate Release**
 workflow is defense in depth, not the publication gate: events generated with
 `GITHUB_TOKEN` may not trigger other workflows. Users with release permissions
