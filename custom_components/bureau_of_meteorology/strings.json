@@ -19,7 +19,7 @@
       },
       "weather_name": {
         "title": "[%key:common::config_flow::title%]",
-        "description": "[%key:common::config_flow::description%] Observation station distances are measured from the BoM forecast place.",
+        "description": "The weather entity in homeassistant holds all the basic weather observation and forecast information needed for most weather display cards. You can choose the name of your BoM weather entity (eg. Warrnambool for \"weather.warrnambool\" or home for \"weather.home\"). Observation station distances are measured from the BoM forecast place.",
         "data": {
           "weather_name": "[%key:common::config_flow::data::weather_name%]",
           "observation_station": "Observation station"
@@ -122,7 +122,7 @@
       },
       "weather_name": {
         "title": "[%key:common::config_flow::title%]",
-        "description": "[%key:common::config_flow::description%] Observation station distances are measured from the BoM forecast place.",
+        "description": "Change the name of your BoM weather entity (eg. Warrnambool for \"weather.warrnambool\" or home for \"weather.home\"). Observation station distances are measured from the BoM forecast place.",
         "data": {
           "weather_name": "[%key:common::config_flow::data::weather_name%]",
           "observation_station": "Observation station"
