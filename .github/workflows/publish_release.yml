@@ -1,0 +1,103 @@
+name: Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Release branch"
+        required: true
+        type: choice
+        options:
+          - main
+          - v2
+      version:
+        description: "Manifest version without the v prefix"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-publication
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve release commit
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.resolve.outputs.commit }}
+    steps:
+      - name: Require workflow from main
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          echo "Run this workflow from main, selecting the release branch in the input."
+          exit 1
+      - name: Checkout trusted workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate version and resolve commit
+        id: resolve
+        env:
+          BRANCH: ${{ inputs.branch }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python scripts/release.py check "$BRANCH" "$VERSION"
+          sha=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Could not resolve release branch"
+            exit 1
+          fi
+          git fetch --depth=1 origin "$sha"
+          python scripts/release.py check "$BRANCH" "$VERSION" \
+            --manifest <(git show "$sha:custom_components/bureau_of_meteorology/manifest.json")
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: resolve
+    uses: ./.github/workflows/test.yml
+    with:
+      commit: ${{ needs.resolve.outputs.commit }}
+
+  validate:
+    needs: resolve
+    uses: ./.github/workflows/hacs-hassfest.yml
+    with:
+      commit: ${{ needs.resolve.outputs.commit }}
+
+  lint:
+    needs: resolve
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Check formatting and lint
+        run: |
+          uv run --locked ruff format --check scripts/release.py tests/test_release.py
+          uv run --locked ruff check scripts/release.py tests/test_release.py
+
+  release:
+    needs: [resolve, test, validate, lint]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout trusted workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish stable release or prepare prerelease draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.branch }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ needs.resolve.outputs.commit }}
+        run: python scripts/release.py publish "$BRANCH" "$VERSION" --sha "$SHA"
