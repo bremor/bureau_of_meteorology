@@ -375,6 +375,26 @@ def test_observation_mapper_converts_units_and_uses_station_fallbacks():
     assert result["data"]["rain_since_9am"] == 1.2
 
 
+def test_observation_mapper_uses_selected_station_metadata():
+    result = NewApiPayloadMapper.observations_to_legacy(
+        {
+            "place": {
+                "location_hierarchy": {
+                    "nearest": {"id": "14015", "name": "Nearest", "distance": 100}
+                }
+            }
+        },
+        {"obs": {}},
+        selected_station={"id": "14016", "name": "Nearby", "distance": 120},
+    )
+
+    assert result["data"]["station"] == {
+        "bom_id": "14016",
+        "name": "Nearby",
+        "distance": 120,
+    }
+
+
 @pytest.mark.parametrize("value", [29.8, 29.9, 25.25, -2.45, 0.0, None])
 def test_observation_mapper_preserves_temperature_precision(value):
     temp = dict.fromkeys(

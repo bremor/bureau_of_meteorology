@@ -442,10 +442,16 @@ class NewApiPayloadMapper:
         }
 
     @classmethod
-    def observations_to_legacy(cls, place_details, observation_payload):
+    def observations_to_legacy(
+        cls, place_details, observation_payload, *, selected_station=None
+    ):
         """Convert a station observation to the legacy observations structure."""
         place = place_details.get("place", {})
-        nearest = (place.get("location_hierarchy", {}) or {}).get("nearest") or {}
+        nearest = (
+            selected_station
+            if selected_station is not None
+            else (place.get("location_hierarchy", {}) or {}).get("nearest") or {}
+        )
         observation = observation_payload.get("obs", {})
         station = observation_payload.get("stn") or {}
         identity = station.get("identity") or {}
