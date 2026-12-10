@@ -17,6 +17,9 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from custom_components import bureau_of_meteorology as integration
 from custom_components.bureau_of_meteorology.const import (
     COLLECTOR,
+    CONF_AUTOMATIC_STATION,
+    CONF_FORECAST_LOCATION,
+    CONF_OBSERVATION_STATION,
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     DOMAIN,
@@ -151,6 +154,124 @@ async def test_setup_entry_forwards_platforms_when_location_data_loaded(
 
     hass.config_entries.async_forward_entry_setups.assert_awaited_once()
     assert hass.data[DOMAIN][entry.entry_id][COLLECTOR].locations_data is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_saved_location_options", [False, True])
+async def test_setup_uses_saved_location_as_a_complete_selection(
+    setup_env, monkeypatch, use_saved_location_options
+):
+    hass, entry = setup_env
+    original_data = entry.data.copy()
+    entry.options = {"weather_name": "Updated weather name"}
+    expected = ("melbourne", -37.81, 144.96)
+    if use_saved_location_options:
+        entry.options.update(
+            {
+                CONF_PLACE_ID: "adelaide",
+                CONF_PLACE_NAME: "Adelaide",
+                CONF_LATITUDE: -34.9,
+                CONF_LONGITUDE: 138.6,
+            }
+        )
+        expected = ("adelaide", -34.9, 138.6)
+    original_options = entry.options.copy()
+    search = AsyncMock()
+    monkeypatch.setattr(integration, "search_places", search)
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Melbourne"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+
+    assert await integration.async_setup_entry(hass, entry) is True
+
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    assert (collector.place_id, collector.latitude, collector.longitude) == expected
+    search.assert_not_awaited()
+    hass.config_entries.async_update_entry.assert_not_called()
+    hass.config_entries.async_forward_entry_setups.assert_awaited_once()
+    assert entry.data == original_data
+    assert entry.options == original_options
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "source", ["data", "options", "legacy_options", "partial_options"]
+)
+async def test_setup_uses_preferences_from_selected_location_only(
+    setup_env, monkeypatch, source
+):
+    hass, entry = setup_env
+    forecast = {
+        "gridcells": {"forecast": {"x": 100, "y": 200}},
+        "timezone": "Australia/Melbourne",
+    }
+    entry.data.update(
+        {
+            CONF_OBSERVATION_STATION: "12345",
+            CONF_AUTOMATIC_STATION: "12346",
+            CONF_FORECAST_LOCATION: forecast,
+        }
+    )
+    expected = ("12345", "12346", forecast)
+    if source in ("options", "legacy_options"):
+        entry.options = {
+            CONF_PLACE_ID: "adelaide",
+            CONF_LATITUDE: -34.9,
+            CONF_LONGITUDE: 138.6,
+        }
+        expected = ("auto", "auto", None)
+        if source == "options":
+            new_forecast = {
+                "gridcells": {"forecast": {"x": 101, "y": 201}},
+                "timezone": "Australia/Adelaide",
+            }
+            entry.options.update(
+                {
+                    CONF_OBSERVATION_STATION: "auto",
+                    CONF_AUTOMATIC_STATION: "23456",
+                    CONF_FORECAST_LOCATION: new_forecast,
+                }
+            )
+            expected = ("auto", "23456", new_forecast)
+    elif source == "partial_options":
+        entry.options = {CONF_OBSERVATION_STATION: "34567"}
+    original_data = entry.data.copy()
+    original_options = entry.options.copy()
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Melbourne"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+
+    assert await integration.async_setup_entry(hass, entry) is True
+
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    assert (
+        collector.station_id,
+        collector.automatic_station_id,
+        collector.forecast_location,
+    ) == expected
+    hass.config_entries.async_update_entry.assert_not_called()
+    assert entry.data == original_data
+    assert entry.options == original_options
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("forecast", [{}, {"timezone": "Australia/Melbourne"}])
+async def test_setup_rejects_malformed_saved_forecast_location(setup_env, forecast):
+    hass, entry = setup_env
+    entry.data[CONF_FORECAST_LOCATION] = forecast
+
+    with pytest.raises(
+        ConfigEntryNotReady, match="Invalid saved BoM forecast location"
+    ):
+        await integration.async_setup_entry(hass, entry)
+
+    hass.config_entries.async_update_entry.assert_not_called()
+    hass.config_entries.async_forward_entry_setups.assert_not_awaited()
+    assert entry.entry_id not in hass.data.get(DOMAIN, {})
 
 
 @pytest.mark.asyncio

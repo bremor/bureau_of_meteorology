@@ -17,7 +17,7 @@ from homeassistant.util import slugify
 from custom_components.bureau_of_meteorology.conditions import resolve_condition
 from custom_components.bureau_of_meteorology.const import OBSERVATION_SENSOR_TYPES
 from custom_components.bureau_of_meteorology.PyBoM.api_client import NewApiPayloadMapper
-from custom_components.bureau_of_meteorology.PyBoM.new_collector import _valid_date
+from custom_components.bureau_of_meteorology.PyBoM.payload_validation import valid_date
 from custom_components.bureau_of_meteorology.sensor import (
     ForecastSensor,
     ObservationSensor,
@@ -106,7 +106,7 @@ async def test_weather_daily_forecast_builds_expected_dicts():
 async def test_daily_forecast_dates_work_for_weather_and_current_condition(
     source_date, mapped_date, local_datetime
 ):
-    assert _valid_date(source_date)
+    assert valid_date(source_date)
     daily = NewApiPayloadMapper.forecasts_to_legacy(
         {
             "fcst": {

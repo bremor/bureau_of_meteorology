@@ -5,20 +5,25 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-import math
 import time
 from collections.abc import Awaitable, Callable
-from datetime import date
 from typing import Any
 
 import aiohttp
 
-from .api_client import (
-    BoMApiError,
-    NewApiClient,
-    NewApiPayloadMapper,
-    _parse_utc_timestamp,
+from .api_client import BoMApiError, NewApiClient, NewApiPayloadMapper
+from .observation_stations import (
+    eligible_observations,
+    normalize_station_id,
+    observation_stations,
 )
+from .payload_validation import (
+    valid_daily,
+    valid_hourly,
+    valid_optional_daily,
+    valid_three_hourly,
+)
+from .places import forecast_location as validate_forecast_location
 from .warning_mapper import valid_warning_list
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,207 +31,6 @@ _LOGGER = logging.getLogger(__name__)
 MAX_RETRIES = 3
 RETRY_DELAY_BASE = 2
 MIN_UPDATE_INTERVAL = 5 * 60
-MAX_OBSERVATION_AGE = 30 * 60
-
-
-def _valid_date(value: Any) -> bool:
-    if _parse_utc_timestamp(value) is not None:
-        return True
-    try:
-        date.fromisoformat(value)
-    except (TypeError, ValueError):
-        return False
-    return True
-
-
-def _mapping_or_none(value: Any) -> bool:
-    return value is None or isinstance(value, dict)
-
-
-def _valid_observations(payload: Any) -> bool:
-    if not isinstance(payload, dict) or not isinstance(payload.get("obs"), dict):
-        return False
-    observation = payload["obs"]
-    station = payload.get("stn")
-    return (
-        all(
-            _mapping_or_none(observation.get(key)) for key in ("wind", "temp", "precip")
-        )
-        and _valid_numbers(
-            observation.get("temp") or {},
-            (
-                "dry_bulb_1min_cel",
-                "apparent_1min_cel",
-                "dry_bulb_max_cel",
-                "dry_bulb_min_cel",
-            ),
-        )
-        and _mapping_or_none(station)
-        and (station is None or _mapping_or_none(station.get("identity")))
-    )
-
-
-def _eligible_observations(payload: Any) -> bool:
-    if not _valid_observations(payload):
-        return False
-    observation = payload["obs"]
-    temperature = (observation.get("temp") or {}).get("dry_bulb_1min_cel")
-    timestamp = _parse_utc_timestamp(observation.get("datetime_utc"))
-    return (
-        isinstance(temperature, (int, float))
-        and not isinstance(temperature, bool)
-        and math.isfinite(temperature)
-        and timestamp is not None
-        and 0 <= time.time() - timestamp.timestamp() <= MAX_OBSERVATION_AGE
-    )
-
-
-def _station_id(value: Any) -> str | None:
-    if isinstance(value, bool) or not isinstance(value, (str, int)):
-        return None
-    station_id = str(value).strip()
-    if not station_id.isascii() or not station_id.isdigit():
-        return None
-    return station_id.lstrip("0") or "0"
-
-
-def _valid_numbers(data: dict[str, Any], keys: tuple[str, ...]) -> bool:
-    return all(
-        (value := data.get(key)) is None
-        or (
-            isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and math.isfinite(value)
-        )
-        for key in keys
-    )
-
-
-def _valid_air_fields(item: dict[str, Any]) -> bool:
-    if not _mapping_or_none(item.get("atm")):
-        return False
-    air = item.get("atm") or {}
-    if not _mapping_or_none(air.get("surf_air")):
-        return False
-    air = air.get("surf_air") or {}
-    if not all(
-        _mapping_or_none(air.get(key))
-        for key in ("weather", "precip", "radiation", "wind")
-    ):
-        return False
-    weather = air.get("weather") or {}
-    icon_code = weather.get("icon_code")
-    return (
-        (icon_code is None or isinstance(icon_code, (str, int)))
-        and _valid_numbers(
-            air, ("temp_max_cel", "temp_min_cel", "temp_cel", "hum_relative_percent")
-        )
-        and _valid_numbers(
-            air.get("precip") or {},
-            (
-                "exceeding_75percentchance_total_mm",
-                "exceeding_25percentchance_total_mm",
-                "exceeding_50percentchance_total_mm",
-                "any_probability_percent",
-                "precip_any_probability_percent",
-            ),
-        )
-        and _valid_numbers(
-            air.get("radiation") or {}, ("uv_clear_sky_max_code", "uv_clear_sky_code")
-        )
-        and _valid_numbers(
-            air.get("wind") or {},
-            ("dirn_10m_deg_t", "speed_10m_avg_mps", "gust_speed_10m_max_mps"),
-        )
-    )
-
-
-def _valid_daily(payload: Any) -> bool:
-    if (
-        not isinstance(payload, dict)
-        or not isinstance(payload.get("fcst"), dict)
-        or not _mapping_or_none(payload.get("meta"))
-    ):
-        return False
-    rows = payload["fcst"].get("daily")
-    return (
-        isinstance(rows, list)
-        and bool(rows)
-        and all(
-            isinstance(item, dict)
-            and _valid_date(item.get("date_utc"))
-            and _valid_air_fields(item)
-            for item in rows
-        )
-    )
-
-
-def _valid_hourly(payload: Any) -> bool:
-    if (
-        not isinstance(payload, dict)
-        or not isinstance(payload.get("fcst"), list)
-        or not _mapping_or_none(payload.get("meta"))
-    ):
-        return False
-    days = payload["fcst"]
-    if not days or not all(
-        isinstance(day, dict) and isinstance(day.get("1hourly", []), list)
-        for day in days
-    ):
-        return False
-    rows = [item for day in days for item in day.get("1hourly", [])]
-    return bool(rows) and all(
-        isinstance(item, dict)
-        and _parse_utc_timestamp(item.get("time_utc")) is not None
-        and _valid_air_fields(item)
-        for item in rows
-    )
-
-
-def _valid_optional_daily(payload: Any) -> bool:
-    if (
-        not isinstance(payload, dict)
-        or not isinstance(payload.get("fcst"), dict)
-        or not _mapping_or_none(payload.get("meta"))
-    ):
-        return False
-    rows = payload["fcst"].get("daily")
-    if not isinstance(rows, list):
-        return False
-    for row in rows:
-        if (
-            not isinstance(row, dict)
-            or not _valid_air_fields(row)
-            or (row.get("date_utc") is not None and not _valid_date(row["date_utc"]))
-        ):
-            return False
-        if not _mapping_or_none(row.get("terr")):
-            return False
-        terrain = row.get("terr") or {}
-        if not _mapping_or_none(row.get("astro")) or not _mapping_or_none(
-            terrain.get("surf_land")
-        ):
-            return False
-    return True
-
-
-def _valid_three_hourly(payload: Any) -> bool:
-    if not isinstance(payload, dict) or not isinstance(payload.get("fcst"), list):
-        return False
-    for day in payload["fcst"]:
-        if not isinstance(day, dict) or not isinstance(day.get("3hourly", []), list):
-            return False
-        if not all(
-            isinstance(row, dict)
-            and _valid_air_fields(row)
-            and all(
-                row.get(key) is None or _parse_utc_timestamp(row[key]) is not None
-                for key in ("start_time_utc", "end_time_utc")
-            )
-            for row in day.get("3hourly", [])
-        ):
-            return False
-    return True
 
 
 class NewApiCollector:
@@ -238,11 +42,22 @@ class NewApiCollector:
         place_id: str,
         latitude: float,
         longitude: float,
+        *,
+        station_id: str = "auto",
+        automatic_station_id: str = "auto",
+        forecast_location: dict[str, Any] | None = None,
     ) -> None:
         self.client = client
         self.place_id = place_id
         self.latitude = latitude
         self.longitude = longitude
+        self.station_id = station_id
+        self.automatic_station_id = automatic_station_id
+        self.forecast_location = (
+            validate_forecast_location(forecast_location)
+            if forecast_location is not None
+            else None
+        )
         self.place_details: dict[str, Any] | None = None
         self.locations_data: dict[str, Any] | None = None
         self.observations_data: dict[str, Any] = {
@@ -345,9 +160,9 @@ class NewApiCollector:
         return area_codes, precis_code
 
     async def _request_observations(
-        self, nearest: dict[str, Any], nearby: Any
+        self, primary: dict[str, Any], nearby: Any
     ) -> dict[str, Any]:
-        station_id = str(nearest["id"])
+        station_id = str(primary["id"])
         try:
             observation = await self.client.latest_observations(station_id)
         except BoMApiError as err:
@@ -355,20 +170,20 @@ class NewApiCollector:
                 raise
             _LOGGER.debug("BoM observations for station %s returned 404", station_id)
         else:
-            if _eligible_observations(observation):
-                return {"observation": observation, "station": nearest}
+            if eligible_observations(observation, now=time.time()):
+                return {"observation": observation, "station": primary}
             _LOGGER.debug(
                 "BoM observations for station %s are unusable or stale", station_id
             )
 
         candidates: dict[str, dict[str, Any]] = {}
         if isinstance(nearby, list):
-            nearest_id = _station_id(station_id)
+            primary_id = normalize_station_id(station_id)
             for candidate in nearby:
                 if not isinstance(candidate, dict):
                     continue
-                candidate_id = _station_id(candidate.get("id"))
-                if candidate_id is not None and candidate_id != nearest_id:
+                candidate_id = normalize_station_id(candidate.get("id"))
+                if candidate_id is not None and candidate_id != primary_id:
                     candidates.setdefault(candidate_id, candidate)
         if not candidates:
             _LOGGER.error("BoM place %s has no alternative stations", self.place_id)
@@ -384,11 +199,11 @@ class NewApiCollector:
 
         observations = {}
         for row in rows:
-            if not _eligible_observations(row):
+            if not eligible_observations(row, now=time.time()):
                 continue
             station = row.get("stn") or {}
             identity = station.get("identity") or {}
-            candidate_id = _station_id(identity.get("bom_stn_num"))
+            candidate_id = normalize_station_id(identity.get("bom_stn_num"))
             if candidate_id in candidates:
                 observations.setdefault(candidate_id, row)
         for candidate_id, candidate in candidates.items():
@@ -406,10 +221,11 @@ class NewApiCollector:
     async def _request_forecasts(
         self, place: dict[str, Any]
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, bool]:
-        grid = (place.get("gridcells") or {}).get("forecast") or {}
+        location = self.forecast_location or place
+        grid = (location.get("gridcells") or {}).get("forecast") or {}
         grid_x = grid.get("x")
         grid_y = grid.get("y")
-        timezone = place.get("timezone")
+        timezone = location.get("timezone")
         if grid_x is None or grid_y is None or not timezone:
             _LOGGER.error(
                 "BoM place %s has no forecast grid or timezone", self.place_id
@@ -441,12 +257,12 @@ class NewApiCollector:
             )
 
         validators = {
-            "daily_forecasts": _valid_daily,
-            "hourly_forecasts": _valid_hourly,
-            "three_hourly_forecasts": _valid_three_hourly,
-            "astronomical_forecasts": _valid_optional_daily,
-            "forecast_texts": _valid_optional_daily,
-            "precis_forecast_texts": _valid_optional_daily,
+            "daily_forecasts": valid_daily,
+            "hourly_forecasts": valid_hourly,
+            "three_hourly_forecasts": valid_three_hourly,
+            "astronomical_forecasts": valid_optional_daily,
+            "forecast_texts": valid_optional_daily,
+            "precis_forecast_texts": valid_optional_daily,
         }
         results = await asyncio.gather(
             *(
@@ -514,12 +330,34 @@ class NewApiCollector:
                 return self._coordinator_data()
             self.place_details = details
             self.locations_data = NewApiPayloadMapper.place_to_location(details)
+            if self.forecast_location is not None:
+                self.locations_data["data"].update(
+                    timezone=self.forecast_location["timezone"],
+                    latitude=self.latitude,
+                    longitude=self.longitude,
+                )
 
         place = self.place_details.get("place", {})
         hierarchy = place.get("location_hierarchy") or {}
         nearest = hierarchy.get("nearest") or {}
-        station_id = nearest.get("id")
-        if _station_id(station_id) is None:
+        primary = nearest
+        nearby = hierarchy.get("nearby")
+        preferred_station = self.station_id
+        preferred_id = normalize_station_id(preferred_station)
+        if preferred_id is None:
+            preferred_station = self.automatic_station_id
+            preferred_id = normalize_station_id(preferred_station)
+        if preferred_id is not None:
+            candidates = observation_stations(place)
+            # A saved station may be absent from a later place response. Keep
+            # trying it, with the current nearest-first candidates as fallback.
+            primary = candidates.get(
+                preferred_id, {"id": str(preferred_station).strip()}
+            )
+            nearby = list(candidates.values())
+
+        station_id = primary.get("id")
+        if normalize_station_id(station_id) is None:
             self.last_update_success = False
             _LOGGER.error(
                 "BoM place %s has no nearby observation station", self.place_id
@@ -529,7 +367,7 @@ class NewApiCollector:
         observations_result, warnings_result, forecasts_result = await asyncio.gather(
             self._fetch(
                 f"observations_{station_id}",
-                lambda: self._request_observations(nearest, hierarchy.get("nearby")),
+                lambda: self._request_observations(primary, nearby),
                 lambda data: (
                     isinstance(data, dict)
                     and isinstance(data.get("observation"), dict)

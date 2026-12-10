@@ -4,16 +4,21 @@
             "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
         },
         "error": {
-            "bad_location": "No matching BoM place found",
-            "cannot_connect": "Cannot connect",
-            "unknown": "Unknown error"
+            "bad_location": "No usable BoM location found. Check the location and try again.",
+            "cannot_connect": "Cannot connect to BoM or validate the location. Try again.",
+            "unknown": "Unknown error",
+            "bad_coordinates": "Enter valid latitude and longitude values or choose a valid zone.",
+            "no_zones": "No zones with valid coordinates are available. Create a zone or restart configuration and choose another location method.",
+            "bad_station": "Choose a listed observation station or Automatic."
         },
         "step": {
             "user": {
                 "title": "Set up Australian Bureau of Meteorology",
-                "description": "Search for a place to use for observations and forecasts.",
-                "data": {
-                    "place_search": "Place name or suburb"
+                "description": "Choose how to select your weather location.",
+                "menu_options": {
+                    "place_search": "Search for a place or suburb",
+                    "coordinates": "Enter latitude and longitude",
+                    "zone": "Use a Home Assistant zone"
                 }
             },
             "place": {
@@ -24,10 +29,11 @@
                 }
             },
             "weather_name": {
-                "title": "Choose Weather Entity Name",
-                "description": "The weather entity in homeassistant holds all the basic weather observation and forecast information needed for most weather display cards. You can choose the name of your BoM weather entity (eg. Warrnambool for \"weather.warrnambool\" or home for \"weather.home\").",
+                "title": "Weather entity and observation station",
+                "description": "Choose the weather entity name and observation station. Automatic uses the BoM station selected for this location. A preferred station is used whenever its observations are usable; another nearby station may be used temporarily. The integration returns to the preferred station when it recovers. Station selection does not change the forecast or warning location. Availability shown here is a configuration-time check, not a guarantee of future availability.",
                 "data": {
-                    "weather_name": "Name of weather entity (weather.name)"
+                    "weather_name": "Name of weather entity (weather.name)",
+                    "observation_station": "Preferred observation station"
                 }
             },
             "sensors_create": {
@@ -41,7 +47,7 @@
             },
             "observations_monitored": {
                 "title": "Customise Observation Sensors",
-                "description": "You can customise the basename of your observation sensors and which observation sensors you would like to create. The default is the name of your nearest BoM weather station.",
+                "description": "Choose the additional observation sensors to create and their basename. The default basename is the selected observation station name, when available. Temporary station fallback does not rename sensors.",
                 "data": {
                     "observations_basename": "Basename for the new observation sensors (e.g. sensor.basename_temperature)",
                     "observations_monitored": "Choose the additional observation sensors you would like?"
@@ -62,6 +68,28 @@
                 "data": {
                     "warnings_basename": "Choose a name for your warnings sensor"
                 }
+            },
+            "place_search": {
+                "title": "Search for a BoM place",
+                "data": {
+                    "place_search": "Place name or suburb"
+                },
+                "description": "Enter a place name or suburb, then choose the matching BoM place."
+            },
+            "coordinates": {
+                "title": "Enter coordinates",
+                "description": "Enter latitude and longitude in decimal degrees. BoM resolves a matching place and forecast grid; warnings use the entered coordinates.",
+                "data": {
+                    "latitude": "Latitude",
+                    "longitude": "Longitude"
+                }
+            },
+            "zone": {
+                "title": "Choose a Home Assistant zone",
+                "description": "The current zone coordinates are saved for location resolution and warnings. Changes to the zone are not tracked automatically.",
+                "data": {
+                    "location_zone": "Zone"
+                }
             }
         }
     },
@@ -70,16 +98,22 @@
             "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
         },
         "error": {
-            "bad_location": "No matching BoM place found",
-            "cannot_connect": "Cannot connect",
-            "unknown": "Unknown error"
+            "bad_location": "No usable BoM location found. Check the location and try again.",
+            "cannot_connect": "Cannot connect to BoM or validate the location. Try again.",
+            "unknown": "Unknown error",
+            "bad_coordinates": "Enter valid latitude and longitude values or choose a valid zone.",
+            "no_zones": "No zones with valid coordinates are available. Create a zone or restart configuration and choose another location method.",
+            "bad_station": "Choose a listed observation station or Automatic."
         },
         "step": {
             "init": {
                 "title": "Configure Australian Bureau of Meteorology",
-                "description": "Search for a place to use for observations and forecasts.",
-                "data": {
-                    "place_search": "Place name or suburb"
+                "description": "Choose how to select your weather location.",
+                "menu_options": {
+                    "place_search": "Search for a place or suburb",
+                    "coordinates": "Enter latitude and longitude",
+                    "zone": "Use a Home Assistant zone",
+                    "existing": "Keep existing location"
                 }
             },
             "place": {
@@ -90,10 +124,11 @@
                 }
             },
             "weather_name": {
-                "title": "Change Weather Entity Name",
-                "description": "Change the name of your BoM weather entity (eg. Warrnambool for \"weather.warrnambool\" or home for \"weather.home\").",
+                "title": "Weather entity and observation station",
+                "description": "Choose the weather entity name and observation station. Automatic uses the BoM station selected for this location. A preferred station is used whenever its observations are usable; another nearby station may be used temporarily. The integration returns to the preferred station when it recovers. Station selection does not change the forecast or warning location. Availability shown here is a configuration-time check, not a guarantee of future availability.",
                 "data": {
-                    "weather_name": "Name of weather entity (weather.name)"
+                    "weather_name": "Name of weather entity (weather.name)",
+                    "observation_station": "Preferred observation station"
                 }
             },
             "sensors_create": {
@@ -128,6 +163,32 @@
                 "data": {
                     "warnings_basename": "Change the name of the warnings sensor"
                 }
+            },
+            "place_search": {
+                "title": "Search for a BoM place",
+                "data": {
+                    "place_search": "Place name or suburb"
+                },
+                "description": "Enter a place name or suburb, then choose the matching BoM place."
+            },
+            "coordinates": {
+                "title": "Enter coordinates",
+                "description": "Enter latitude and longitude in decimal degrees. BoM resolves a matching place and forecast grid; warnings use the entered coordinates.",
+                "data": {
+                    "latitude": "Latitude",
+                    "longitude": "Longitude"
+                }
+            },
+            "zone": {
+                "title": "Choose a Home Assistant zone",
+                "description": "The current zone coordinates are saved for location resolution and warnings. Changes to the zone are not tracked automatically.",
+                "data": {
+                    "location_zone": "Zone"
+                }
+            },
+            "existing": {
+                "title": "Keep existing location",
+                "description": "Keep your saved coordinates and validate the forecast grid and nearby observation stations before continuing."
             }
         }
     }

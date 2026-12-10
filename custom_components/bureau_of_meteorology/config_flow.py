@@ -13,10 +13,13 @@ from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
+    CONF_AUTOMATIC_STATION,
+    CONF_FORECAST_LOCATION,
     CONF_FORECASTS_BASENAME,
     CONF_FORECASTS_CREATE,
     CONF_FORECASTS_DAYS,
     CONF_FORECASTS_MONITORED,
+    CONF_OBSERVATION_STATION,
     CONF_OBSERVATIONS_BASENAME,
     CONF_OBSERVATIONS_CREATE,
     CONF_OBSERVATIONS_MONITORED,
@@ -31,18 +34,339 @@ from .const import (
     OBSERVATION_SENSOR_TYPES,
 )
 from .PyBoM.api_client import BoMApiError, NewApiClient
-from .PyBoM.places import candidate_label, search_places
+from .PyBoM.observation_stations import (
+    normalize_station_id,
+    observation_stations,
+    validate_observation_stations,
+)
+from .PyBoM.places import (
+    candidate_label,
+    resolve_coordinates,
+    search_places,
+    select_forecast_location,
+    valid_coordinates,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def _station_name(location):
-    """Return the selected place's nearest weather station name."""
+def _station_name(location, station_id="auto"):
+    """Return the selected observation station name."""
     nearest = (location.get("location_hierarchy") or {}).get("nearest") or {}
-    return nearest.get("name") or location["name"]
+    station = (
+        nearest
+        if station_id == "auto"
+        else observation_stations(location).get(station_id, {})
+    )
+    return station.get("name") or location["name"]
 
 
-class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class _LocationSelection:
+    """Share location selection and validation between setup and Configure."""
+
+    def _saved_location(self):
+        entry = getattr(self, "_config_entry", None)
+        if entry is None:
+            return {}
+        # Mirror setup's existing complete-location precedence.
+        if entry.options.get(CONF_PLACE_ID):
+            return entry.options
+        if entry.data.get(CONF_PLACE_ID):
+            return entry.data
+        return {**entry.data, **entry.options}
+
+    def _location_menu(self, step_id):
+        saved = self._saved_location()
+        modes = ["place_search", "coordinates", "zone"]
+        if saved.get(CONF_PLACE_ID) and valid_coordinates(
+            saved.get(CONF_LATITUDE), saved.get(CONF_LONGITUDE)
+        ):
+            modes.insert(0, "existing")
+        self.data = {}
+        self._place_query = (
+            saved.get(CONF_PLACE_NAME)
+            or getattr(self.hass.config, "location_name", "")
+            or ""
+        )
+        self._api_client = NewApiClient(async_get_clientsession(self.hass))
+        return self.async_show_menu(step_id=step_id, menu_options=modes)
+
+    async def async_step_place_search(self, user_input=None):
+        """Search for a named BoM place."""
+        errors = {}
+        if user_input is not None:
+            self._place_query = user_input[CONF_PLACE_SEARCH].strip()
+            try:
+                self._place_candidates = await search_places(
+                    self._api_client, self._place_query
+                )
+                if self._place_candidates:
+                    return await self.async_step_place()
+                errors["base"] = "bad_location"
+            except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                errors["base"] = "cannot_connect"
+        schema = vol.Schema(
+            {vol.Required(CONF_PLACE_SEARCH, default=self._place_query): str}
+        )
+        return self.async_show_form(
+            step_id="place_search", data_schema=schema, errors=errors
+        )
+
+    async def async_step_place(self, user_input=None):
+        """Confirm a canonical BoM place."""
+        choices = {
+            candidate["id"]: candidate_label(candidate)
+            for candidate in self._place_candidates
+        }
+        schema = vol.Schema({vol.Required(CONF_PLACE_ID): vol.In(choices)})
+        errors = {}
+        if user_input is not None:
+            try:
+                place_id = user_input[CONF_PLACE_ID]
+                if place_id not in choices:
+                    raise ValueError("Invalid BoM place selection")
+                place = await self._load_place(place_id)
+                coordinate = place["coordinate"]
+                await self._validate_location(
+                    place, coordinate["latitude"], coordinate["longitude"]
+                )
+                return await self.async_step_weather_name()
+            except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                errors["base"] = "cannot_connect"
+            except (KeyError, TypeError, ValueError):
+                errors["base"] = "bad_location"
+        return self.async_show_form(step_id="place", data_schema=schema, errors=errors)
+
+    async def async_step_existing(self, user_input=None):
+        """Keep saved coordinates and validate the saved forecast grid."""
+        saved = self._saved_location()
+        errors = {}
+        try:
+            place = await self._load_place(saved[CONF_PLACE_ID])
+            await self._validate_location(
+                place,
+                saved[CONF_LATITUDE],
+                saved[CONF_LONGITUDE],
+                saved_forecast=saved.get(CONF_FORECAST_LOCATION),
+            )
+            return await self.async_step_weather_name()
+        except (BoMApiError, aiohttp.ClientError, TimeoutError):
+            errors["base"] = "cannot_connect"
+        except (KeyError, TypeError, ValueError):
+            errors["base"] = "bad_location"
+        return self.async_show_form(step_id="existing", errors=errors)
+
+    async def async_step_coordinates(self, user_input=None):
+        """Resolve explicitly supplied coordinates."""
+        saved = self._saved_location()
+        latitude, longitude = saved.get(CONF_LATITUDE), saved.get(CONF_LONGITUDE)
+        if not valid_coordinates(latitude, longitude):
+            latitude, longitude = self.hass.config.latitude, self.hass.config.longitude
+        errors = {}
+        if user_input is not None:
+            entered = (user_input.get(CONF_LATITUDE), user_input.get(CONF_LONGITUDE))
+            if valid_coordinates(*entered):
+                latitude, longitude = entered
+                try:
+                    await self._resolve_coordinates(latitude, longitude)
+                    return await self.async_step_weather_name()
+                except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                    errors["base"] = "cannot_connect"
+                except (KeyError, TypeError, ValueError):
+                    errors["base"] = "bad_location"
+            else:
+                errors["base"] = "bad_coordinates"
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_LATITUDE, default=latitude): vol.Coerce(float),
+                vol.Required(CONF_LONGITUDE, default=longitude): vol.Coerce(float),
+            }
+        )
+        return self.async_show_form(
+            step_id="coordinates", data_schema=schema, errors=errors
+        )
+
+    async def async_step_zone(self, user_input=None):
+        """Snapshot a Home Assistant zone rather than tracking it dynamically."""
+        zones = {
+            state.entity_id: state
+            for state in self.hass.states.async_all("zone")
+            if valid_coordinates(
+                state.attributes.get(CONF_LATITUDE),
+                state.attributes.get(CONF_LONGITUDE),
+            )
+        }
+        choices = {
+            entity_id: f"{state.name} ({entity_id})"
+            for entity_id, state in zones.items()
+        }
+        if not choices:
+            return self.async_show_form(step_id="zone", errors={"base": "no_zones"})
+        default = "zone.home" if "zone.home" in choices else next(iter(choices))
+        errors = {}
+        if user_input is not None:
+            zone = zones.get(user_input.get("location_zone"))
+            if zone is not None:
+                default = zone.entity_id
+                try:
+                    await self._resolve_coordinates(
+                        zone.attributes[CONF_LATITUDE], zone.attributes[CONF_LONGITUDE]
+                    )
+                    return await self.async_step_weather_name()
+                except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                    errors["base"] = "cannot_connect"
+                except (KeyError, TypeError, ValueError):
+                    errors["base"] = "bad_location"
+            else:
+                errors["base"] = "bad_coordinates"
+        schema = vol.Schema(
+            {vol.Required("location_zone", default=default): vol.In(choices)}
+        )
+        return self.async_show_form(step_id="zone", data_schema=schema, errors=errors)
+
+    async def _load_place(self, place_id):
+        details = await self._api_client.place_details(place_id)
+        place = details["place"]
+        if place["id"] != place_id:
+            raise ValueError("Invalid BoM place")
+        return place
+
+    async def _resolve_coordinates(self, latitude, longitude):
+        place, distance, coordinate_info = await resolve_coordinates(
+            self._api_client, latitude, longitude
+        )
+        await self._validate_location(
+            place,
+            latitude,
+            longitude,
+            distance=distance,
+            coordinate_info=coordinate_info,
+        )
+
+    async def _validate_location(
+        self,
+        place,
+        latitude,
+        longitude,
+        *,
+        distance=None,
+        coordinate_info=None,
+        saved_forecast=None,
+    ):
+        """Validate both candidate sets before changing pending flow data."""
+        if not isinstance(place.get("name"), str) or not place["name"].strip():
+            raise ValueError("Invalid BoM place name")
+        if not valid_coordinates(latitude, longitude):
+            raise ValueError("Invalid BoM place coordinates")
+        if saved_forecast is not None:
+            # Keep the saved grid, with the canonical grid as the known 404 fallback.
+            forecast = await select_forecast_location(
+                self._api_client, saved_forecast, coordinate_info=place
+            )
+        else:
+            forecast = await select_forecast_location(
+                self._api_client,
+                place,
+                distance=distance,
+                coordinate_info=coordinate_info,
+            )
+        candidates = await validate_observation_stations(self._api_client, place)
+        if not candidates:
+            raise ValueError("No eligible BoM observation station candidates")
+
+        saved = self._saved_location()
+        preference = "auto"
+        if saved.get(CONF_PLACE_ID) == place["id"]:
+            preference = (
+                normalize_station_id(saved.get(CONF_OBSERVATION_STATION)) or "auto"
+            )
+        # Use the original nearest station unless validation excluded it. Prefer
+        # an available alternative over an unconfirmed one in that case.
+        nearest = (place.get("location_hierarchy") or {}).get("nearest") or {}
+        nearest_id = normalize_station_id(nearest.get("id"))
+        automatic = nearest_id
+        if nearest_id not in candidates:
+            automatic = next(
+                (
+                    key
+                    for key, candidate in candidates.items()
+                    if candidate.availability == "available"
+                ),
+                next(iter(candidates)),
+            )
+        self.data.update(
+            {
+                CONF_PLACE_ID: place["id"],
+                CONF_PLACE_NAME: place["name"],
+                CONF_LATITUDE: latitude,
+                CONF_LONGITUDE: longitude,
+                CONF_FORECAST_LOCATION: forecast,
+                CONF_AUTOMATIC_STATION: (
+                    automatic if automatic != nearest_id else "auto"
+                ),
+                CONF_OBSERVATION_STATION: preference,
+            }
+        )
+        self.location = place
+        self._station_candidates = candidates
+
+    def _station_choices(self):
+        choices = {"auto": "Automatic (BoM station)"}
+        for station_id, candidate in self._station_candidates.items():
+            station = candidate.station
+            label = f"{station.get('name') or station_id} ({station_id})"
+            distance = station.get("distance")
+            if isinstance(distance, (int, float)) and not isinstance(distance, bool):
+                label += f" — {distance / 1000:.1f} km"
+            if candidate.availability == "unusable":
+                label += " — no usable observations currently"
+            elif candidate.availability == "unconfirmed":
+                label += " — availability unconfirmed"
+            choices[station_id] = label
+        automatic = self.data.get(CONF_AUTOMATIC_STATION, "auto")
+        if automatic == "auto":
+            nearest = (self.location.get("location_hierarchy") or {}).get(
+                "nearest"
+            ) or {}
+            automatic = normalize_station_id(nearest.get("id"))
+        if automatic in self._station_candidates:
+            choices["auto"] = f"Automatic — {choices[automatic]}"
+        saved = self.data.get(CONF_OBSERVATION_STATION, "auto")
+        if saved not in choices:
+            choices[saved] = f"{saved} (saved station, unavailable or not listed)"
+        return choices
+
+    async def _async_weather_name(self, user_input, weather_name):
+        choices = self._station_choices()
+        saved = self.data.get(CONF_OBSERVATION_STATION, "auto")
+        if user_input is not None:
+            weather_name = user_input[CONF_WEATHER_NAME]
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_WEATHER_NAME, default=weather_name): str,
+                vol.Required(CONF_OBSERVATION_STATION, default=saved): vol.In(choices),
+            }
+        )
+        errors = {}
+        if user_input is not None:
+            station = user_input.get(CONF_OBSERVATION_STATION, saved)
+            if station in choices:
+                self.data[CONF_WEATHER_NAME] = weather_name
+                self.data[CONF_OBSERVATION_STATION] = station
+                return await self.async_step_sensors_create()
+            errors[CONF_OBSERVATION_STATION] = "bad_station"
+        return self.async_show_form(
+            step_id="weather_name", data_schema=schema, errors=errors
+        )
+
+    def _selected_station_name(self):
+        station = self.data.get(CONF_OBSERVATION_STATION, "auto")
+        if station == "auto":
+            station = self.data.get(CONF_AUTOMATIC_STATION, "auto")
+        return _station_name(self.location, station)
+
+
+class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for BOM."""
 
     VERSION = 3
@@ -55,103 +379,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return BomOptionsFlow(config_entry)
 
     async def async_step_user(self, user_input=None):
-        """Handle the initial step."""
-        # Voluptuous infers its untyped default parameter as the UNDEFINED sentinel.
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_PLACE_SEARCH,
-                    default=getattr(self.hass.config, "location_name", ""),  # pyright: ignore[reportArgumentType]
-                ): str,
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                self._api_client = NewApiClient(async_get_clientsession(self.hass))
-                self._place_candidates = await search_places(
-                    self._api_client, user_input[CONF_PLACE_SEARCH]
-                )
-                if not self._place_candidates:
-                    errors["base"] = "bad_location"
-                else:
-                    self.data = {}
-                    return await self.async_step_place()
-            except (BoMApiError, aiohttp.ClientError, TimeoutError):
-                _LOGGER.exception("Unable to search BoM places")
-                errors["base"] = "cannot_connect"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="user", data_schema=data_schema, errors=errors
-        )
-
-    async def async_step_place(self, user_input=None):
-        """Handle the canonical place selection."""
-        places = {
-            candidate["id"]: candidate_label(candidate)
-            for candidate in self._place_candidates
-        }
-        data_schema = vol.Schema({vol.Required(CONF_PLACE_ID): vol.In(places)})
-        errors = {}
-        if user_input is not None:
-            try:
-                place_details = await self._api_client.place_details(
-                    user_input[CONF_PLACE_ID]
-                )
-                place = place_details["place"]
-                coordinate = place["coordinate"]
-                self.data.update(
-                    {
-                        CONF_PLACE_ID: place["id"],
-                        CONF_PLACE_NAME: place["name"],
-                        CONF_LATITUDE: coordinate["latitude"],
-                        CONF_LONGITUDE: coordinate["longitude"],
-                    }
-                )
-                self.location = place
-                return await self.async_step_weather_name()
-            except (BoMApiError, aiohttp.ClientError, TimeoutError):
-                _LOGGER.exception("Unable to load BoM place details")
-                errors["base"] = "cannot_connect"
-            except (KeyError, TypeError):
-                _LOGGER.exception("BoM returned invalid place details")
-                errors["base"] = "bad_location"
-
-        return self.async_show_form(
-            step_id="place", data_schema=data_schema, errors=errors
-        )
+        """Choose how to configure the weather location."""
+        return self._location_menu("user")
 
     async def async_step_weather_name(self, user_input=None):
-        """Handle the locations step."""
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_WEATHER_NAME,
-                    default=self.location["name"],
-                ): str,
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                # Save the user input into self.data so it's retained
-                self.data.update(user_input)
-
-                return await self.async_step_sensors_create()
-
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="weather_name", data_schema=data_schema, errors=errors
-        )
+        """Choose the weather entity name and preferred station."""
+        return await self._async_weather_name(user_input, self.location["name"])
 
     async def async_step_sensors_create(self, user_input=None):
         """Handle the observations step."""
@@ -204,7 +437,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             {
                 vol.Required(
                     CONF_OBSERVATIONS_BASENAME,
-                    default=_station_name(self.location),
+                    default=self._selected_station_name(),
                 ): str,
                 vol.Required(CONF_OBSERVATIONS_MONITORED): cv.multi_select(monitored),
             }
@@ -317,7 +550,7 @@ RELOAD_WHEN_NOT_LOADED = (
 )
 
 
-class BomOptionsFlow(config_entries.OptionsFlow):
+class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
     """Handle options."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
@@ -346,113 +579,16 @@ class BomOptionsFlow(config_entries.OptionsFlow):
         return self.async_create_entry(title=self.location["name"], data=self.data)
 
     async def async_step_init(self, user_input=None):
-        """Handle the initial step."""
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_PLACE_SEARCH,
-                    default=self._config_entry.options.get(
-                        CONF_PLACE_NAME,
-                        self._config_entry.data.get(
-                            CONF_PLACE_NAME, self._config_entry.title
-                        ),
-                    ),
-                ): str,
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                self._api_client = NewApiClient(async_get_clientsession(self.hass))
-                self._place_candidates = await search_places(
-                    self._api_client, user_input[CONF_PLACE_SEARCH]
-                )
-                if not self._place_candidates:
-                    errors["base"] = "bad_location"
-                else:
-                    self.data = {}
-                    return await self.async_step_place()
-            except (BoMApiError, aiohttp.ClientError, TimeoutError):
-                _LOGGER.exception("Unable to search BoM places")
-                errors["base"] = "cannot_connect"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="init", data_schema=data_schema, errors=errors
-        )
-
-    async def async_step_place(self, user_input=None):
-        """Handle the canonical place selection."""
-        places = {
-            candidate["id"]: candidate_label(candidate)
-            for candidate in self._place_candidates
-        }
-        data_schema = vol.Schema({vol.Required(CONF_PLACE_ID): vol.In(places)})
-        errors = {}
-        if user_input is not None:
-            try:
-                place_details = await self._api_client.place_details(
-                    user_input[CONF_PLACE_ID]
-                )
-                place = place_details["place"]
-                coordinate = place["coordinate"]
-                self.data.update(
-                    {
-                        CONF_PLACE_ID: place["id"],
-                        CONF_PLACE_NAME: place["name"],
-                        CONF_LATITUDE: coordinate["latitude"],
-                        CONF_LONGITUDE: coordinate["longitude"],
-                    }
-                )
-                self.location = place
-                return await self.async_step_weather_name()
-            except (BoMApiError, aiohttp.ClientError, TimeoutError):
-                _LOGGER.exception("Unable to load BoM place details")
-                errors["base"] = "cannot_connect"
-            except (KeyError, TypeError):
-                _LOGGER.exception("BoM returned invalid place details")
-                errors["base"] = "bad_location"
-
-        return self.async_show_form(
-            step_id="place", data_schema=data_schema, errors=errors
-        )
+        """Choose how to configure the weather location."""
+        return self._location_menu("init")
 
     async def async_step_weather_name(self, user_input=None):
-        """Handle the locations step."""
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_WEATHER_NAME,
-                    default=self._config_entry.options.get(
-                        CONF_WEATHER_NAME,
-                        self._config_entry.data.get(
-                            CONF_WEATHER_NAME,
-                            self.location["name"],
-                        ),
-                    ),
-                ): str,
-            }
+        """Choose the weather entity name and preferred station."""
+        name = self._config_entry.options.get(
+            CONF_WEATHER_NAME,
+            self._config_entry.data.get(CONF_WEATHER_NAME, self.location["name"]),
         )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                # Save the user input into self.data so it's retained
-                self.data.update(user_input)
-
-                return await self.async_step_sensors_create()
-
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="weather_name", data_schema=data_schema, errors=errors
-        )
+        return await self._async_weather_name(user_input, name)
 
     async def async_step_sensors_create(self, user_input=None):
         """Handle the observations step."""
@@ -523,7 +659,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                         CONF_OBSERVATIONS_BASENAME,
                         self._config_entry.data.get(
                             CONF_OBSERVATIONS_BASENAME,
-                            _station_name(self.location),
+                            self._selected_station_name(),
                         ),
                     ),
                 ): str,

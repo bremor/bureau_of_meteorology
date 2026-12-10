@@ -66,6 +66,19 @@ class Session:
             },
         ),
         (
+            "search_coordinates",
+            (-12.460834, 130.844442),
+            {},
+            "/locations/places/search",
+            {
+                "coordinate": '"130.844,-12.461"',
+                "filter": "type:place,nearby_type:bom_stn",
+                "radius": "100000",
+                "website-sort": "true",
+            },
+            None,
+        ),
+        (
             "place_details",
             ("o6051889726",),
             {},
