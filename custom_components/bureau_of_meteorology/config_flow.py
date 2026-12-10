@@ -308,6 +308,15 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
+# Entry states where saving options should load the entry. Other states are
+# either loaded (the update listener reloads it) or cannot be reloaded.
+RELOAD_WHEN_NOT_LOADED = (
+    config_entries.ConfigEntryState.NOT_LOADED,
+    config_entries.ConfigEntryState.SETUP_ERROR,
+    config_entries.ConfigEntryState.SETUP_RETRY,
+)
+
+
 class BomOptionsFlow(config_entries.OptionsFlow):
     """Handle options."""
 
@@ -316,6 +325,25 @@ class BomOptionsFlow(config_entries.OptionsFlow):
         super().__init__()
         self._config_entry = config_entry
         self.data = {}
+
+    @callback
+    def _async_finish(self):
+        """Save the options, reloading the entry if it is not loaded.
+
+        The update listener that reloads the entry on option changes is only
+        registered after a successful setup. An entry waiting in setup_retry,
+        for example for a BoM place to be chosen after migration, would keep
+        waiting for its next retry instead of using the new options.
+        """
+        entry = self._config_entry
+        if entry.state in RELOAD_WHEN_NOT_LOADED:
+            self.hass.config_entries.async_update_entry(entry, options=self.data)
+            # Cancel a pending retry now so it cannot race with the reload.
+            entry.async_cancel_retry_setup()
+            self.hass.async_create_task(
+                self.hass.config_entries.async_reload(entry.entry_id)
+            )
+        return self.async_create_entry(title=self.location["name"], data=self.data)
 
     async def async_step_init(self, user_input=None):
         """Handle the initial step."""
@@ -468,10 +496,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                 elif self.data[CONF_WARNINGS_CREATE]:
                     return await self.async_step_warnings_basename()
                 else:
-                    return self.async_create_entry(
-                        title=self.location["name"],
-                        data=self.data,
-                    )
+                    return self._async_finish()
 
             except CannotConnect:
                 errors["base"] = "cannot_connect"
@@ -523,10 +548,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                 elif self.data[CONF_WARNINGS_CREATE]:
                     return await self.async_step_warnings_basename()
                 else:
-                    return self.async_create_entry(
-                        title=self.location["name"],
-                        data=self.data,
-                    )
+                    return self._async_finish()
 
             except CannotConnect:
                 errors["base"] = "cannot_connect"
@@ -581,9 +603,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
 
                 if self.data[CONF_WARNINGS_CREATE]:
                     return await self.async_step_warnings_basename()
-                return self.async_create_entry(
-                    title=self.location["name"], data=self.data
-                )
+                return self._async_finish()
 
             except CannotConnect:
                 errors["base"] = "cannot_connect"
@@ -617,9 +637,7 @@ class BomOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             try:
                 self.data.update(user_input)
-                return self.async_create_entry(
-                    title=self.location["name"], data=self.data
-                )
+                return self._async_finish()
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except Exception:
