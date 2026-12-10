@@ -2,6 +2,7 @@
 
 import sys
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -967,7 +968,8 @@ def test_forecast_mapper_preserves_first_day_labels_and_precis_text_precedence()
     first, second = result["daily_forecasts_data"]["data"]
     assert (first["short_text"], first["extended_text"]) == ("Preferred", "Details")
     assert (first["now_now_label"], first["now_temp_now"]) == ("Max", 30)
-    assert (first["now_later_label"], first["now_temp_later"]) == ("Overnight Min", 20)
+    # Tonight's low falls on tomorrow's date.
+    assert (first["now_later_label"], first["now_temp_later"]) == ("Overnight Min", 19)
     assert second["short_text"] == "Second day"
     assert (second["now_now_label"], second["now_temp_now"]) == (None, None)
     assert (second["now_later_label"], second["now_temp_later"]) == (None, None)
@@ -1332,3 +1334,105 @@ def test_missing_icons_and_rain_bounds_are_not_invented(
     assert hour["mdi_icon"] is None
     assert day["rain_amount_range"] == daily_range
     assert hour["rain_amount_range"] == hourly_range
+
+
+def _now_block_payloads(*, today_min=None):
+    """Two Perth days as BOM's new API sends them mid-afternoon.
+
+    BOM drops today's minimum once the day is under way; tonight's low
+    is on tomorrow's date.
+    """
+    today_air = {"temp_max_cel": 24.8}
+    if today_min is not None:
+        today_air["temp_min_cel"] = today_min
+    daily = {
+        "fcst": {
+            "daily": [
+                {"date_utc": "2026-12-09T16:00:00Z", "atm": {"surf_air": today_air}},
+                {
+                    "date_utc": "2026-12-10T16:00:00Z",
+                    "atm": {"surf_air": {"temp_min_cel": 17.5, "temp_max_cel": 24.4}},
+                },
+            ]
+        }
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-12-09T16:00:00Z",
+                    "astro": {
+                        "sunrise_utc": "2026-12-09T21:05:00Z",
+                        "sunset_utc": "2026-12-10T11:15:00Z",
+                    },
+                }
+            ]
+        }
+    }
+    return daily, astronomy
+
+
+def _day0_at(now, **kwargs):
+    daily, astronomy = _now_block_payloads(**kwargs)
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        daily, None, None, astronomy, None, now=datetime.fromisoformat(now)
+    )
+    return result["daily_forecasts_data"]["data"][0]
+
+
+def test_now_block_daytime_takes_overnight_min_from_tomorrow():
+    day = _day0_at("2026-12-10T05:30:00+00:00")  # 13:30 AWST
+
+    assert (day["now_now_label"], day["now_temp_now"]) == ("Max", 24.8)
+    assert (day["now_later_label"], day["now_temp_later"]) == ("Overnight Min", 17.5)
+
+
+def test_now_block_after_sunset_moves_on_to_tomorrow():
+    day = _day0_at("2026-12-10T12:00:00+00:00")  # 20:00 AWST
+
+    assert (day["now_now_label"], day["now_temp_now"]) == ("Overnight Min", 17.5)
+    assert (day["now_later_label"], day["now_temp_later"]) == ("Tomorrow's Max", 24.4)
+
+
+def test_now_block_before_sunrise_uses_this_mornings_min():
+    day = _day0_at("2026-12-09T19:00:00+00:00", today_min=16.2)  # 03:00 AWST
+
+    assert (day["now_now_label"], day["now_temp_now"]) == ("Max", 24.8)
+    assert (day["now_later_label"], day["now_temp_later"]) == ("Overnight Min", 16.2)
+    assert day["temp_min"] == 16.2
+
+
+def test_naive_now_is_taken_as_utc():
+    day = _day0_at("2026-12-10T12:00:00")  # 20:00 AWST, no tzinfo
+
+    assert day["now_now_label"] == "Overnight Min"
+
+
+def test_single_day_forecast_leaves_overnight_values_empty():
+    daily, astronomy = _now_block_payloads()
+    del daily["fcst"]["daily"][1]
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-12-10T05:30:00+00:00"),
+    )
+    day = result["daily_forecasts_data"]["data"][0]
+
+    assert (day["now_now_label"], day["now_temp_now"]) == ("Max", 24.8)
+    assert day["now_temp_later"] is None
+    assert day["temp_min"] is None
+
+
+def test_missing_day0_minimum_falls_back_to_overnight_min():
+    day = _day0_at("2026-12-10T05:30:00+00:00")
+
+    assert day["temp_min"] == 17.5
+
+
+def test_day0_minimum_from_bom_is_kept():
+    day = _day0_at("2026-12-10T05:30:00+00:00", today_min=16.2)
+
+    assert day["temp_min"] == 16.2
