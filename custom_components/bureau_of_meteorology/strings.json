@@ -18,8 +18,8 @@
         }
       },
       "weather_name": {
-        "title": "[%key:common::config_flow::title%]",
-        "description": "[%key:common::config_flow::description%]",
+        "title": "Weather entity and observation station",
+        "description": "Choose the weather entity name and observation station. Automatic uses the BoM station selected for this location. A preferred station is used whenever its observations are usable; another nearby station may be used temporarily. The integration returns to the preferred station when it recovers. Station selection does not change the forecast or warning location. Availability shown here is a configuration-time check, not a guarantee of future availability.",
         "data": {
           "weather_name": "[%key:common::config_flow::data::weather_name%]",
           "observation_station": "Preferred observation station"
@@ -36,7 +36,7 @@
       },
       "observations_monitored": {
         "title": "[%key:common::config_flow::title%]",
-        "description": "[%key:common::config_flow::description%]",
+        "description": "Choose the additional observation sensors to create and their basename. The default basename is the selected observation station name, when available. Temporary station fallback does not rename sensors.",
         "data": {
           "observations_basename": "[%key:common::config_flow::data::observations_basename%]",
           "observations_monitored": "[%key:common::config_flow::data::observations_monitored%]"
@@ -62,11 +62,12 @@
         "title": "Search for a BoM place",
         "data": {
           "place_search": "Place name or suburb"
-        }
+        },
+        "description": "Enter a place name or suburb, then choose the matching BoM place."
       },
       "coordinates": {
         "title": "Enter coordinates",
-        "description": "Enter the latitude and longitude for forecasts and warnings.",
+        "description": "Enter latitude and longitude in decimal degrees. BoM resolves a matching place and forecast grid; warnings use the entered coordinates.",
         "data": {
           "latitude": "Latitude",
           "longitude": "Longitude"
@@ -74,7 +75,7 @@
       },
       "zone": {
         "title": "Choose a Home Assistant zone",
-        "description": "The current zone coordinates are saved; changes to the zone are not tracked automatically.",
+        "description": "The current zone coordinates are saved for location resolution and warnings. Changes to the zone are not tracked automatically.",
         "data": {
           "location_zone": "Zone"
         }
@@ -85,8 +86,8 @@
       "cannot_connect": "Cannot connect to BoM or validate the location. Try again.",
       "unknown": "[%key:common::config_flow::error::unknown%]",
       "bad_coordinates": "Enter valid latitude and longitude values or choose a valid zone.",
-      "no_zones": "No Home Assistant zones with valid coordinates are available.",
-      "bad_station": "Choose an available or saved observation station."
+      "no_zones": "No zones with valid coordinates are available. Create a zone or restart configuration and choose another location method.",
+      "bad_station": "Choose a listed observation station or Automatic."
     },
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
@@ -112,8 +113,8 @@
         }
       },
       "weather_name": {
-        "title": "[%key:common::config_flow::title%]",
-        "description": "[%key:common::config_flow::description%]",
+        "title": "Weather entity and observation station",
+        "description": "Choose the weather entity name and observation station. Automatic uses the BoM station selected for this location. A preferred station is used whenever its observations are usable; another nearby station may be used temporarily. The integration returns to the preferred station when it recovers. Station selection does not change the forecast or warning location. Availability shown here is a configuration-time check, not a guarantee of future availability.",
         "data": {
           "weather_name": "[%key:common::config_flow::data::weather_name%]",
           "observation_station": "Preferred observation station"
@@ -156,11 +157,12 @@
         "title": "Search for a BoM place",
         "data": {
           "place_search": "Place name or suburb"
-        }
+        },
+        "description": "Enter a place name or suburb, then choose the matching BoM place."
       },
       "coordinates": {
         "title": "Enter coordinates",
-        "description": "Enter the latitude and longitude for forecasts and warnings.",
+        "description": "Enter latitude and longitude in decimal degrees. BoM resolves a matching place and forecast grid; warnings use the entered coordinates.",
         "data": {
           "latitude": "Latitude",
           "longitude": "Longitude"
@@ -168,22 +170,22 @@
       },
       "zone": {
         "title": "Choose a Home Assistant zone",
-        "description": "The current zone coordinates are saved; changes to the zone are not tracked automatically.",
+        "description": "The current zone coordinates are saved for location resolution and warnings. Changes to the zone are not tracked automatically.",
         "data": {
           "location_zone": "Zone"
         }
       },
       "existing": {
         "title": "Keep existing location",
-        "description": "Validate the saved location before continuing."
+        "description": "Keep your saved coordinates and validate the forecast grid and nearby observation stations before continuing."
       }
     },
     "error": {
       "bad_location": "No usable BoM location found. Check the location and try again.",
       "cannot_connect": "Cannot connect to BoM or validate the location. Try again.",
       "bad_coordinates": "Enter valid latitude and longitude values or choose a valid zone.",
-      "no_zones": "No Home Assistant zones with valid coordinates are available.",
-      "bad_station": "Choose an available or saved observation station."
+      "no_zones": "No zones with valid coordinates are available. Create a zone or restart configuration and choose another location method.",
+      "bad_station": "Choose a listed observation station or Automatic."
     }
   }
 }

@@ -323,6 +323,14 @@ class _LocationSelection:
             elif candidate.availability == "unconfirmed":
                 label += " — availability unconfirmed"
             choices[station_id] = label
+        automatic = self.data.get(CONF_AUTOMATIC_STATION, "auto")
+        if automatic == "auto":
+            nearest = (self.location.get("location_hierarchy") or {}).get(
+                "nearest"
+            ) or {}
+            automatic = normalize_station_id(nearest.get("id"))
+        if automatic in self._station_candidates:
+            choices["auto"] = f"Automatic — {choices[automatic]}"
         saved = self.data.get(CONF_OBSERVATION_STATION, "auto")
         if saved not in choices:
             choices[saved] = f"{saved} (saved station, unavailable or not listed)"
@@ -331,6 +339,8 @@ class _LocationSelection:
     async def _async_weather_name(self, user_input, weather_name):
         choices = self._station_choices()
         saved = self.data.get(CONF_OBSERVATION_STATION, "auto")
+        if user_input is not None:
+            weather_name = user_input[CONF_WEATHER_NAME]
         schema = vol.Schema(
             {
                 vol.Required(CONF_WEATHER_NAME, default=weather_name): str,
@@ -341,7 +351,7 @@ class _LocationSelection:
         if user_input is not None:
             station = user_input.get(CONF_OBSERVATION_STATION, saved)
             if station in choices:
-                self.data[CONF_WEATHER_NAME] = user_input[CONF_WEATHER_NAME]
+                self.data[CONF_WEATHER_NAME] = weather_name
                 self.data[CONF_OBSERVATION_STATION] = station
                 return await self.async_step_sensors_create()
             errors[CONF_OBSERVATION_STATION] = "bad_station"

@@ -451,6 +451,7 @@ async def test_confirmed_404_excluded_from_new_station_choices(entry_data, monke
     assert list(flow._station_choices()) == ["auto", "456"]
     assert flow.data[CONF_AUTOMATIC_STATION] == "456"
     assert flow.data[CONF_OBSERVATION_STATION] == "auto"
+    assert flow._station_choices()["auto"] == "Automatic — Alternative (456) — 2.5 km"
     assert "2.5 km" in flow._station_choices()["456"]
     client.latest_observations.assert_awaited_once_with("123")
 
@@ -521,12 +522,15 @@ async def test_unknown_station_is_not_saved(entry_data, monkeypatch):
     await flow.async_step_init()
     await flow.async_step_coordinates({CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.2})
     result = await flow.async_step_weather_name(
-        {CONF_WEATHER_NAME: "Home", CONF_OBSERVATION_STATION: "999"}
+        {CONF_WEATHER_NAME: "Changed weather name", CONF_OBSERVATION_STATION: "999"}
     )
     assert result["step_id"] == "weather_name"
     assert result["errors"] == {CONF_OBSERVATION_STATION: "bad_station"}
     assert flow.data[CONF_OBSERVATION_STATION] == "auto"
     assert CONF_WEATHER_NAME not in flow.data
+    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    assert defaults[CONF_WEATHER_NAME] == "Changed weather name"
+    assert defaults[CONF_OBSERVATION_STATION] == "auto"
 
 
 @pytest.mark.asyncio
@@ -543,3 +547,40 @@ async def test_all_stations_404_prevents_configuration(entry_data, monkeypatch):
     assert result["errors"] == {"base": "bad_location"}
     assert flow.data == {}
     assert flow._config_entry.data == entry_data
+
+
+@pytest.mark.asyncio
+async def test_automatic_station_label_shows_nearest_availability(
+    entry_data, monkeypatch
+):
+    flow = make_flow(entry_data, {})
+    client = mock_location_client(flow, monkeypatch)
+    client.latest_observations_list.return_value["obs_list"][0]["obs"]["temp"] = {}
+    await flow.async_step_init()
+    result = await flow.async_step_coordinates(
+        {CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.2}
+    )
+    assert result["step_id"] == "weather_name"
+    choices = flow._station_choices()
+    assert choices["auto"] == f"Automatic — {choices['123']}"
+    assert "Nearest (123)" in choices["auto"]
+    assert "no usable observations currently" in choices["auto"]
+    assert flow.data[CONF_AUTOMATIC_STATION] == "auto"
+
+
+def test_location_workflow_translation_consistency():
+    root = ROOT / "custom_components" / "bureau_of_meteorology"
+    source = json.loads((root / "strings.json").read_text())
+    english = json.loads((root / "translations" / "en.json").read_text())
+    for section in ("config", "options"):
+        steps = ("place_search", "coordinates", "zone", "weather_name")
+        if section == "options":
+            steps += ("existing",)
+        for step in steps:
+            for field in ("title", "description"):
+                assert (
+                    source[section]["step"][step][field]
+                    == (english[section]["step"][step][field])
+                )
+        for error in ("bad_station", "no_zones"):
+            assert source[section]["error"][error] == english[section]["error"][error]
