@@ -405,6 +405,104 @@ async def test_preferred_station_is_used_without_extra_requests():
 
 
 @pytest.mark.asyncio
+async def test_saved_forecast_grid_and_automatic_station_keep_locations_independent():
+    client, _ = await _preferred_station_client()
+    for method in (
+        "daily_forecasts",
+        "hourly_forecasts",
+        "three_hourly_forecasts",
+        "astronomical_forecasts",
+        "forecast_texts",
+        "warnings",
+    ):
+        setattr(client, method, AsyncMock(wraps=getattr(client, method)))
+    forecast = {
+        "gridcells": {"forecast": {"x": 320, "y": 655}},
+        "timezone": "Australia/Brisbane",
+    }
+    canonical = copy.deepcopy(client.place_details.return_value)
+    collector = NewApiCollector(
+        client,
+        "p1",
+        -12.40,
+        130.90,
+        automatic_station_id="14016",
+        forecast_location=forecast,
+    )
+    # The collector owns a validated snapshot rather than the caller's dict.
+    forecast["gridcells"]["forecast"]["x"] = 999
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.station_id == "auto"
+    assert collector.automatic_station_id == "14016"
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14016"
+    client.latest_observations.assert_awaited_once_with("014016")
+    client.latest_observations_list.assert_not_awaited()
+    client.place_details.assert_awaited_once_with("p1")
+    for method in ("daily_forecasts", "hourly_forecasts", "three_hourly_forecasts"):
+        getattr(client, method).assert_awaited_once_with(320, 655, "Australia/Brisbane")
+    client.forecast_texts.assert_awaited_once_with(
+        ["NT_ME001", "NT_PT001"], "Australia/Brisbane"
+    )
+    client.warnings.assert_awaited_once_with(130.90, -12.40)
+    client.astronomical_forecasts.assert_awaited_once_with(130.90, -12.40)
+    assert collector.place_details == canonical
+    assert client.place_details.return_value == canonical
+    assert collector.locations_data["data"]["timezone"] == "Australia/Brisbane"
+    assert collector.locations_data["data"]["latitude"] == -12.40
+    assert collector.locations_data["data"]["longitude"] == 130.90
+    assert collector.locations_data["data"]["name"] == "Darwin"
+
+
+@pytest.mark.asyncio
+async def test_manual_station_takes_precedence_over_saved_automatic_station():
+    client, _ = await _preferred_station_client()
+    collector = NewApiCollector(
+        client, "p1", -12.46, 130.84, station_id="14016", automatic_station_id="14017"
+    )
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14016"
+    client.latest_observations.assert_awaited_once_with("014016")
+    client.latest_observations_list.assert_not_awaited()
+    assert collector.automatic_station_id == "14017"
+
+
+@pytest.mark.asyncio
+async def test_saved_automatic_station_falls_back_and_recovers():
+    client, preferred = await _preferred_station_client()
+    client.latest_observations.side_effect = [
+        BoMApiError(404, "observations"),
+        preferred,
+    ]
+    collector = NewApiCollector(
+        client, "p1", -12.46, 130.84, automatic_station_id="14016"
+    )
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14015"
+    client.latest_observations_list.assert_awaited_once_with(["14015", "14017"])
+    assert collector.station_id == "auto"
+    assert collector.automatic_station_id == "14016"
+
+    collector._last_update = 0
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14016"
+    assert client.latest_observations.await_args_list == [call("014016")] * 2
+    assert client.latest_observations_list.await_count == 1
+    assert collector.station_id == "auto"
+    assert collector.automatic_station_id == "14016"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["404", "stale", "invalid"])
 async def test_preferred_station_falls_back_and_recovers(failure):
     client, preferred = await _preferred_station_client()

@@ -21,10 +21,13 @@ from .const import (
     ATTR_API_NOW_LATER_LABEL,
     ATTR_API_NOW_TEMP_LATER,
     COLLECTOR,
+    CONF_AUTOMATIC_STATION,
+    CONF_FORECAST_LOCATION,
     CONF_FORECASTS_BASENAME,
     CONF_FORECASTS_CREATE,
     CONF_FORECASTS_DAYS,
     CONF_FORECASTS_MONITORED,
+    CONF_OBSERVATION_STATION,
     CONF_OBSERVATIONS_BASENAME,
     CONF_OBSERVATIONS_CREATE,
     CONF_OBSERVATIONS_MONITORED,
@@ -138,12 +141,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             CONF_LONGITUDE: longitude,
         }
         hass.config_entries.async_update_entry(entry, data=new_data)
+        place_config = new_data
 
     if latitude is None or longitude is None:
         raise ConfigEntryNotReady("The selected BoM place has no coordinates")
 
     client = NewApiClient(async_get_clientsession(hass))
-    collector = NewApiCollector(client, place_id, latitude, longitude)
+    try:
+        collector = NewApiCollector(
+            client,
+            place_id,
+            latitude,
+            longitude,
+            station_id=place_config.get(CONF_OBSERVATION_STATION, "auto"),
+            automatic_station_id=place_config.get(CONF_AUTOMATIC_STATION, "auto"),
+            forecast_location=place_config.get(CONF_FORECAST_LOCATION),
+        )
+    except ValueError as err:
+        raise ConfigEntryNotReady(
+            "Invalid saved BoM forecast location; select a location in Configure"
+        ) from err
     coordinator = BomDataUpdateCoordinator(hass=hass, collector=collector)
     try:
         await coordinator.async_refresh()

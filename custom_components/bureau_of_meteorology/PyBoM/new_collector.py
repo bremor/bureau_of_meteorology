@@ -23,6 +23,7 @@ from .payload_validation import (
     valid_optional_daily,
     valid_three_hourly,
 )
+from .places import forecast_location as validate_forecast_location
 from .warning_mapper import valid_warning_list
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,12 +44,20 @@ class NewApiCollector:
         longitude: float,
         *,
         station_id: str = "auto",
+        automatic_station_id: str = "auto",
+        forecast_location: dict[str, Any] | None = None,
     ) -> None:
         self.client = client
         self.place_id = place_id
         self.latitude = latitude
         self.longitude = longitude
         self.station_id = station_id
+        self.automatic_station_id = automatic_station_id
+        self.forecast_location = (
+            validate_forecast_location(forecast_location)
+            if forecast_location is not None
+            else None
+        )
         self.place_details: dict[str, Any] | None = None
         self.locations_data: dict[str, Any] | None = None
         self.observations_data: dict[str, Any] = {
@@ -212,10 +221,11 @@ class NewApiCollector:
     async def _request_forecasts(
         self, place: dict[str, Any]
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, bool]:
-        grid = (place.get("gridcells") or {}).get("forecast") or {}
+        location = self.forecast_location or place
+        grid = (location.get("gridcells") or {}).get("forecast") or {}
         grid_x = grid.get("x")
         grid_y = grid.get("y")
-        timezone = place.get("timezone")
+        timezone = location.get("timezone")
         if grid_x is None or grid_y is None or not timezone:
             _LOGGER.error(
                 "BoM place %s has no forecast grid or timezone", self.place_id
@@ -320,18 +330,30 @@ class NewApiCollector:
                 return self._coordinator_data()
             self.place_details = details
             self.locations_data = NewApiPayloadMapper.place_to_location(details)
+            if self.forecast_location is not None:
+                self.locations_data["data"].update(
+                    timezone=self.forecast_location["timezone"],
+                    latitude=self.latitude,
+                    longitude=self.longitude,
+                )
 
         place = self.place_details.get("place", {})
         hierarchy = place.get("location_hierarchy") or {}
         nearest = hierarchy.get("nearest") or {}
         primary = nearest
         nearby = hierarchy.get("nearby")
-        preferred_id = normalize_station_id(self.station_id)
+        preferred_station = self.station_id
+        preferred_id = normalize_station_id(preferred_station)
+        if preferred_id is None:
+            preferred_station = self.automatic_station_id
+            preferred_id = normalize_station_id(preferred_station)
         if preferred_id is not None:
             candidates = observation_stations(place)
             # A saved station may be absent from a later place response. Keep
             # trying it, with the current nearest-first candidates as fallback.
-            primary = candidates.get(preferred_id, {"id": str(self.station_id).strip()})
+            primary = candidates.get(
+                preferred_id, {"id": str(preferred_station).strip()}
+            )
             nearby = list(candidates.values())
 
         station_id = primary.get("id")
