@@ -2,6 +2,7 @@
 
 import copy
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -65,7 +66,7 @@ class FakeApiClient(NewApiClient):
                 }
             },
             "obs": {
-                "datetime_utc": "2026-07-21T11:00:00Z",
+                "datetime_utc": datetime.now(UTC).isoformat(),
                 "temp": {
                     "dry_bulb_1min_cel": 23.6,
                     "apparent_1min_cel": 25.25,
@@ -243,6 +244,235 @@ async def test_new_collector_loads_and_maps_all_active_data():
 
 
 @pytest.mark.asyncio
+async def test_nearest_404_selects_closest_available_station_and_recovers():
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    hierarchy = details["place"]["location_hierarchy"]
+    hierarchy["nearest"] = {"id": "23034", "name": "Nearest", "distance": 100}
+    hierarchy["nearby"] = [
+        {"id": "23034", "name": "Duplicate", "distance": 100},
+        {"id": "023154", "name": "First", "distance": 120},
+        {"id": "23000", "name": "Second", "distance": 140},
+    ]
+    client.place_details = AsyncMock(return_value=details)
+    original = await client.latest_observations("14015")
+    original["stn"]["identity"] = {"bom_stn_num": 23034, "bom_stn_name": "Nearest"}
+    first = copy.deepcopy(original)
+    first["stn"]["identity"] = {"bom_stn_num": 23154, "bom_stn_name": "First"}
+    first["obs"]["temp"]["dry_bulb_1min_cel"] = 20.0
+    second = copy.deepcopy(original)
+    second["stn"]["identity"] = {"bom_stn_num": 23000, "bom_stn_name": "Second"}
+    client.latest_observations = AsyncMock(
+        side_effect=[BoMApiError(404, "observations"), original]
+    )
+    client.latest_observations_list = AsyncMock(
+        return_value={"obs_list": [second, first]}
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    client.latest_observations_list.assert_awaited_once_with(["023154", "23000"])
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["temp"] == 20.0
+    assert collector.observations_data["data"]["station"] == {
+        "bom_id": "23154",
+        "name": "First",
+        "distance": 120,
+    }
+
+    collector._last_update = 0
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["station"] == {
+        "bom_id": "23034",
+        "name": "Nearest",
+        "distance": 100,
+    }
+    assert client.latest_observations.await_count == 2
+    client.latest_observations.assert_awaited_with("23034")
+    assert client.latest_observations_list.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("age", "temperature", "eligible"),
+    [
+        (timedelta(minutes=30), 0.0, True),
+        (timedelta(minutes=30, seconds=1), 20.0, False),
+        (timedelta(seconds=-1), 20.0, False),
+        (None, 20.0, False),
+        (timedelta(), None, False),
+        (timedelta(), "20", False),
+        (timedelta(), float("nan"), False),
+        (timedelta(), True, False),
+    ],
+)
+async def test_nearest_observation_requires_recent_numeric_temperature(
+    age, temperature, eligible, monkeypatch
+):
+    now = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.time.time",
+        lambda: now.timestamp(),
+    )
+    client = FakeApiClient()
+    observation = await client.latest_observations("14015")
+    observation["obs"]["datetime_utc"] = (
+        (now - age).isoformat() if age is not None else None
+    )
+    observation["obs"]["temp"]["dry_bulb_1min_cel"] = temperature
+    client.latest_observations = AsyncMock(return_value=observation)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is eligible
+
+
+@pytest.mark.asyncio
+async def test_stale_nearest_uses_fresh_fallback():
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"]["nearby"] = [
+        {"id": "14016", "name": "Nearby", "distance": 120}
+    ]
+    client.place_details = AsyncMock(return_value=details)
+    nearest = await client.latest_observations("14015")
+    fallback = copy.deepcopy(nearest)
+    fallback["stn"]["identity"]["bom_stn_num"] = 14016
+    fallback["stn"]["identity"]["bom_stn_name"] = "Nearby"
+    nearest["obs"]["datetime_utc"] = (
+        datetime.now(UTC) - timedelta(minutes=31)
+    ).isoformat()
+    client.latest_observations = AsyncMock(return_value=nearest)
+    client.latest_observations_list = AsyncMock(return_value={"obs_list": [fallback]})
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14016"
+
+
+@pytest.mark.asyncio
+async def test_batch_ignores_stale_and_unmatched_observations():
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"]["nearby"] = [
+        {"id": "14016", "name": "First", "distance": 120},
+        {"id": "14017", "name": "Second", "distance": 140},
+    ]
+    client.place_details = AsyncMock(return_value=details)
+    original = await client.latest_observations("14015")
+    stale = copy.deepcopy(original)
+    stale["stn"]["identity"]["bom_stn_num"] = 14016
+    stale["obs"]["datetime_utc"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    unmatched = copy.deepcopy(original)
+    unmatched["stn"]["identity"]["bom_stn_num"] = 14999
+    valid = copy.deepcopy(original)
+    valid["stn"]["identity"] = {"bom_stn_num": 14017}
+    client.latest_observations = AsyncMock(side_effect=BoMApiError(404, "observations"))
+    client.latest_observations_list = AsyncMock(
+        return_value={"obs_list": [stale, unmatched, None, valid]}
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["station"] == {
+        "bom_id": "14017",
+        "name": "Second",
+        "distance": 140,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch", [{"obs_list": []}, {"obs_list": "invalid"}, {}])
+async def test_missing_batch_observation_preserves_cache_and_reports_failure(
+    batch, monkeypatch
+):
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"]["nearby"] = [
+        {"id": "14016", "name": "Nearby", "distance": 120}
+    ]
+    client.place_details = AsyncMock(return_value=details)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    cached_observations = copy.deepcopy(collector.observations_data)
+    client.latest_observations = AsyncMock(side_effect=BoMApiError(404, "observations"))
+    client.latest_observations_list = AsyncMock(return_value=batch)
+    collector._last_update = 0
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector.observations_data == cached_observations
+
+
+@pytest.mark.asyncio
+async def test_failed_batch_preserves_cached_fallback_station(monkeypatch, caplog):
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"]["nearby"] = [
+        {"id": "14016", "name": "Nearby", "distance": 120}
+    ]
+    client.place_details = AsyncMock(return_value=details)
+    fallback = await client.latest_observations("14015")
+    fallback["stn"]["identity"] = {"bom_stn_num": 14016}
+    client.latest_observations = AsyncMock(side_effect=BoMApiError(404, "observations"))
+    client.latest_observations_list = AsyncMock(return_value={"obs_list": [fallback]})
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    cached_observations = copy.deepcopy(collector.observations_data)
+    client.latest_observations_list = AsyncMock(
+        side_effect=BoMApiError(404, "batch observations")
+    )
+    collector._last_update = 0
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector.observations_data == cached_observations
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14016"
+    assert "batch observations returned HTTP 404" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error", [aiohttp.ClientConnectionError("offline"), BoMApiError(503, "api")]
+)
+async def test_transport_failure_does_not_try_another_station(error, monkeypatch):
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"]["nearby"] = [{"id": "14016"}]
+    client.place_details = AsyncMock(return_value=details)
+    client.latest_observations = AsyncMock(side_effect=error)
+    client.latest_observations_list = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    client.latest_observations_list.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_temperature_updates_within_same_whole_degree():
     client = FakeApiClient()
     collector = NewApiCollector(client, "p1", -12.46, 130.84)
@@ -276,7 +506,6 @@ async def test_temperature_updates_within_same_whole_degree():
                 "gust_speed_knot",
             ),
         ),
-        ("temp", ("temp", "temp_feels_like", "humidity")),
         ("precip", ("rain_since_9am",)),
     ],
 )
@@ -295,8 +524,7 @@ async def test_null_observation_sections_expose_missing_values(section, missing_
     )
     if section != "wind":
         assert collector.observations_data["data"]["wind_speed_kilometre"] == 7
-    if section != "temp":
-        assert collector.observations_data["data"]["temp"] == 23.6
+    assert collector.observations_data["data"]["temp"] == 23.6
     if section != "precip":
         assert collector.observations_data["data"]["rain_since_9am"] == 1.2
 
