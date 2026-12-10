@@ -61,9 +61,9 @@ def make_flow(data, options):
     entry = MagicMock(spec=ConfigEntry)
     entry.data = data
     entry.options = options
-    entry.title = "Location"
     entry.entry_id = "entry"
     entry.state = ConfigEntryState.LOADED
+    entry.title = "Location"
     flow = ConfigFlow.async_get_options_flow(entry)
     flow.hass = MagicMock(spec=HomeAssistant)
     flow.hass.config = SimpleNamespace(latitude=-35.0, longitude=139.0)
@@ -494,21 +494,48 @@ async def test_named_place_selection_does_not_use_coordinate_search(location_cli
         (ConfigEntryState.FAILED_UNLOAD, False),
     ],
 )
+@pytest.mark.parametrize(
+    ("step", "user_input"),
+    [
+        (
+            "sensors_create",
+            {
+                CONF_OBSERVATIONS_CREATE: False,
+                CONF_FORECASTS_CREATE: False,
+                CONF_WARNINGS_CREATE: False,
+            },
+        ),
+        (
+            "observations_monitored",
+            {
+                CONF_OBSERVATIONS_BASENAME: "Station",
+                CONF_OBSERVATIONS_MONITORED: ["temp"],
+            },
+        ),
+        (
+            "forecasts_monitored",
+            {
+                CONF_FORECASTS_BASENAME: "Forecast",
+                CONF_FORECASTS_MONITORED: ["temp_max"],
+                CONF_FORECASTS_DAYS: 5,
+            },
+        ),
+        ("warnings_basename", {CONF_WARNINGS_BASENAME: "Warnings"}),
+    ],
+)
 async def test_options_flow_reloads_entry_that_is_not_loaded(
-    entry_data, state, reloads
+    entry_data, state, reloads, step, user_input
 ):
     flow = make_flow(entry_data, {})
     flow._config_entry.state = state
     flow.hass.config_entries = MagicMock()
-    flow.data = {**entry_data, CONF_WARNINGS_CREATE: False}
+    flow.data = {
+        **entry_data,
+        CONF_FORECASTS_CREATE: False,
+        CONF_WARNINGS_CREATE: False,
+    }
 
-    result = await flow.async_step_forecasts_monitored(
-        {
-            CONF_FORECASTS_BASENAME: "Forecast",
-            CONF_FORECASTS_MONITORED: ["temp_max"],
-            CONF_FORECASTS_DAYS: 5,
-        }
-    )
+    result = await getattr(flow, f"async_step_{step}")(user_input)
 
     assert result["type"] == FlowResultType.CREATE_ENTRY
     if reloads:
@@ -522,3 +549,28 @@ async def test_options_flow_reloads_entry_that_is_not_loaded(
         flow.hass.config_entries.async_update_entry.assert_not_called()
         flow._config_entry.async_cancel_retry_setup.assert_not_called()
         flow.hass.async_create_task.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selection", [None, "auto", "12345", "unknown"])
+async def test_initial_station_form_validates_and_saves_selection(selection):
+    flow = ConfigFlow()
+    flow.data = {}
+    flow.location = {
+        "name": "Location",
+        "location_hierarchy": {"nearest": {"id": "12345", "name": "Station"}},
+    }
+    result = await flow.async_step_weather_name()
+    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    assert defaults == {CONF_WEATHER_NAME: "Location", CONF_OBSERVATION_STATION: "auto"}
+    user_input = {CONF_WEATHER_NAME: "Home"}
+    if selection is not None:
+        user_input[CONF_OBSERVATION_STATION] = selection
+    result = await flow.async_step_weather_name(user_input)
+    if selection == "unknown":
+        assert result["errors"] == {CONF_OBSERVATION_STATION: "bad_station"}
+        assert flow.data == {}
+    else:
+        assert result["step_id"] == "sensors_create"
+        assert flow.data[CONF_OBSERVATION_STATION] == (selection or "auto")
+        assert flow.data[CONF_WEATHER_NAME] == "Home"

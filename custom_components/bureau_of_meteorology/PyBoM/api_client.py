@@ -461,10 +461,10 @@ class NewApiPayloadMapper:
         """Convert a station observation to the legacy observations structure."""
         place = place_details.get("place", {})
         nearest = (place.get("location_hierarchy", {}) or {}).get("nearest") or {}
-        selected = nearest if station is None else station
+        selected_station = nearest if station is None else station
         observation = observation_payload.get("obs", {})
-        station = observation_payload.get("stn") or {}
-        identity = station.get("identity") or {}
+        reported_station = observation_payload.get("stn") or {}
+        identity = reported_station.get("identity") or {}
         wind = observation.get("wind") or {}
         temp = observation.get("temp") or {}
         precip = observation.get("precip") or {}
@@ -509,9 +509,12 @@ class NewApiPayloadMapper:
                 "rain_since_9am": precip.get("since_0900lct_total_mm"),
                 "humidity": temp.get("rel_hum_percent"),
                 "station": {
-                    "bom_id": str(identity.get("bom_stn_num") or selected.get("id")),
-                    "name": identity.get("bom_stn_name") or selected.get("name"),
-                    "distance": selected.get("distance"),
+                    "bom_id": str(
+                        identity.get("bom_stn_num") or selected_station.get("id")
+                    ),
+                    "name": identity.get("bom_stn_name")
+                    or selected_station.get("name"),
+                    "distance": selected_station.get("distance"),
                 },
             },
         }

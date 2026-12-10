@@ -255,40 +255,23 @@ class _LocationSelection:
                 errors["base"] = "bad_location"
         return self.async_show_form(step_id="place", data_schema=schema, errors=errors)
 
-
-class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for BOM."""
-
-    VERSION = 3
-
-    @staticmethod
-    @callback
-    def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,
-    ) -> BomOptionsFlow:
-        return BomOptionsFlow(config_entry)
-
-    async def async_step_user(self, user_input=None):
-        """Handle the initial location step."""
-        return self._location_selection("user")
-
-    async def async_step_weather_name(self, user_input=None):
-        """Handle the locations step."""
-        choices = _station_choices(self.location)
+    async def _async_weather_name(self, user_input, weather_name, saved="auto"):
+        """Handle the shared weather-name and observation-station form."""
+        choices = _station_choices(self.location, saved)
         data_schema = vol.Schema(
             {
                 vol.Required(
                     CONF_WEATHER_NAME,
-                    default=self.location["name"],
+                    default=weather_name,
                 ): str,
-                vol.Required(CONF_OBSERVATION_STATION, default="auto"): vol.In(choices),
+                vol.Required(CONF_OBSERVATION_STATION, default=saved): vol.In(choices),
             }
         )
 
         errors = {}
         if user_input is not None:
             try:
-                station_id = user_input.get(CONF_OBSERVATION_STATION, "auto")
+                station_id = user_input.get(CONF_OBSERVATION_STATION, saved)
                 if station_id not in choices:
                     return self.async_show_form(
                         step_id="weather_name",
@@ -309,6 +292,27 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="weather_name", data_schema=data_schema, errors=errors
         )
+
+
+class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
+    """Handle a config flow for BOM."""
+
+    VERSION = 3
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> BomOptionsFlow:
+        return BomOptionsFlow(config_entry)
+
+    async def async_step_user(self, user_input=None):
+        """Handle the initial location step."""
+        return self._location_selection("user")
+
+    async def async_step_weather_name(self, user_input=None):
+        """Handle the locations step."""
+        return await self._async_weather_name(user_input, self.location["name"])
 
     async def async_step_sensors_create(self, user_input=None):
         """Handle the observations step."""
@@ -467,9 +471,6 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
-<<<<<<< HEAD
-class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
-=======
 # Entry states where saving options should load the entry. Other states are
 # either loaded (the update listener reloads it) or cannot be reloaded.
 RELOAD_WHEN_NOT_LOADED = (
@@ -479,8 +480,7 @@ RELOAD_WHEN_NOT_LOADED = (
 )
 
 
-class BomOptionsFlow(config_entries.OptionsFlow):
->>>>>>> upstream/v2
+class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
     """Handle options."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
@@ -523,47 +523,11 @@ class BomOptionsFlow(config_entries.OptionsFlow):
                 CONF_OBSERVATION_STATION,
                 self._config_entry.data.get(CONF_OBSERVATION_STATION, "auto"),
             )
-        choices = _station_choices(self.location, saved)
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_WEATHER_NAME,
-                    default=self._config_entry.options.get(
-                        CONF_WEATHER_NAME,
-                        self._config_entry.data.get(
-                            CONF_WEATHER_NAME,
-                            self.location["name"],
-                        ),
-                    ),
-                ): str,
-                vol.Required(CONF_OBSERVATION_STATION, default=saved): vol.In(choices),
-            }
+        weather_name = self._config_entry.options.get(
+            CONF_WEATHER_NAME,
+            self._config_entry.data.get(CONF_WEATHER_NAME, self.location["name"]),
         )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                station_id = user_input.get(CONF_OBSERVATION_STATION, saved)
-                if station_id not in choices:
-                    return self.async_show_form(
-                        step_id="weather_name",
-                        data_schema=data_schema,
-                        errors={CONF_OBSERVATION_STATION: "bad_station"},
-                    )
-                self.data.update(user_input)
-                self.data[CONF_OBSERVATION_STATION] = station_id
-                return await self.async_step_sensors_create()
-
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="weather_name", data_schema=data_schema, errors=errors
-        )
+        return await self._async_weather_name(user_input, weather_name, saved)
 
     async def async_step_sensors_create(self, user_input=None):
         """Handle the observations step."""

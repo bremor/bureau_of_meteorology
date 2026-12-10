@@ -193,6 +193,7 @@ async def test_setup_resolves_saved_coordinates_without_place(
     assert entry.data.get(CONF_FORECAST_LOCATION) == override
     assert collector.forecast_location == override
     assert resolver.await_args.args[1:] == (-37.81, 144.96)
+    assert resolver.await_args.args[0] is collector.client
 
 
 @pytest.mark.asyncio

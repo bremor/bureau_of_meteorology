@@ -113,12 +113,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     latitude = place_config.get(CONF_LATITUDE)
     longitude = place_config.get(CONF_LONGITUDE)
 
-    if not place_id:
-        if not valid_coordinates(latitude, longitude):
+    if not valid_coordinates(latitude, longitude):
+        if not place_id:
             raise ConfigEntryNotReady(
                 "The saved location has no coordinates; choose a BoM place in Configure"
             )
-        client = NewApiClient(async_get_clientsession(hass))
+        raise ConfigEntryNotReady("The selected BoM location has invalid coordinates")
+
+    client = NewApiClient(async_get_clientsession(hass))
+    if not place_id:
         try:
             place, forecast_override = await resolve_coordinates(
                 client, latitude, longitude
@@ -150,10 +153,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(entry, data=new_data)
         place_config = new_data
 
-    if not valid_coordinates(latitude, longitude):
-        raise ConfigEntryNotReady("The selected BoM location has invalid coordinates")
-
-    client = NewApiClient(async_get_clientsession(hass))
     station_id = entry.options.get(
         CONF_OBSERVATION_STATION, entry.data.get(CONF_OBSERVATION_STATION, "auto")
     )

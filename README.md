@@ -29,7 +29,7 @@ After you have installed the custom component (see above):
 
 Latitude/longitude and Home Assistant zone selections automatically resolve to a BoM location.
 
-Selecting an alternative observation station only changes where current observations are sourced from. Forecasts and warnings remain based on your selected location.
+Selecting an alternative observation station only changes where current observations are sourced from. Forecasts and warnings remain based on your selected location. Automatic selection uses the nearest station returned by BoM’s existing station filters for the canonical named place; it does not continually search for a closer or available station. Displayed station distances are measured from that named place, not necessarily from your entered coordinates.
 
 To update an existing location, observation station or its sensors, open the integration and click `Configure`. Select **Keep existing location** to retain your current location, or select an alternative location method. Existing configuration settings and entity names are retained, without needing to remove and re-add the integration.
 

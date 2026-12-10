@@ -1,4 +1,4 @@
-"""Tests for BoM place search and legacy-location matching."""
+"""Tests for BoM place search and coordinate resolution."""
 
 import sys
 from pathlib import Path
@@ -12,7 +12,6 @@ if str(ROOT) not in sys.path:
 
 from custom_components.bureau_of_meteorology.PyBoM.places import (
     candidate_label,
-    find_unambiguous_nearby_place,
     observation_stations,
     resolve_coordinates,
     valid_coordinates,
@@ -26,31 +25,6 @@ def candidate(place_id, name, latitude, longitude, state="NT"):
         "state": state,
         "coordinate": {"latitude": latitude, "longitude": longitude},
     }
-
-
-def test_legacy_location_matches_only_a_clear_nearby_candidate():
-    nearest = candidate("p1", "Darwin", -12.46, 130.84)
-    distant = candidate("p2", "Palmerston", -12.49, 130.98)
-
-    assert find_unambiguous_nearby_place([distant, nearest], -12.46, 130.84) == nearest
-
-
-def test_legacy_location_does_not_guess_between_nearby_candidates():
-    candidates = [
-        candidate("p1", "Darwin City", -12.46, 130.84),
-        candidate("p2", "Darwin Waterfront", -12.461, 130.841),
-    ]
-
-    assert find_unambiguous_nearby_place(candidates, -12.46, 130.84) is None
-
-
-def test_legacy_location_does_not_match_a_distant_candidate():
-    assert (
-        find_unambiguous_nearby_place(
-            [candidate("p1", "Darwin", -12.46, 130.84)], -33.86, 151.2
-        )
-        is None
-    )
 
 
 def test_candidate_label_includes_state_when_available():
