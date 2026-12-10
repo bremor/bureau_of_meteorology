@@ -456,6 +456,12 @@ def test_warning_mapper_preserves_warnings_and_handles_empty_list():
         ("STW", "Final", [], "severe_thunderstorm_warning", "final"),
         ("WSW", "Cancellation", [], "severe_weather_warning", "cancelled"),
         ("SWW", "Update", ["CAN"], "severe_weather_warning", "cancelled"),
+        ("WFL", "Update", ["BLWMIN"], "flood_warning", "update"),
+        ("WHW", "Alert", ["CAN", "SEV"], "heatwave_warning", "cancelled"),
+        ("WMS", "Update", ["STR", "CAN", "GALE"], "marine_wind_warning", "cancelled"),
+        ("WOW", "Alert", ["SECURITE"], "ocean_wind_warning", "alert"),
+        ("WFW", "Alert", ["EXT"], "fire_weather_warning", "alert"),
+        ("WSG", "Cancel", ["CAN"], "sheep_graziers_warning", "cancelled"),
         ("OTHER", "Update", [], "OTHER", "update"),
     ],
 )
@@ -480,6 +486,8 @@ def test_warning_mapper_normalizes_known_fields_and_preserves_originals(
     assert warning["expiry_time"] == source["expires_datetime_utc"]
     assert warning["title"] == "Warning"
     assert source["type"] == warning_type
+    assert warning["severity_code"] == severity
+    assert warning["issue_type"] == issue_type
 
 
 @pytest.mark.parametrize("empty", [True, False])
@@ -524,7 +532,7 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
                 "expiry_time": None,
                 "phase": "cancelled",
             },
-            {**flood, "phase": "update"},
+            {**flood, "type": "flood_warning", "phase": "update"},
             unknown,
         ]
     assert result == {

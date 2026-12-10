@@ -667,6 +667,40 @@ async def test_warning_duplicate_ids_throttle_invalid_list_and_clear(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_observed_warning_types_preserve_list_membership():
+    client = FakeApiClient()
+    warnings = [
+        {"id": "synthetic-1", "type": "WFL", "issue_type": "Update"},
+        {"id": "synthetic-2", "type": "WHW", "severity_code": ["CAN", "SEV"]},
+        {"id": "synthetic-3", "type": "WMS", "severity_code": ["STR", "CAN"]},
+        {"id": "synthetic-4", "type": "WOW", "area_state_code": None},
+        {"id": "synthetic-5", "type": "WFW"},
+        {"id": "synthetic-6", "type": "WSG", "issue_type": "Cancel"},
+        {"id": "synthetic-7", "type": "WST"},
+        {"id": "synthetic-8", "type": "UNKNOWN"},
+    ]
+    client.warnings = AsyncMock(return_value={"warnings": warnings})
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    state = await collector.async_update()
+
+    assert state["warnings"] == len(warnings)
+    assert collector.warnings_update_success is True
+    assert collector.last_update_success is True
+    assert collector.warnings_data["data"] == [
+        {**warnings[0], "type": "flood_warning", "phase": "update"},
+        {**warnings[1], "type": "heatwave_warning", "phase": "cancelled"},
+        {**warnings[2], "type": "marine_wind_warning", "phase": "cancelled"},
+        {**warnings[3], "type": "ocean_wind_warning"},
+        {**warnings[4], "type": "fire_weather_warning"},
+        {**warnings[5], "type": "sheep_graziers_warning", "phase": "cancelled"},
+        {**warnings[6], "type": "severe_thunderstorm_warning"},
+        warnings[7],
+    ]
+    client.warnings.assert_awaited_once_with(130.84, -12.46)
+
+
+@pytest.mark.asyncio
 async def test_null_optional_weather_fields_do_not_invalidate_core_forecasts():
     client = FakeApiClient()
     daily = await client.daily_forecasts(316, 651, "Australia/Darwin")

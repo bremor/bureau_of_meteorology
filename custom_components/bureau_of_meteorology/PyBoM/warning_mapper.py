@@ -27,6 +27,12 @@ def map_warning_list(
         "STW": "severe_thunderstorm_warning",
         "WSW": "severe_weather_warning",
         "SWW": "severe_weather_warning",
+        "WFL": "flood_warning",
+        "WHW": "heatwave_warning",
+        "WMS": "marine_wind_warning",
+        "WOW": "ocean_wind_warning",
+        "WFW": "fire_weather_warning",
+        "WSG": "sheep_graziers_warning",
     }
     warnings = []
     for item in warnings_payload["warnings"]:
