@@ -149,6 +149,33 @@ class WeatherWiringTests(unittest.TestCase):
             self.weather.extra_state_attributes, {"condition_source": "hourly"}
         )
 
+    def test_legacy_and_v2_icon_descriptors_flow_through_weather_condition(self):
+        cases = (
+            (("hazy", "haze", "dusty", "dust"), "fog", "mdi:weather-hazy"),
+            (("light_shower", "light_showers"), "rainy", "mdi:weather-light-showers"),
+            (("shower", "showers"), "rainy", "mdi:weather-rainy"),
+            (("storm", "storms"), "lightning-rainy", "mdi:weather-lightning-rainy"),
+            (
+                ("partly-cloudy-day", "partly_cloudy"),
+                "partlycloudy",
+                "mdi:weather-partly-cloudy",
+            ),
+            (
+                ("partly-cloudy-night",),
+                "partlycloudy",
+                "mdi:weather-night-partly-cloudy",
+            ),
+            (("frost",), "snowy", "mdi:snowflake-melt"),
+            (("snow",), "snowy", "mdi:weather-snowy"),
+        )
+        row = self.weather.collector.hourly_forecasts_data["data"][0]
+        for descriptors, condition, icon in cases:
+            for descriptor in descriptors:
+                with self.subTest(descriptor=descriptor):
+                    row["icon_descriptor"] = descriptor
+                    self.assertEqual(self.weather.condition, condition)
+                    self.assertEqual(self.weather.icon, icon)
+
 
 if __name__ == "__main__":
     unittest.main()
