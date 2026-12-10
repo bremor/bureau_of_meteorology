@@ -5,24 +5,17 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-import math
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 import aiohttp
 
-from .api_client import (
-    BoMApiError,
-    NewApiClient,
-    NewApiPayloadMapper,
-    _parse_utc_timestamp,
-)
+from .api_client import BoMApiError, NewApiClient, NewApiPayloadMapper
+from .observation_stations import eligible_observations, normalize_station_id
 from .payload_validation import (
-    mapping_or_none,
     valid_daily,
     valid_hourly,
-    valid_numbers,
     valid_optional_daily,
     valid_three_hourly,
 )
@@ -33,52 +26,6 @@ _LOGGER = logging.getLogger(__name__)
 MAX_RETRIES = 3
 RETRY_DELAY_BASE = 2
 MIN_UPDATE_INTERVAL = 5 * 60
-MAX_OBSERVATION_AGE = 30 * 60
-
-
-def _valid_observations(payload: Any) -> bool:
-    if not isinstance(payload, dict) or not isinstance(payload.get("obs"), dict):
-        return False
-    observation = payload["obs"]
-    station = payload.get("stn")
-    return (
-        all(mapping_or_none(observation.get(key)) for key in ("wind", "temp", "precip"))
-        and valid_numbers(
-            observation.get("temp") or {},
-            (
-                "dry_bulb_1min_cel",
-                "apparent_1min_cel",
-                "dry_bulb_max_cel",
-                "dry_bulb_min_cel",
-            ),
-        )
-        and mapping_or_none(station)
-        and (station is None or mapping_or_none(station.get("identity")))
-    )
-
-
-def _eligible_observations(payload: Any) -> bool:
-    if not _valid_observations(payload):
-        return False
-    observation = payload["obs"]
-    temperature = (observation.get("temp") or {}).get("dry_bulb_1min_cel")
-    timestamp = _parse_utc_timestamp(observation.get("datetime_utc"))
-    return (
-        isinstance(temperature, (int, float))
-        and not isinstance(temperature, bool)
-        and math.isfinite(temperature)
-        and timestamp is not None
-        and 0 <= time.time() - timestamp.timestamp() <= MAX_OBSERVATION_AGE
-    )
-
-
-def _station_id(value: Any) -> str | None:
-    if isinstance(value, bool) or not isinstance(value, (str, int)):
-        return None
-    station_id = str(value).strip()
-    if not station_id.isascii() or not station_id.isdigit():
-        return None
-    return station_id.lstrip("0") or "0"
 
 
 class NewApiCollector:
@@ -207,7 +154,7 @@ class NewApiCollector:
                 raise
             _LOGGER.debug("BoM observations for station %s returned 404", station_id)
         else:
-            if _eligible_observations(observation):
+            if eligible_observations(observation, now=time.time()):
                 return {"observation": observation, "station": nearest}
             _LOGGER.debug(
                 "BoM observations for station %s are unusable or stale", station_id
@@ -215,11 +162,11 @@ class NewApiCollector:
 
         candidates: dict[str, dict[str, Any]] = {}
         if isinstance(nearby, list):
-            nearest_id = _station_id(station_id)
+            nearest_id = normalize_station_id(station_id)
             for candidate in nearby:
                 if not isinstance(candidate, dict):
                     continue
-                candidate_id = _station_id(candidate.get("id"))
+                candidate_id = normalize_station_id(candidate.get("id"))
                 if candidate_id is not None and candidate_id != nearest_id:
                     candidates.setdefault(candidate_id, candidate)
         if not candidates:
@@ -236,11 +183,11 @@ class NewApiCollector:
 
         observations = {}
         for row in rows:
-            if not _eligible_observations(row):
+            if not eligible_observations(row, now=time.time()):
                 continue
             station = row.get("stn") or {}
             identity = station.get("identity") or {}
-            candidate_id = _station_id(identity.get("bom_stn_num"))
+            candidate_id = normalize_station_id(identity.get("bom_stn_num"))
             if candidate_id in candidates:
                 observations.setdefault(candidate_id, row)
         for candidate_id, candidate in candidates.items():
@@ -371,7 +318,7 @@ class NewApiCollector:
         hierarchy = place.get("location_hierarchy") or {}
         nearest = hierarchy.get("nearest") or {}
         station_id = nearest.get("id")
-        if _station_id(station_id) is None:
+        if normalize_station_id(station_id) is None:
             self.last_update_success = False
             _LOGGER.error(
                 "BoM place %s has no nearby observation station", self.place_id
