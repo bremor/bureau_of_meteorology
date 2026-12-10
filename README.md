@@ -13,6 +13,8 @@ This Home Assistant custom component uses the [Bureau of Meteorology (BOM)](http
 
 Install via HACS (default store) or install manually by copying the files in a new 'custom_components/bureau_of_meteorology' directory.
 
+[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=bureau_of_meteorology)
+
 ## Configuration
 
 After you have installed the custom component (see above):
@@ -44,4 +46,4 @@ logger:
 
 ## Release Notes
 
-See [Releases](releases)
+See [Releases](https://github.com/bremor/bureau_of_meteorology/releases)
