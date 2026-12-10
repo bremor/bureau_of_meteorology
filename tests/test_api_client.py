@@ -375,6 +375,26 @@ def test_observation_mapper_converts_units_and_uses_station_fallbacks():
     assert result["data"]["rain_since_9am"] == 1.2
 
 
+def test_observation_mapper_uses_selected_station_metadata():
+    result = NewApiPayloadMapper.observations_to_legacy(
+        {
+            "place": {
+                "location_hierarchy": {
+                    "nearest": {"id": "14015", "name": "Nearest", "distance": 100}
+                }
+            }
+        },
+        {"obs": {}},
+        selected_station={"id": "14016", "name": "Nearby", "distance": 120},
+    )
+
+    assert result["data"]["station"] == {
+        "bom_id": "14016",
+        "name": "Nearby",
+        "distance": 120,
+    }
+
+
 @pytest.mark.parametrize("value", [29.8, 29.9, 25.25, -2.45, 0.0, None])
 def test_observation_mapper_preserves_temperature_precision(value):
     temp = dict.fromkeys(
@@ -754,6 +774,126 @@ def test_forecast_mapper_returns_empty_results_when_no_forecasts_are_available()
         "daily_forecasts_data": None,
         "hourly_forecasts_data": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("code", "descriptor", "mdi_icon"),
+    [
+        (1, "sunny", "mdi:weather-sunny"),
+        (2, "clear", "mdi:weather-night"),
+        (4, "cloudy", "mdi:weather-cloudy"),
+        (6, "hazy", "mdi:weather-hazy"),
+        (8, "light_shower", "mdi:weather-light-showers"),
+        (9, "windy", "mdi:weather-windy"),
+        (10, "fog", "mdi:weather-fog"),
+        (11, "shower", "mdi:weather-rainy"),
+        (12, "rain", "mdi:weather-pouring"),
+        (13, "dusty", "mdi:weather-hazy"),
+        (14, "frost", "mdi:snowflake-melt"),
+        (15, "snow", "mdi:weather-snowy"),
+        (16, "storm", "mdi:weather-lightning-rainy"),
+        (17, "light_shower", "mdi:weather-light-showers"),
+        (999, None, None),
+        (None, None, None),
+    ],
+)
+def test_forecast_mapper_preserves_legacy_icon_descriptors(code, descriptor, mdi_icon):
+    weather = {"atm": {"surf_air": {"weather": {"icon_code": code}}}}
+    daily = {"fcst": {"daily": [{"date_utc": "2026-07-22", **weather}]}}
+    hourly = {"fcst": [{"1hourly": [{"time_utc": "2026-07-22T00:00:00Z"}]}]}
+    three_hourly = {
+        "fcst": [
+            {
+                "3hourly": [
+                    {
+                        "start_time_utc": "2026-07-22T00:00:00Z",
+                        "end_time_utc": "2026-07-22T03:00:00Z",
+                        **weather,
+                    }
+                ]
+            }
+        ]
+    }
+
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        daily, hourly, three_hourly, None, None
+    )
+
+    for key in ("daily_forecasts_data", "hourly_forecasts_data"):
+        row = result[key]["data"][0]
+        assert row["icon_descriptor"] == descriptor
+        assert row["mdi_icon"] == mdi_icon
+
+
+@pytest.mark.parametrize("with_astronomy", [True, False])
+def test_forecast_mapper_partly_cloudy_day_night_compatibility(with_astronomy):
+    weather = {"atm": {"surf_air": {"weather": {"icon_code": 3}}}}
+    daily = {"fcst": {"daily": [{"date_utc": "2026-07-22", **weather}]}}
+    hourly = {
+        "meta": {"local_timezone": "Australia/Darwin"},
+        "fcst": [
+            {
+                "1hourly": [
+                    {"time_utc": stamp}
+                    for stamp in (
+                        "2026-07-21T20:00:00Z",
+                        "2026-07-21T21:00:00Z",
+                        "2026-07-22T07:00:00Z",
+                        "2026-07-22T08:00:00Z",
+                    )
+                ]
+            }
+        ],
+    }
+    three_hourly = {
+        "fcst": [
+            {
+                "3hourly": [
+                    {"start_time_utc": start, "end_time_utc": end, **weather}
+                    for start, end in (
+                        ("2026-07-21T19:00:00Z", "2026-07-21T22:00:00Z"),
+                        ("2026-07-22T06:00:00Z", "2026-07-22T09:00:00Z"),
+                    )
+                ]
+            }
+        ]
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "astro": {
+                        "sunrise_utc": "2026-07-21T21:00:00Z",
+                        "sunset_utc": "2026-07-22T08:00:00Z",
+                    },
+                }
+            ]
+        }
+    }
+
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        daily, hourly, three_hourly, astronomy if with_astronomy else None, None
+    )
+
+    day = result["daily_forecasts_data"]["data"][0]
+    assert day["icon_descriptor"] == "partly-cloudy-day"
+    assert day["mdi_icon"] == "mdi:weather-partly-cloudy"
+    rows = result["hourly_forecasts_data"]["data"]
+    expected_nights = [True, False, False, True] if with_astronomy else [None] * 4
+    expected_descriptors = {
+        True: "partly-cloudy-night",
+        False: "partly-cloudy-day",
+        None: "partly_cloudy",
+    }
+    assert [row["is_night"] for row in rows] == expected_nights
+    assert [row["icon_descriptor"] for row in rows] == [
+        expected_descriptors[night] for night in expected_nights
+    ]
+    assert [row["mdi_icon"] for row in rows] == [
+        "mdi:weather-night-partly-cloudy" if night else "mdi:weather-partly-cloudy"
+        for night in expected_nights
+    ]
 
 
 def test_forecast_mapper_preserves_first_day_labels_and_precis_text_precedence():

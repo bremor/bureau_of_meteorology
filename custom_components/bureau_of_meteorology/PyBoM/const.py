@@ -1,5 +1,24 @@
 """Constants for PyBoM."""
 
+# Translate numeric BOM icons to legacy public icon descriptors.
+ICON_CODE_MAP: dict[int, str] = {
+    1: "sunny",
+    2: "clear",
+    3: "partly_cloudy",
+    4: "cloudy",
+    6: "hazy",
+    8: "light_shower",
+    9: "windy",
+    10: "fog",
+    11: "shower",
+    12: "rain",
+    13: "dusty",
+    14: "frost",
+    15: "snow",
+    16: "storm",
+    17: "light_shower",
+}
+
 MAP_MDI_ICON = {
     "clear": "mdi:weather-night",
     "cloudy": "mdi:weather-cloudy",
@@ -16,6 +35,8 @@ MAP_MDI_ICON = {
     "light_shower": "mdi:weather-light-showers",
     "light_showers": "mdi:weather-light-showers",
     "mostly_sunny": "mdi:weather-sunny",
+    "partly-cloudy-day": "mdi:weather-partly-cloudy",
+    "partly-cloudy-night": "mdi:weather-night-partly-cloudy",
     "partly_cloudy": "mdi:weather-partly-cloudy",
     "rain": "mdi:weather-pouring",
     "shower": "mdi:weather-rainy",

@@ -21,9 +21,8 @@ is ready to replace v1.
    ```
 
 3. In the upstream repository's **Actions** tab, run **Prepare Release** from
-   `main`. For v1, select `main` and enter the version without `v`, for example
-   `1.5.1`. For v2, select `v2` and leave the version blank: the workflow uses
-   the current v2 Release Drafter draft's version.
+   `main` and select the release branch (`main` for v1 or `v2` for v2). The
+   workflow uses that branch's current Release Drafter draft version.
 4. Review and merge the generated `release/v<version>` PR into the selected
    branch. The manifest version must match the intended tag exactly.
 

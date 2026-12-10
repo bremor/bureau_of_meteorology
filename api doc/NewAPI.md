@@ -284,6 +284,14 @@ Latest observations:
 
 - GET /observations/latest/{station_id}/atm/surf_air?include_qc_results=false
 
+The collector tries the place's nearest station first. If it returns HTTP 404
+or an unusable observation, the collector checks nearby stations through the
+latest-list endpoint, choosing the first eligible station in place-response
+order. Eligible observations have a finite numeric dry-bulb temperature and
+an offset-aware timestamp no more than 30 minutes old and not in the future.
+The nearest station is retried at each refresh. If no eligible station is
+available, cached observations are retained but the refresh is marked failed.
+
 Darwin station example used for sample:
 
 - station_id: 14015 (Darwin Airport)

@@ -2,6 +2,8 @@
 
 ## Development and checks
 
+- Use Conventional Commits for commit messages, such as `feat: add forecasts`,
+  `fix: handle missing data`, or `chore: update release tooling`.
 - The locked development environment uses Python 3.11 and Home Assistant
   2023.9.0; `uv sync --locked --group dev` installs it. `./scripts/setup`
   bootstraps `uv` if needed and syncs dependencies.
