@@ -18,6 +18,7 @@ from .warning_mapper import map_warning_list
 
 API_BASE = "https://api.bom.gov.au/apikey/v1"
 PLACE_AUTOCOMPLETE_URL = f"{API_BASE}/locations/places/autocomplete"
+PLACE_SEARCH_URL = f"{API_BASE}/locations/places/search"
 PLACE_DETAILS_URL = f"{API_BASE}/locations/places/details/place"
 PLACE_AUTOCOMPLETE_FILTER = (
     "nearby_type:bom_stn,elevation:300,capability:SENSOR_TEMPERATURE_DB,"
@@ -143,6 +144,18 @@ class NewApiClient:
             headers={
                 "Origin": "https://www.bom.gov.au",
                 "Referer": "https://www.bom.gov.au/",
+            },
+        )
+
+    async def search_coordinates(self, latitude: float, longitude: float):
+        """Resolve coordinates using BoM's location search."""
+        return await self._get_json(
+            PLACE_SEARCH_URL,
+            params={
+                "coordinate": f'"{longitude:.3f},{latitude:.3f}"',
+                "filter": "type:place,nearby_type:bom_stn",
+                "radius": "100000",
+                "website-sort": "true",
             },
         )
 
