@@ -482,6 +482,60 @@ def test_warning_mapper_normalizes_known_fields_and_preserves_originals(
     assert source["type"] == warning_type
 
 
+@pytest.mark.parametrize("empty", [True, False])
+def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, empty):
+    timestamp = "2026-01-01T00:00:00Z"
+    monkeypatch.setattr(
+        NewApiPayloadMapper, "_timestamp", staticmethod(lambda: timestamp)
+    )
+    storm = {
+        "id": "synthetic-1",
+        "type": "WST",
+        "issue_datetime_utc": "2026-01-01T00:00:00Z",
+        "expires_datetime_utc": None,
+        "issue_type": "Update",
+        "severity_code": ["STD", "CAN"],
+        "custom": {"value": [1, 2]},
+    }
+    flood = {
+        "id": "synthetic-2",
+        "type": "WFL",
+        "title": "Final synthetic flood warning",
+        "issue_type": "Update",
+        "severity_code": ["BLWMIN"],
+        "area_state_code": None,
+    }
+    unknown = {"id": "synthetic-3", "type": "UNKNOWN", "phase": "source"}
+    payload = {
+        "warnings": [] if empty else [storm, flood, unknown],
+        "meta": {"ignored": True},
+    }
+    original = deepcopy(payload)
+
+    result = NewApiPayloadMapper.warnings_to_legacy(payload)
+
+    expected = []
+    if not empty:
+        expected = [
+            {
+                **storm,
+                "type": "severe_thunderstorm_warning",
+                "issue_time": storm["issue_datetime_utc"],
+                "expiry_time": None,
+                "phase": "cancelled",
+            },
+            {**flood, "phase": "update"},
+            unknown,
+        ]
+    assert result == {
+        "metadata": {"response_timestamp": timestamp},
+        "data": expected,
+    }
+    assert payload == original
+    if not empty:
+        assert result["data"][0] is not storm
+
+
 def test_forecast_mapper_combines_grid_astro_and_text_payloads():
     result = NewApiPayloadMapper.forecasts_to_legacy(
         {

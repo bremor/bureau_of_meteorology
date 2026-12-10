@@ -19,6 +19,7 @@ from .api_client import (
     NewApiPayloadMapper,
     _parse_utc_timestamp,
 )
+from .warning_mapper import valid_warning_list
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -154,19 +155,6 @@ def _valid_hourly(payload: Any) -> bool:
         and _parse_utc_timestamp(item.get("time_utc")) is not None
         and _valid_air_fields(item)
         for item in rows
-    )
-
-
-def _valid_warnings(payload: Any) -> bool:
-    return (
-        isinstance(payload, dict)
-        and isinstance(payload.get("warnings"), list)
-        and all(
-            isinstance(item, dict)
-            and isinstance(item.get("id"), str)
-            and bool(item["id"].strip())
-            for item in payload["warnings"]
-        )
     )
 
 
@@ -462,7 +450,7 @@ class NewApiCollector:
             self._fetch(
                 "warnings",
                 lambda: self.client.warnings(self.longitude, self.latitude),
-                _valid_warnings,
+                valid_warning_list,
             ),
             self._request_forecasts(place),
         )
