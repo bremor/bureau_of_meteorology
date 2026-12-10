@@ -12,7 +12,11 @@ from typing import Any
 import aiohttp
 
 from .api_client import BoMApiError, NewApiClient, NewApiPayloadMapper
-from .observation_stations import eligible_observations, normalize_station_id
+from .observation_stations import (
+    eligible_observations,
+    normalize_station_id,
+    observation_stations,
+)
 from .payload_validation import (
     valid_daily,
     valid_hourly,
@@ -37,11 +41,14 @@ class NewApiCollector:
         place_id: str,
         latitude: float,
         longitude: float,
+        *,
+        station_id: str = "auto",
     ) -> None:
         self.client = client
         self.place_id = place_id
         self.latitude = latitude
         self.longitude = longitude
+        self.station_id = station_id
         self.place_details: dict[str, Any] | None = None
         self.locations_data: dict[str, Any] | None = None
         self.observations_data: dict[str, Any] = {
@@ -144,9 +151,9 @@ class NewApiCollector:
         return area_codes, precis_code
 
     async def _request_observations(
-        self, nearest: dict[str, Any], nearby: Any
+        self, primary: dict[str, Any], nearby: Any
     ) -> dict[str, Any]:
-        station_id = str(nearest["id"])
+        station_id = str(primary["id"])
         try:
             observation = await self.client.latest_observations(station_id)
         except BoMApiError as err:
@@ -155,19 +162,19 @@ class NewApiCollector:
             _LOGGER.debug("BoM observations for station %s returned 404", station_id)
         else:
             if eligible_observations(observation, now=time.time()):
-                return {"observation": observation, "station": nearest}
+                return {"observation": observation, "station": primary}
             _LOGGER.debug(
                 "BoM observations for station %s are unusable or stale", station_id
             )
 
         candidates: dict[str, dict[str, Any]] = {}
         if isinstance(nearby, list):
-            nearest_id = normalize_station_id(station_id)
+            primary_id = normalize_station_id(station_id)
             for candidate in nearby:
                 if not isinstance(candidate, dict):
                     continue
                 candidate_id = normalize_station_id(candidate.get("id"))
-                if candidate_id is not None and candidate_id != nearest_id:
+                if candidate_id is not None and candidate_id != primary_id:
                     candidates.setdefault(candidate_id, candidate)
         if not candidates:
             _LOGGER.error("BoM place %s has no alternative stations", self.place_id)
@@ -317,7 +324,17 @@ class NewApiCollector:
         place = self.place_details.get("place", {})
         hierarchy = place.get("location_hierarchy") or {}
         nearest = hierarchy.get("nearest") or {}
-        station_id = nearest.get("id")
+        primary = nearest
+        nearby = hierarchy.get("nearby")
+        preferred_id = normalize_station_id(self.station_id)
+        if preferred_id is not None:
+            candidates = observation_stations(place)
+            # A saved station may be absent from a later place response. Keep
+            # trying it, with the current nearest-first candidates as fallback.
+            primary = candidates.get(preferred_id, {"id": str(self.station_id).strip()})
+            nearby = list(candidates.values())
+
+        station_id = primary.get("id")
         if normalize_station_id(station_id) is None:
             self.last_update_success = False
             _LOGGER.error(
@@ -328,7 +345,7 @@ class NewApiCollector:
         observations_result, warnings_result, forecasts_result = await asyncio.gather(
             self._fetch(
                 f"observations_{station_id}",
-                lambda: self._request_observations(nearest, hierarchy.get("nearby")),
+                lambda: self._request_observations(primary, nearby),
                 lambda data: (
                     isinstance(data, dict)
                     and isinstance(data.get("observation"), dict)

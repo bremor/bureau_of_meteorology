@@ -345,6 +345,157 @@ async def test_nearest_404_selects_closest_available_station_and_recovers():
         ]
 
 
+async def _preferred_station_client():
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    hierarchy = details["place"]["location_hierarchy"]
+    hierarchy["nearby"] = [
+        {"id": "014015", "name": "Duplicate nearest", "distance": 100},
+        {"id": "014016", "name": "Preferred", "distance": 120},
+        {"id": "14016", "name": "Duplicate preferred", "distance": 120},
+        {"id": "14017", "name": "Alternative", "distance": 140},
+    ]
+    client.place_details = AsyncMock(return_value=details)
+    nearest = await client.latest_observations("14015")
+    preferred = copy.deepcopy(nearest)
+    preferred["stn"]["identity"] = {"bom_stn_num": 14016, "bom_stn_name": "Preferred"}
+    preferred["obs"]["temp"]["dry_bulb_1min_cel"] = 19.0
+    alternative = copy.deepcopy(nearest)
+    alternative["stn"]["identity"] = {"bom_stn_num": 14017}
+    client.latest_observations = AsyncMock(return_value=preferred)
+    client.latest_observations_list = AsyncMock(
+        return_value={"obs_list": [alternative, nearest]}
+    )
+    return client, preferred
+
+
+@pytest.mark.asyncio
+async def test_preferred_station_is_used_without_extra_requests():
+    client, _ = await _preferred_station_client()
+    client.warnings = AsyncMock(wraps=client.warnings)
+    for method in (
+        "daily_forecasts",
+        "hourly_forecasts",
+        "three_hourly_forecasts",
+        "astronomical_forecasts",
+        "forecast_texts",
+    ):
+        setattr(client, method, AsyncMock(wraps=getattr(client, method)))
+    collector = NewApiCollector(client, "p1", -12.40, 130.90, station_id="14016")
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.station_id == "14016"
+    assert collector.observations_data["data"]["temp"] == 19.0
+    assert collector.observations_data["data"]["station"] == {
+        "bom_id": "14016",
+        "name": "Preferred",
+        "distance": 120,
+    }
+    client.latest_observations.assert_awaited_once_with("014016")
+    client.latest_observations_list.assert_not_awaited()
+    client.warnings.assert_awaited_once_with(130.90, -12.40)
+    client.astronomical_forecasts.assert_awaited_once_with(130.90, -12.40)
+    for method in ("daily_forecasts", "hourly_forecasts", "three_hourly_forecasts"):
+        getattr(client, method).assert_awaited_once_with(316, 651, "Australia/Darwin")
+    client.forecast_texts.assert_awaited_once_with(
+        ["NT_ME001", "NT_PT001"], "Australia/Darwin"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["404", "stale", "invalid"])
+async def test_preferred_station_falls_back_and_recovers(failure):
+    client, preferred = await _preferred_station_client()
+    unavailable = copy.deepcopy(preferred)
+    if failure == "404":
+        unavailable = BoMApiError(404, "observations")
+    elif failure == "stale":
+        unavailable["obs"]["datetime_utc"] = (
+            datetime.now(UTC) - timedelta(minutes=31)
+        ).isoformat()
+    else:
+        unavailable["obs"]["temp"]["dry_bulb_1min_cel"] = None
+    client.latest_observations.side_effect = [unavailable, preferred]
+    collector = NewApiCollector(client, "p1", -12.46, 130.84, station_id="14016")
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.station_id == "14016"
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14015"
+    client.latest_observations_list.assert_awaited_once_with(["14015", "14017"])
+
+    collector._last_update = 0
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.station_id == "14016"
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14016"
+    assert client.latest_observations.await_args_list == [call("014016")] * 2
+    assert client.latest_observations_list.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_saved_preferred_station_missing_from_place_can_recover():
+    client, preferred = await _preferred_station_client()
+    hierarchy = client.place_details.return_value["place"]["location_hierarchy"]
+    hierarchy["nearby"] = [{"id": "14017"}]
+    client.latest_observations.side_effect = [
+        BoMApiError(404, "observations"),
+        preferred,
+    ]
+    collector = NewApiCollector(client, "p1", -12.46, 130.84, station_id="14016")
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14015"
+    client.latest_observations_list.assert_awaited_once_with(["14015", "14017"])
+
+    collector._last_update = 0
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.station_id == "14016"
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14016"
+    assert client.latest_observations.await_args_list == [call("14016")] * 2
+
+
+@pytest.mark.asyncio
+async def test_preferred_station_works_without_nearest_station():
+    client, _ = await _preferred_station_client()
+    hierarchy = client.place_details.return_value["place"]["location_hierarchy"]
+    hierarchy.pop("nearest")
+    collector = NewApiCollector(client, "p1", -12.46, 130.84, station_id="14016")
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["station"]["bom_id"] == "14016"
+    client.latest_observations.assert_awaited_once_with("014016")
+    client.latest_observations_list.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_preferred_station_failure_preserves_cache():
+    client, _ = await _preferred_station_client()
+    collector = NewApiCollector(client, "p1", -12.46, 130.84, station_id="14016")
+    await collector.async_update()
+    previous = copy.deepcopy(collector.observations_data)
+    client.latest_observations.side_effect = BoMApiError(404, "observations")
+    client.latest_observations_list.return_value = {"obs_list": []}
+    collector._last_update = 0
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector.station_id == "14016"
+    assert collector.observations_data == previous
+    client.latest_observations_list.assert_awaited_once_with(["14015", "14017"])
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("age", "temperature", "eligible"),
@@ -503,7 +654,10 @@ async def test_failed_batch_preserves_cached_fallback_station(monkeypatch, caplo
 @pytest.mark.parametrize(
     "error", [aiohttp.ClientConnectionError("offline"), BoMApiError(503, "api")]
 )
-async def test_transport_failure_does_not_try_another_station(error, monkeypatch):
+@pytest.mark.parametrize("station_id", ["auto", "14016"])
+async def test_transport_failure_does_not_try_another_station(
+    error, monkeypatch, station_id
+):
     client = FakeApiClient()
     details = await client.place_details("p1")
     details["place"]["location_hierarchy"]["nearby"] = [{"id": "14016"}]
@@ -514,12 +668,14 @@ async def test_transport_failure_does_not_try_another_station(error, monkeypatch
         "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
         AsyncMock(),
     )
-    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84, station_id=station_id)
 
     await collector.async_update()
 
     assert collector.last_update_success is False
     client.latest_observations_list.assert_not_awaited()
+    requested_id = "14015" if station_id == "auto" else station_id
+    assert client.latest_observations.await_args_list == [call(requested_id)] * 3
 
 
 @pytest.mark.asyncio
