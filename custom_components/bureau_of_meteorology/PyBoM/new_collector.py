@@ -565,7 +565,7 @@ class NewApiCollector:
         if hourly_forecasts is not None:
             self.hourly_forecasts_data = hourly_forecasts
 
-        if selected_observation is not None:
+        if selected_observation is not None and observations_ok:
             self.observations_data = NewApiPayloadMapper.observations_to_legacy(
                 self.place_details,
                 selected_observation["observation"],

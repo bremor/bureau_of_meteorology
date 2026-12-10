@@ -53,6 +53,8 @@ MAP_CONDITION: Final = {
     "light_shower": "rainy",
     "light_showers": "rainy",
     "mostly_sunny": "sunny",
+    "partly-cloudy-day": "partlycloudy",
+    "partly-cloudy-night": "partlycloudy",
     "partly_cloudy": "partlycloudy",
     "rain": "rainy",
     "shower": "rainy",
