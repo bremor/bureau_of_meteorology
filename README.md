@@ -44,4 +44,4 @@ logger:
 
 ## Release Notes
 
-See [Releases](releases)
+See [Releases](https://github.com/bremor/bureau_of_meteorology/releases)
