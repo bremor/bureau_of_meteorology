@@ -2,6 +2,10 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -10,6 +14,7 @@ if str(ROOT) not in sys.path:
 from custom_components.bureau_of_meteorology.PyBoM.places import (
     candidate_label,
     find_unambiguous_nearby_place,
+    search_places,
 )
 
 
@@ -49,3 +54,37 @@ def test_legacy_location_does_not_match_a_distant_candidate():
 
 def test_candidate_label_includes_state_when_available():
     assert candidate_label(candidate("p1", "Darwin", -12.46, 130.84)) == "Darwin, NT"
+
+
+@pytest.mark.asyncio
+async def test_place_search_filters_invalid_candidates_and_preserves_order():
+    first = candidate("p1", "Darwin", -12.46, 130.84)
+    second = candidate("p2", "Palmerston", -12.49, 130.98)
+    client = SimpleNamespace(
+        autocomplete_places=AsyncMock(
+            return_value={
+                "candidates": [
+                    None,
+                    candidate("", "Missing ID", -12.46, 130.84),
+                    first,
+                    candidate("p3", "", -12.46, 130.84),
+                    candidate("p4", "Invalid latitude", 91, 130.84),
+                    candidate("p5", "Invalid longitude", -12.46, 181),
+                    candidate("p6", "Nonfinite", float("nan"), 130.84),
+                    {"id": "p7", "name": "Missing coordinates"},
+                    second,
+                ]
+            }
+        )
+    )
+
+    assert await search_places(client, "  Darwin  ") == [first, second]
+    client.autocomplete_places.assert_awaited_once_with("Darwin")
+
+
+@pytest.mark.asyncio
+async def test_blank_place_search_does_not_call_api():
+    client = SimpleNamespace(autocomplete_places=AsyncMock())
+
+    assert await search_places(client, "   ") == []
+    client.autocomplete_places.assert_not_awaited()

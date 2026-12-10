@@ -154,6 +154,45 @@ async def test_setup_entry_forwards_platforms_when_location_data_loaded(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("use_saved_location_options", [False, True])
+async def test_setup_uses_saved_location_as_a_complete_selection(
+    setup_env, monkeypatch, use_saved_location_options
+):
+    hass, entry = setup_env
+    original_data = entry.data.copy()
+    entry.options = {"weather_name": "Updated weather name"}
+    expected = ("melbourne", -37.81, 144.96)
+    if use_saved_location_options:
+        entry.options.update(
+            {
+                CONF_PLACE_ID: "adelaide",
+                CONF_PLACE_NAME: "Adelaide",
+                CONF_LATITUDE: -34.9,
+                CONF_LONGITUDE: 138.6,
+            }
+        )
+        expected = ("adelaide", -34.9, 138.6)
+    original_options = entry.options.copy()
+    search = AsyncMock()
+    monkeypatch.setattr(integration, "search_places", search)
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Melbourne"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+
+    assert await integration.async_setup_entry(hass, entry) is True
+
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    assert (collector.place_id, collector.latitude, collector.longitude) == expected
+    search.assert_not_awaited()
+    hass.config_entries.async_update_entry.assert_not_called()
+    hass.config_entries.async_forward_entry_setups.assert_awaited_once()
+    assert entry.data == original_data
+    assert entry.options == original_options
+
+
+@pytest.mark.asyncio
 async def test_setup_migrates_an_unambiguous_saved_location(setup_env, monkeypatch):
     hass, entry = setup_env
     entry.data.pop(CONF_PLACE_ID)

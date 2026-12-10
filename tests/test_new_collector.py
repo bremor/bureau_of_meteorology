@@ -5,7 +5,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import aiohttp
 import pytest
@@ -244,6 +244,44 @@ async def test_new_collector_loads_and_maps_all_active_data():
 
 
 @pytest.mark.asyncio
+async def test_automatic_station_and_location_requests_remain_independent():
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"]["nearby"] = [
+        {"id": "14016", "name": "Alternative", "distance": 1000}
+    ]
+    client.place_details = AsyncMock(return_value=details)
+    for method in (
+        "latest_observations",
+        "daily_forecasts",
+        "hourly_forecasts",
+        "three_hourly_forecasts",
+        "astronomical_forecasts",
+        "forecast_texts",
+        "warnings",
+    ):
+        setattr(client, method, AsyncMock(wraps=getattr(client, method)))
+    client.latest_observations_list = AsyncMock()
+    # Entry coordinates deliberately differ from the canonical place coordinates.
+    collector = NewApiCollector(client, "p1", -12.40, 130.90)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.warnings_update_success is True
+    client.place_details.assert_awaited_once_with("p1")
+    client.latest_observations.assert_awaited_once_with("14015")
+    client.latest_observations_list.assert_not_awaited()
+    for method in ("daily_forecasts", "hourly_forecasts", "three_hourly_forecasts"):
+        getattr(client, method).assert_awaited_once_with(316, 651, "Australia/Darwin")
+    client.forecast_texts.assert_awaited_once_with(
+        ["NT_ME001", "NT_PT001"], "Australia/Darwin"
+    )
+    client.warnings.assert_awaited_once_with(130.90, -12.40)
+    client.astronomical_forecasts.assert_awaited_once_with(130.90, -12.40)
+
+
+@pytest.mark.asyncio
 async def test_nearest_404_selects_closest_available_station_and_recovers():
     client = FakeApiClient()
     details = await client.place_details("p1")
@@ -268,7 +306,10 @@ async def test_nearest_404_selects_closest_available_station_and_recovers():
     client.latest_observations_list = AsyncMock(
         return_value={"obs_list": [second, first]}
     )
-    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    client.warnings = AsyncMock(wraps=client.warnings)
+    client.daily_forecasts = AsyncMock(wraps=client.daily_forecasts)
+    client.hourly_forecasts = AsyncMock(wraps=client.hourly_forecasts)
+    collector = NewApiCollector(client, "p1", -12.40, 130.90)
 
     await collector.async_update()
 
@@ -293,6 +334,15 @@ async def test_nearest_404_selects_closest_available_station_and_recovers():
     assert client.latest_observations.await_count == 2
     client.latest_observations.assert_awaited_with("23034")
     assert client.latest_observations_list.await_count == 1
+    assert client.warnings.await_args_list == [
+        call(130.90, -12.40),
+        call(130.90, -12.40),
+    ]
+    for method in (client.daily_forecasts, client.hourly_forecasts):
+        assert method.await_args_list == [
+            call(316, 651, "Australia/Darwin"),
+            call(316, 651, "Australia/Darwin"),
+        ]
 
 
 @pytest.mark.asyncio
