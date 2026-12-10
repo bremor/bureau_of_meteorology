@@ -508,6 +508,8 @@ class NewApiPayloadMapper:
         astro_payload,
         text_payload,
         precis_text_payload=None,
+        *,
+        now=None,
     ):
         """Convert forecast, astro, and text payloads to PyBoM structures."""
         daily_items = (daily_payload or {}).get("fcst", {}).get("daily", [])
@@ -516,7 +518,12 @@ class NewApiPayloadMapper:
         precis_items = (precis_text_payload or {}).get("fcst", {}).get("daily", [])
 
         daily_forecasts_data = cls._daily_forecasts_to_legacy(
-            daily_payload, daily_items, astro_items, text_items, precis_items
+            daily_payload,
+            daily_items,
+            astro_items,
+            text_items,
+            precis_items,
+            now=now,
         )
         hourly_forecasts_data = cls._hourly_forecasts_to_legacy(
             hourly_payload, three_hourly_payload, astro_payload, astro_items
@@ -528,7 +535,14 @@ class NewApiPayloadMapper:
 
     @classmethod
     def _daily_forecasts_to_legacy(
-        cls, daily_payload, daily_items, astro_items, text_items, precis_items
+        cls,
+        daily_payload,
+        daily_items,
+        astro_items,
+        text_items,
+        precis_items,
+        *,
+        now=None,
     ):
         daily_forecasts_data = None
         if daily_items:
@@ -538,7 +552,7 @@ class NewApiPayloadMapper:
             text_by_date = cls._index_text_by_date(text_items)
             precis_by_date = cls._index_text_by_date(precis_items)
             converted_daily = []
-            for index, item in enumerate(daily_items):
+            for item in daily_items:
                 surf_air = (item.get("atm") or {}).get("surf_air") or {}
                 precip = surf_air.get("precip") or {}
                 radiation = surf_air.get("radiation") or {}
@@ -594,12 +608,10 @@ class NewApiPayloadMapper:
                     "now_later_label": None,
                     "now_temp_later": None,
                 }
-                if index == 0:
-                    converted["now_now_label"] = "Max"
-                    converted["now_temp_now"] = converted["temp_max"]
-                    converted["now_later_label"] = "Overnight Min"
-                    converted["now_temp_later"] = converted["temp_min"]
                 converted_daily.append(converted)
+
+            if converted_daily:
+                cls._fill_now_block(converted_daily, astro_by_date, daily_items, now)
 
             metadata = daily_payload.get("meta") or {}
             daily_forecasts_data = {
@@ -610,6 +622,53 @@ class NewApiPayloadMapper:
                 "data": converted_daily,
             }
         return daily_forecasts_data
+
+    @staticmethod
+    def _fill_now_block(converted_daily, astro_by_date, daily_items, now=None):
+        """Fill day 0's now/later pair the way the legacy API did.
+
+        BOM drops today's minimum once the day is under way, and tonight's
+        low falls on tomorrow's date, so the overnight minimum comes from
+        day 1 when it is there. Before sunrise, if BOM still sends day 0's
+        minimum, that is the low still to come and is used instead. After
+        sunset the pair moves on to tonight's low and tomorrow's high.
+
+        ``now`` is for tests; a naive value is taken as UTC.
+        """
+        today = converted_daily[0]
+        tomorrow = converted_daily[1] if len(converted_daily) > 1 else {}
+        if now is None:
+            now = datetime.now(UTC)
+        elif now.tzinfo is None:
+            now = now.replace(tzinfo=UTC)
+        astro = astro_by_date.get(daily_items[0].get("date_utc"), {})
+        sunrise = _parse_utc_timestamp(astro.get("sunrise_utc"))
+        sunset = _parse_utc_timestamp(astro.get("sunset_utc"))
+        before_sunrise = sunrise is not None and now < sunrise
+        after_sunset = sunset is not None and now >= sunset
+
+        if before_sunrise and today["temp_min"] is not None:
+            overnight_min = today["temp_min"]
+        elif tomorrow.get("temp_min") is not None:
+            overnight_min = tomorrow["temp_min"]
+        else:
+            overnight_min = today["temp_min"]
+
+        if after_sunset:
+            today["now_now_label"] = "Overnight Min"
+            today["now_temp_now"] = overnight_min
+            today["now_later_label"] = "Tomorrow's Max"
+            today["now_temp_later"] = tomorrow.get("temp_max")
+        else:
+            today["now_now_label"] = "Max"
+            today["now_temp_now"] = today["temp_max"]
+            today["now_later_label"] = "Overnight Min"
+            today["now_temp_later"] = overnight_min
+
+        # v1 kept today's minimum populated from the overnight value once BOM
+        # dropped it; dashboards and the weather entity's templow rely on it.
+        if today["temp_min"] is None:
+            today["temp_min"] = overnight_min
 
     @classmethod
     def _hourly_forecasts_to_legacy(
