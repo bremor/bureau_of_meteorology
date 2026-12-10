@@ -865,6 +865,9 @@ async def test_warning_duplicate_ids_throttle_invalid_list_and_clear(monkeypatch
     client.warnings = AsyncMock(return_value={"warnings": warnings})
     collector = NewApiCollector(client, "p1", -12.46, 130.84)
     clock = 1000
+    observation = await client.latest_observations("14015")
+    observation["obs"]["datetime_utc"] = datetime.fromtimestamp(clock, UTC).isoformat()
+    client.latest_observations = AsyncMock(return_value=observation)
     monkeypatch.setattr(
         "custom_components.bureau_of_meteorology.PyBoM.new_collector.time",
         SimpleNamespace(monotonic=lambda: clock, time=lambda: clock),
