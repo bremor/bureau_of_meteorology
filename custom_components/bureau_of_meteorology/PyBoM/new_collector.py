@@ -8,7 +8,6 @@ import logging
 import math
 import time
 from collections.abc import Awaitable, Callable
-from datetime import date
 from typing import Any
 
 import aiohttp
@@ -18,6 +17,14 @@ from .api_client import (
     NewApiClient,
     NewApiPayloadMapper,
     _parse_utc_timestamp,
+)
+from .payload_validation import (
+    mapping_or_none,
+    valid_daily,
+    valid_hourly,
+    valid_numbers,
+    valid_optional_daily,
+    valid_three_hourly,
 )
 from .warning_mapper import valid_warning_list
 
@@ -29,30 +36,14 @@ MIN_UPDATE_INTERVAL = 5 * 60
 MAX_OBSERVATION_AGE = 30 * 60
 
 
-def _valid_date(value: Any) -> bool:
-    if _parse_utc_timestamp(value) is not None:
-        return True
-    try:
-        date.fromisoformat(value)
-    except (TypeError, ValueError):
-        return False
-    return True
-
-
-def _mapping_or_none(value: Any) -> bool:
-    return value is None or isinstance(value, dict)
-
-
 def _valid_observations(payload: Any) -> bool:
     if not isinstance(payload, dict) or not isinstance(payload.get("obs"), dict):
         return False
     observation = payload["obs"]
     station = payload.get("stn")
     return (
-        all(
-            _mapping_or_none(observation.get(key)) for key in ("wind", "temp", "precip")
-        )
-        and _valid_numbers(
+        all(mapping_or_none(observation.get(key)) for key in ("wind", "temp", "precip"))
+        and valid_numbers(
             observation.get("temp") or {},
             (
                 "dry_bulb_1min_cel",
@@ -61,8 +52,8 @@ def _valid_observations(payload: Any) -> bool:
                 "dry_bulb_min_cel",
             ),
         )
-        and _mapping_or_none(station)
-        and (station is None or _mapping_or_none(station.get("identity")))
+        and mapping_or_none(station)
+        and (station is None or mapping_or_none(station.get("identity")))
     )
 
 
@@ -88,145 +79,6 @@ def _station_id(value: Any) -> str | None:
     if not station_id.isascii() or not station_id.isdigit():
         return None
     return station_id.lstrip("0") or "0"
-
-
-def _valid_numbers(data: dict[str, Any], keys: tuple[str, ...]) -> bool:
-    return all(
-        (value := data.get(key)) is None
-        or (
-            isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and math.isfinite(value)
-        )
-        for key in keys
-    )
-
-
-def _valid_air_fields(item: dict[str, Any]) -> bool:
-    if not _mapping_or_none(item.get("atm")):
-        return False
-    air = item.get("atm") or {}
-    if not _mapping_or_none(air.get("surf_air")):
-        return False
-    air = air.get("surf_air") or {}
-    if not all(
-        _mapping_or_none(air.get(key))
-        for key in ("weather", "precip", "radiation", "wind")
-    ):
-        return False
-    weather = air.get("weather") or {}
-    icon_code = weather.get("icon_code")
-    return (
-        (icon_code is None or isinstance(icon_code, (str, int)))
-        and _valid_numbers(
-            air, ("temp_max_cel", "temp_min_cel", "temp_cel", "hum_relative_percent")
-        )
-        and _valid_numbers(
-            air.get("precip") or {},
-            (
-                "exceeding_75percentchance_total_mm",
-                "exceeding_25percentchance_total_mm",
-                "exceeding_50percentchance_total_mm",
-                "any_probability_percent",
-                "precip_any_probability_percent",
-            ),
-        )
-        and _valid_numbers(
-            air.get("radiation") or {}, ("uv_clear_sky_max_code", "uv_clear_sky_code")
-        )
-        and _valid_numbers(
-            air.get("wind") or {},
-            ("dirn_10m_deg_t", "speed_10m_avg_mps", "gust_speed_10m_max_mps"),
-        )
-    )
-
-
-def _valid_daily(payload: Any) -> bool:
-    if (
-        not isinstance(payload, dict)
-        or not isinstance(payload.get("fcst"), dict)
-        or not _mapping_or_none(payload.get("meta"))
-    ):
-        return False
-    rows = payload["fcst"].get("daily")
-    return (
-        isinstance(rows, list)
-        and bool(rows)
-        and all(
-            isinstance(item, dict)
-            and _valid_date(item.get("date_utc"))
-            and _valid_air_fields(item)
-            for item in rows
-        )
-    )
-
-
-def _valid_hourly(payload: Any) -> bool:
-    if (
-        not isinstance(payload, dict)
-        or not isinstance(payload.get("fcst"), list)
-        or not _mapping_or_none(payload.get("meta"))
-    ):
-        return False
-    days = payload["fcst"]
-    if not days or not all(
-        isinstance(day, dict) and isinstance(day.get("1hourly", []), list)
-        for day in days
-    ):
-        return False
-    rows = [item for day in days for item in day.get("1hourly", [])]
-    return bool(rows) and all(
-        isinstance(item, dict)
-        and _parse_utc_timestamp(item.get("time_utc")) is not None
-        and _valid_air_fields(item)
-        for item in rows
-    )
-
-
-def _valid_optional_daily(payload: Any) -> bool:
-    if (
-        not isinstance(payload, dict)
-        or not isinstance(payload.get("fcst"), dict)
-        or not _mapping_or_none(payload.get("meta"))
-    ):
-        return False
-    rows = payload["fcst"].get("daily")
-    if not isinstance(rows, list):
-        return False
-    for row in rows:
-        if (
-            not isinstance(row, dict)
-            or not _valid_air_fields(row)
-            or (row.get("date_utc") is not None and not _valid_date(row["date_utc"]))
-        ):
-            return False
-        if not _mapping_or_none(row.get("terr")):
-            return False
-        terrain = row.get("terr") or {}
-        if not _mapping_or_none(row.get("astro")) or not _mapping_or_none(
-            terrain.get("surf_land")
-        ):
-            return False
-    return True
-
-
-def _valid_three_hourly(payload: Any) -> bool:
-    if not isinstance(payload, dict) or not isinstance(payload.get("fcst"), list):
-        return False
-    for day in payload["fcst"]:
-        if not isinstance(day, dict) or not isinstance(day.get("3hourly", []), list):
-            return False
-        if not all(
-            isinstance(row, dict)
-            and _valid_air_fields(row)
-            and all(
-                row.get(key) is None or _parse_utc_timestamp(row[key]) is not None
-                for key in ("start_time_utc", "end_time_utc")
-            )
-            for row in day.get("3hourly", [])
-        ):
-            return False
-    return True
 
 
 class NewApiCollector:
@@ -441,12 +293,12 @@ class NewApiCollector:
             )
 
         validators = {
-            "daily_forecasts": _valid_daily,
-            "hourly_forecasts": _valid_hourly,
-            "three_hourly_forecasts": _valid_three_hourly,
-            "astronomical_forecasts": _valid_optional_daily,
-            "forecast_texts": _valid_optional_daily,
-            "precis_forecast_texts": _valid_optional_daily,
+            "daily_forecasts": valid_daily,
+            "hourly_forecasts": valid_hourly,
+            "three_hourly_forecasts": valid_three_hourly,
+            "astronomical_forecasts": valid_optional_daily,
+            "forecast_texts": valid_optional_daily,
+            "precis_forecast_texts": valid_optional_daily,
         }
         results = await asyncio.gather(
             *(

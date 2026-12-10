@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import math
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .api_client import NewApiClient
+from .api_client import BoMApiError, NewApiClient
+from .payload_validation import valid_daily, valid_hourly
 
 MAX_AUTOMATIC_MATCH_DISTANCE_KM = 10
 MIN_AUTOMATIC_MATCH_GAP_KM = 2
+NAMED_PLACE_FORECAST_DISTANCE_M = 12_000
 
 
 def valid_coordinates(latitude: Any, longitude: Any) -> bool:
@@ -92,6 +95,75 @@ async def resolve_coordinates(
     ):
         raise ValueError("Invalid BoM place details")
     return place, distance, coordinate_info
+
+
+def forecast_location(location: Any) -> dict[str, Any]:
+    """Extract a valid forecast grid and timezone without changing the place."""
+    gridcells = location.get("gridcells") if isinstance(location, dict) else None
+    grid = gridcells.get("forecast") if isinstance(gridcells, dict) else None
+    if not isinstance(grid, dict) or not all(
+        isinstance(grid.get(key), int)
+        and not isinstance(grid[key], bool)
+        and grid[key] >= 0
+        for key in ("x", "y")
+    ):
+        raise ValueError("Invalid BoM forecast grid")
+    timezone = location.get("timezone")
+    if not isinstance(timezone, str) or not timezone.strip():
+        raise ValueError("Invalid BoM timezone")
+    try:
+        ZoneInfo(timezone)
+    except (ValueError, ZoneInfoNotFoundError) as err:
+        raise ValueError("Invalid BoM timezone") from err
+    return {
+        "gridcells": {"forecast": {"x": grid["x"], "y": grid["y"]}},
+        "timezone": timezone,
+    }
+
+
+async def select_forecast_location(
+    client: NewApiClient,
+    place: dict[str, Any],
+    *,
+    distance: float | None = None,
+    coordinate_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Validate the preferred grid and try the other known grid on HTTP 404.
+
+    Intended for configuration only. A temporary failure or malformed response
+    is surfaced rather than silently changing the user's forecast location.
+    """
+    use_coordinate = distance is not None and distance > NAMED_PLACE_FORECAST_DISTANCE_M
+    preferred, alternative = (
+        (coordinate_info, place) if use_coordinate else (place, coordinate_info)
+    )
+    selected = forecast_location(preferred)
+    try:
+        await _validate_forecast_location(client, selected)
+    except BoMApiError as err:
+        if err.status != 404:
+            raise
+        try:
+            fallback = forecast_location(alternative)
+        except ValueError:
+            raise err from None
+        if fallback == selected:
+            raise
+        await _validate_forecast_location(client, fallback)
+        return fallback
+    return selected
+
+
+async def _validate_forecast_location(
+    client: NewApiClient, location: dict[str, Any]
+) -> None:
+    """Require both core forecasts to pass the collector's existing checks."""
+    grid = location["gridcells"]["forecast"]
+    args = (grid["x"], grid["y"], location["timezone"])
+    if not valid_daily(await client.daily_forecasts(*args)):
+        raise ValueError("Invalid BoM daily forecast")
+    if not valid_hourly(await client.hourly_forecasts(*args)):
+        raise ValueError("Invalid BoM hourly forecast")
 
 
 def candidate_label(candidate: dict[str, Any]) -> str:
