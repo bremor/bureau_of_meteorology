@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import aiohttp
 
 from .const import ICON_CODE_MAP, MAP_MDI_ICON
+from .warning_mapper import map_warning_list
 
 API_BASE = "https://api.bom.gov.au/apikey/v1"
 PLACE_AUTOCOMPLETE_URL = f"{API_BASE}/locations/places/autocomplete"
@@ -496,36 +497,7 @@ class NewApiPayloadMapper:
     @classmethod
     def warnings_to_legacy(cls, warnings_payload):
         """Convert coordinate warnings to the legacy warnings structure."""
-        warning_types = {
-            "WST": "severe_thunderstorm_warning",
-            "STW": "severe_thunderstorm_warning",
-            "WSW": "severe_weather_warning",
-            "SWW": "severe_weather_warning",
-        }
-        warnings = []
-        for item in warnings_payload["warnings"]:
-            warning = dict(item)
-            warning_type = warning.get("type")
-            if isinstance(warning_type, str):
-                warning["type"] = warning_types.get(warning_type, warning_type)
-            if "issue_datetime_utc" in warning:
-                warning["issue_time"] = warning["issue_datetime_utc"]
-            if "expires_datetime_utc" in warning:
-                warning["expiry_time"] = warning["expires_datetime_utc"]
-            issue_type = warning.get("issue_type")
-            severity = warning.get("severity_code")
-            if not isinstance(severity, (str, list)):
-                severity = []
-            if isinstance(issue_type, str) or "CAN" in severity:
-                phase = issue_type.casefold() if isinstance(issue_type, str) else ""
-                if phase.startswith("cancel") or "CAN" in severity:
-                    phase = "cancelled"
-                warning["phase"] = phase
-            warnings.append(warning)
-        return {
-            "metadata": {"response_timestamp": cls._timestamp()},
-            "data": warnings,
-        }
+        return map_warning_list(warnings_payload, timestamp=cls._timestamp)
 
     @classmethod
     def forecasts_to_legacy(

@@ -30,17 +30,17 @@
   and sensor choices. Options flow defaults to saved options before original
   entry data; option changes reload the entry. Config entry version 1 migrates
   to version 2 in `__init__.py`.
-- `async_setup_entry` creates a per-entry `Collector` and
+- `async_setup_entry` creates a per-entry `NewApiCollector` and
   `BomDataUpdateCoordinator`, stores them in `hass.data[DOMAIN][entry_id]`, and
   forwards setup to the sensor and weather platforms. Missing initial location
   data raises `ConfigEntryNotReady`. Entities subscribe to the coordinator
   rather than polling individually.
-- The active `PyBoM/collector.py` fetches location, observation, hourly, daily,
-  and warning data using six- and seven-character geohashes. It retries and
-  caches endpoint payloads, then flattens/formats fields consumed by entities.
+- The active `PyBoM/new_collector.py` uses `PyBoM/api_client.py` to fetch
+  place, station observation, grid forecast and coordinate warning data. It
+  retries and caches endpoint payloads and maps them to entity-facing fields.
   Both the coordinator and collector enforce five-minute update behavior.
-  `PyBoM/api_client.py` contains a separate, currently dormant newer API client
-  and payload adapters; changing it does not change the active collector.
+  `PyBoM/warning_mapper.py` owns warning list validation and mapping; the
+  `NewApiPayloadMapper.warnings_to_legacy` facade delegates to it.
 - `const.py` defines sensor descriptions and configuration keys used by the
   config flow and entity setup. `sensor.py` creates selected observation,
   forecast and warning sensors; `weather.py` exposes daily and hourly weather
