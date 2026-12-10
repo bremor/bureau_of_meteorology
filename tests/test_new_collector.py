@@ -18,6 +18,7 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     PLACE_AUTOCOMPLETE_FILTER,
     BoMApiError,
     NewApiClient,
+    NewApiPayloadMapper,
 )
 from custom_components.bureau_of_meteorology.PyBoM.new_collector import (
     NewApiCollector,
@@ -339,7 +340,11 @@ async def test_null_station_details_use_place_fallback(station):
 
 
 @pytest.mark.asyncio
-async def test_invalid_observation_section_preserves_cache_and_reports_failure(caplog):
+async def test_invalid_observation_section_preserves_cache_and_reports_failure(
+    caplog, monkeypatch
+):
+    timestamp = "2026-07-21T11:00:00Z"
+    monkeypatch.setattr(NewApiPayloadMapper, "_timestamp", lambda: timestamp)
     client = FakeApiClient()
     payload = await client.latest_observations("14015")
     client.latest_observations = AsyncMock(return_value=payload)
@@ -347,6 +352,7 @@ async def test_invalid_observation_section_preserves_cache_and_reports_failure(c
     await collector.async_update()
     cached_observations = copy.deepcopy(collector.observations_data)
     payload["obs"]["wind"] = []
+    timestamp = "2026-07-21T11:05:00Z"
     collector._last_update = 0
 
     await collector.async_update()
@@ -460,12 +466,15 @@ async def test_collector_throttle_returns_current_data_without_changing_status(
 
 @pytest.mark.asyncio
 async def test_failed_refresh_keeps_cached_payload_and_reports_failure(monkeypatch):
+    timestamp = "2026-07-21T11:00:00Z"
+    monkeypatch.setattr(NewApiPayloadMapper, "_timestamp", lambda: timestamp)
     client = FakeApiClient()
     collector = NewApiCollector(client, "p1", -12.46, 130.84)
     await collector.async_update()
     cached_observations = copy.deepcopy(collector.observations_data)
 
     client.fail_observations = True
+    timestamp = "2026-07-21T11:05:00Z"
     collector._last_update = 0
     monkeypatch.setattr(
         "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
@@ -475,6 +484,14 @@ async def test_failed_refresh_keeps_cached_payload_and_reports_failure(monkeypat
 
     assert collector.last_update_success is False
     assert collector.observations_data == cached_observations
+
+    client.fail_observations = False
+    timestamp = "2026-07-21T11:10:00Z"
+    collector._last_update = 0
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["metadata"]["response_timestamp"] == timestamp
 
 
 @pytest.mark.asyncio
