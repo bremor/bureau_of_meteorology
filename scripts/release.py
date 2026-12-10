@@ -77,15 +77,41 @@ def v2_draft(releases):
     return draft
 
 
-def draft_version(repository):
-    draft = v2_draft(list_releases(repository))
+def main_draft(releases):
+    candidates = [
+        item
+        for item in releases
+        if item["draft"]
+        and (
+            item.get("target_commitish") in ("main", "refs/heads/main")
+            or re.match(r"^v1(?:\.|$)", item["tag_name"])
+        )
+    ]
+    if len(candidates) > 1:
+        raise ValueError("Multiple main release drafts exist")
+    if not candidates:
+        return None
+    draft = candidates[0]
+    if draft.get("target_commitish") not in ("main", "refs/heads/main"):
+        raise ValueError("The main draft targets a different branch")
+    if draft["prerelease"]:
+        raise ValueError("The main draft has the wrong prerelease flag")
+    if not draft["tag_name"].startswith("v"):
+        raise ValueError("The main draft has an invalid tag")
+    validate_version("main", draft["tag_name"][1:])
+    return draft
+
+
+def draft_version(repository, branch):
+    select_draft = main_draft if branch == "main" else v2_draft
+    draft = select_draft(list_releases(repository))
     if draft is None:
-        raise ValueError("No matching v2 Release Drafter draft exists")
+        raise ValueError(f"No matching {branch} Release Drafter draft exists")
     current = api(f"repos/{repository}/releases/{draft['id']}")
-    if v2_draft([current]) is None or current["tag_name"] != draft["tag_name"]:
-        raise ValueError("The v2 draft changed while preparing the release")
+    if select_draft([current]) is None or current["tag_name"] != draft["tag_name"]:
+        raise ValueError(f"The {branch} draft changed while preparing the release")
     if remote_ref(f"refs/tags/{current['tag_name']}"):
-        raise ValueError("The v2 draft already has a tag")
+        raise ValueError(f"The {branch} draft already has a tag")
     return current["tag_name"][1:]
 
 
@@ -120,9 +146,7 @@ def check_draft(repository, release, tag, branch):
         or current["prerelease"] != (branch == "v2")
         or current.get("target_commitish")
         not in (
-            ("v2", "refs/heads/v2")
-            if branch == "v2"
-            else ("main", "refs/heads/main")
+            ("v2", "refs/heads/v2") if branch == "v2" else ("main", "refs/heads/main")
         )
     ):
         raise ValueError(f"Draft {tag} changed before publication")
@@ -214,11 +238,11 @@ def main():
             publish(
                 args.branch, args.version, args.sha, os.environ["GITHUB_REPOSITORY"]
             )
-        elif args.branch != "v2":
-            raise ValueError(f"{args.action} is only supported for v2")
         elif args.action == "draft-version":
-            print(draft_version(os.environ["GITHUB_REPOSITORY"]))
+            print(draft_version(os.environ["GITHUB_REPOSITORY"], args.branch))
         else:
+            if args.branch != "v2":
+                raise ValueError(f"{args.action} is only supported for v2")
             if not args.config:
                 raise ValueError("--config is required")
             print(next_prerelease(os.environ["GITHUB_REPOSITORY"], args.config))
