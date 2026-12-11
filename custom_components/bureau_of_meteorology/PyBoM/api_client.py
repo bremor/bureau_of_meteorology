@@ -256,6 +256,13 @@ class NewApiClient:
             f"{API_BASE}/observations/latest-list/atm/surf_air", params=params
         )
 
+    async def warning_details(self, product_id: str) -> dict:
+        """Delegate optional details transport using the caller-owned session."""
+        # The transport module imports our shared constants and base exception.
+        from .warning_details_api import fetch_warning_details
+
+        return await fetch_warning_details(self._session, product_id)
+
     async def warnings(self, longitude: float, latitude: float):
         """Fetch warnings with coordinates truncated toward zero to two decimals."""
         lon = Decimal(str(longitude)).quantize(Decimal("0.01"), rounding=ROUND_DOWN)

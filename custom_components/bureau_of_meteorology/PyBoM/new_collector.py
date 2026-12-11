@@ -24,6 +24,7 @@ from .payload_validation import (
     valid_three_hourly,
 )
 from .places import forecast_location as validate_forecast_location
+from .warning_enrichment import WarningEnrichment
 from .warning_mapper import valid_warning_list
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ class NewApiCollector:
         station_id: str = "auto",
         automatic_station_id: str = "auto",
         forecast_location: dict[str, Any] | None = None,
+        warning_enrichment_enabled: bool = False,
     ) -> None:
         self.client = client
         self.place_id = place_id
@@ -79,6 +81,11 @@ class NewApiCollector:
         self.warnings_data: dict[str, Any] = {"metadata": {}, "data": []}
         self.last_update_success = False
         self.warnings_update_success = False
+        self._warning_enrichment = (
+            WarningEnrichment(client.warning_details, enabled=True)
+            if warning_enrichment_enabled
+            else None
+        )
         self._cache: dict[str, dict[str, Any]] = {}
         self._last_update = 0.0
 
@@ -402,6 +409,15 @@ class NewApiCollector:
             self.warnings_data = NewApiPayloadMapper.warnings_to_legacy(
                 warnings_payload
             )
+            if self._warning_enrichment is not None:
+                try:
+                    self.warnings_data = await self._warning_enrichment.enrich(
+                        self.warnings_data, fresh=True
+                    )
+                except Exception as err:  # noqa: BLE001
+                    # Keep the authoritative base list even if optional work fails.
+                    # CancelledError is not an Exception and still propagates.
+                    _LOGGER.warning("Warning enrichment failed: %s", type(err).__name__)
 
         self.last_update_success = (
             observations_ok and (warnings_ok or warnings_invalid) and forecasts_ok
