@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 
 import aiohttp
 import homeassistant.helpers.config_validation as cv
@@ -34,11 +35,12 @@ from .const import (
     FORECAST_SENSOR_TYPES,
     OBSERVATION_SENSOR_TYPES,
 )
-from .PyBoM.api_client import BoMApiError, NewApiClient
+from .PyBoM.api_client import PICKER_STATION_FILTER, BoMApiError, NewApiClient
 from .PyBoM.observation_stations import (
     normalize_station_id,
     observation_stations,
     validate_observation_stations,
+    with_additional_stations,
 )
 from .PyBoM.places import (
     candidate_label,
@@ -49,6 +51,12 @@ from .PyBoM.places import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _log_connection_error(err: Exception) -> None:
+    """Log why a config-flow step reported ``cannot_connect``."""
+    _LOGGER.warning("Unable to fetch BoM data: %s", str(err) or type(err).__name__)
+    _LOGGER.debug("BoM request failure details", exc_info=err)
 
 
 def _station_name(location, station_id="auto"):
@@ -104,7 +112,8 @@ class _LocationSelection:
                 if self._place_candidates:
                     return await self.async_step_place()
                 errors["base"] = "bad_location"
-            except (BoMApiError, aiohttp.ClientError, TimeoutError):
+            except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+                _log_connection_error(err)
                 errors["base"] = "cannot_connect"
         schema = vol.Schema(
             {vol.Required(CONF_PLACE_SEARCH, default=self._place_query): str}
@@ -132,7 +141,8 @@ class _LocationSelection:
                     place, coordinate["latitude"], coordinate["longitude"]
                 )
                 return await self.async_step_weather_name()
-            except (BoMApiError, aiohttp.ClientError, TimeoutError):
+            except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+                _log_connection_error(err)
                 errors["base"] = "cannot_connect"
             except (KeyError, TypeError, ValueError):
                 errors["base"] = "bad_location"
@@ -151,7 +161,8 @@ class _LocationSelection:
                 saved_forecast=saved.get(CONF_FORECAST_LOCATION),
             )
             return await self.async_step_weather_name()
-        except (BoMApiError, aiohttp.ClientError, TimeoutError):
+        except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+            _log_connection_error(err)
             errors["base"] = "cannot_connect"
         except (KeyError, TypeError, ValueError):
             errors["base"] = "bad_location"
@@ -171,7 +182,8 @@ class _LocationSelection:
                 try:
                     await self._resolve_coordinates(latitude, longitude)
                     return await self.async_step_weather_name()
-                except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+                    _log_connection_error(err)
                     errors["base"] = "cannot_connect"
                 except (KeyError, TypeError, ValueError):
                     errors["base"] = "bad_location"
@@ -214,7 +226,8 @@ class _LocationSelection:
                         zone.attributes[CONF_LATITUDE], zone.attributes[CONF_LONGITUDE]
                     )
                     return await self.async_step_weather_name()
-                except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+                    _log_connection_error(err)
                     errors["base"] = "cannot_connect"
                 except (KeyError, TypeError, ValueError):
                     errors["base"] = "bad_location"
@@ -271,6 +284,8 @@ class _LocationSelection:
                 distance=distance,
                 coordinate_info=coordinate_info,
             )
+        automatic_ids = set(observation_stations(place))
+        place = await self._with_picker_stations(place)
         candidates = await validate_observation_stations(self._api_client, place)
         if not candidates:
             raise ValueError("No eligible BoM observation station candidates")
@@ -282,18 +297,20 @@ class _LocationSelection:
                 normalize_station_id(saved.get(CONF_OBSERVATION_STATION)) or "auto"
             )
         # Use the original nearest station unless validation excluded it. Prefer
-        # an available alternative over an unconfirmed one in that case.
+        # an available alternative over an unconfirmed one in that case, and
+        # stations from BoM's website list over those only the picker offers.
         nearest = (place.get("location_hierarchy") or {}).get("nearest") or {}
         nearest_id = normalize_station_id(nearest.get("id"))
         automatic = nearest_id
         if nearest_id not in candidates:
+            fallbacks = sorted(candidates, key=lambda key: key not in automatic_ids)
             automatic = next(
                 (
                     key
-                    for key, candidate in candidates.items()
-                    if candidate.availability == "available"
+                    for key in fallbacks
+                    if candidates[key].availability == "available"
                 ),
-                next(iter(candidates)),
+                fallbacks[0],
             )
         self.data.update(
             {
@@ -311,9 +328,43 @@ class _LocationSelection:
         self.location = place
         self._station_candidates = candidates
 
+    async def _with_picker_stations(self, place):
+        """Add the stations BoM's website filter drops, for the manual picker."""
+        try:
+            details = await self._api_client.place_details(
+                place["id"], filter=PICKER_STATION_FILTER
+            )
+            additional = details["place"]
+            if additional["id"] != place["id"]:
+                raise ValueError("Invalid BoM place")
+        except (
+            BoMApiError,
+            aiohttp.ClientError,
+            TimeoutError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ) as err:
+            _LOGGER.warning(
+                "Unable to fetch unfiltered BoM stations for %s; "
+                "offering BoM's filtered list only: %s",
+                place["id"],
+                str(err) or type(err).__name__,
+            )
+            return place
+        return with_additional_stations(place, additional)
+
     def _station_choices(self):
+        def distance(item):
+            value = item[1].station.get("distance")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return value
+            return math.inf
+
         choices = {"auto": "Automatic (BoM station)"}
-        for station_id, candidate in self._station_candidates.items():
+        for station_id, candidate in sorted(
+            self._station_candidates.items(), key=distance
+        ):
             station = candidate.station
             label = f"{station.get('name') or station_id} ({station_id})"
             distance = station.get("distance")
