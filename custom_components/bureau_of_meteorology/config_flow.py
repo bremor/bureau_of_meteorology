@@ -50,6 +50,12 @@ from .PyBoM.places import (
 _LOGGER = logging.getLogger(__name__)
 
 
+def _log_connection_error(err: Exception) -> None:
+    """Log why a config-flow step reported ``cannot_connect``."""
+    _LOGGER.warning("Unable to fetch BoM data: %s", str(err) or type(err).__name__)
+    _LOGGER.debug("BoM request failure details", exc_info=err)
+
+
 def _station_name(location, station_id="auto"):
     """Return the selected observation station name."""
     nearest = (location.get("location_hierarchy") or {}).get("nearest") or {}
@@ -103,7 +109,8 @@ class _LocationSelection:
                 if self._place_candidates:
                     return await self.async_step_place()
                 errors["base"] = "bad_location"
-            except (BoMApiError, aiohttp.ClientError, TimeoutError):
+            except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+                _log_connection_error(err)
                 errors["base"] = "cannot_connect"
         schema = vol.Schema(
             {vol.Required(CONF_PLACE_SEARCH, default=self._place_query): str}
@@ -131,7 +138,8 @@ class _LocationSelection:
                     place, coordinate["latitude"], coordinate["longitude"]
                 )
                 return await self.async_step_weather_name()
-            except (BoMApiError, aiohttp.ClientError, TimeoutError):
+            except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+                _log_connection_error(err)
                 errors["base"] = "cannot_connect"
             except (KeyError, TypeError, ValueError):
                 errors["base"] = "bad_location"
@@ -150,7 +158,8 @@ class _LocationSelection:
                 saved_forecast=saved.get(CONF_FORECAST_LOCATION),
             )
             return await self.async_step_weather_name()
-        except (BoMApiError, aiohttp.ClientError, TimeoutError):
+        except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+            _log_connection_error(err)
             errors["base"] = "cannot_connect"
         except (KeyError, TypeError, ValueError):
             errors["base"] = "bad_location"
@@ -170,7 +179,8 @@ class _LocationSelection:
                 try:
                     await self._resolve_coordinates(latitude, longitude)
                     return await self.async_step_weather_name()
-                except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+                    _log_connection_error(err)
                     errors["base"] = "cannot_connect"
                 except (KeyError, TypeError, ValueError):
                     errors["base"] = "bad_location"
@@ -213,7 +223,8 @@ class _LocationSelection:
                         zone.attributes[CONF_LATITUDE], zone.attributes[CONF_LONGITUDE]
                     )
                     return await self.async_step_weather_name()
-                except (BoMApiError, aiohttp.ClientError, TimeoutError):
+                except (BoMApiError, aiohttp.ClientError, TimeoutError) as err:
+                    _log_connection_error(err)
                     errors["base"] = "cannot_connect"
                 except (KeyError, TypeError, ValueError):
                     errors["base"] = "bad_location"
