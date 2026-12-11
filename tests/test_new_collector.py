@@ -224,9 +224,9 @@ async def test_new_collector_loads_and_maps_all_active_data():
     assert state["temp_feels_like"] == 25.25
     assert collector.observations_data["data"]["max_temp"]["value"] == 30.1
     assert collector.observations_data["data"]["min_temp"]["value"] == 21.2
-    assert collector.daily_forecasts_data["data"][0]["temp_max"] == 30.5
-    assert collector.daily_forecasts_data["data"][0]["temp_min"] == 21.2
-    assert collector.hourly_forecasts_data["data"][0]["temp"] == 22.25
+    assert collector.daily_forecasts_data["data"][0]["temp_max"] == 31
+    assert collector.daily_forecasts_data["data"][0]["temp_min"] == 21
+    assert collector.hourly_forecasts_data["data"][0]["temp"] == 22
     assert state["warnings"] == 1
     assert {
         key: state[key]
@@ -975,7 +975,7 @@ async def test_failed_forecast_text_refresh_clears_text_without_failing_update(
     assert collector.daily_forecasts_data["data"][0]["extended_text"] is None
     assert collector.daily_forecasts_data["data"][0]["short_text"] is None
     assert collector.daily_forecasts_data["data"][0]["fire_danger"] is None
-    assert collector.daily_forecasts_data["data"][0]["temp_max"] == 30.5
+    assert collector.daily_forecasts_data["data"][0]["temp_max"] == 31
     assert "BoM forecast_texts request failed" in caplog.text
 
 
@@ -1317,7 +1317,7 @@ async def test_optional_failure_clears_only_affected_values_and_recovers(
     assert data["temp"] == 23.6
     daily = collector.daily_forecasts_data["data"][0]
     hourly = collector.hourly_forecasts_data["data"][0]
-    assert daily["temp_max"] == 30.5
+    assert daily["temp_max"] == 31
     if method == "forecast_texts":
         assert daily["extended_text"] is None
         assert daily["fire_danger"] is None
