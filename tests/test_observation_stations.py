@@ -21,6 +21,7 @@ from custom_components.bureau_of_meteorology.PyBoM.observation_stations import (
     eligible_observations,
     observation_stations,
     validate_observation_stations,
+    with_additional_stations,
 )
 
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
@@ -323,3 +324,21 @@ async def test_more_than_ten_candidates_are_validated_in_batches(client):
     assert list(result) == ["87031", *nearby]
     assert all(candidate.availability == "available" for candidate in result.values())
     assert all(len(batch) <= 10 for batch in session.requested)
+
+
+def test_additional_stations_keep_nearest_and_original_metadata(place):
+    original = deepcopy(place)
+    additional = {
+        "location_hierarchy": {
+            "nearest": {"id": "87031", "name": "Laverton", "distance": 100},
+            "nearby": [{"id": "456", "name": "Renamed"}, {"id": "87185"}],
+        }
+    }
+
+    merged = with_additional_stations(place, additional)
+
+    candidates = observation_stations(merged)
+    assert list(candidates) == ["123", "456", "789", "87031", "87185"]
+    assert candidates["456"]["name"] == "Alternative"
+    assert merged["location_hierarchy"]["nearest"]["id"] == "00123"
+    assert place == original

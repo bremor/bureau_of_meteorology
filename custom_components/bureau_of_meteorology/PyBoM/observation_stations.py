@@ -88,6 +88,23 @@ def observation_stations(place: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return candidates
 
 
+def with_additional_stations(
+    place: dict[str, Any], additional: dict[str, Any]
+) -> dict[str, Any]:
+    """Return ``place`` with another place response's stations added as nearby.
+
+    The original nearest station is kept, so automatic selection is unchanged,
+    and a station in both responses keeps the original response's metadata.
+    """
+    hierarchy = place.get("location_hierarchy")
+    hierarchy = dict(hierarchy) if isinstance(hierarchy, dict) else {}
+    nearby = hierarchy.get("nearby")
+    nearby = list(nearby) if isinstance(nearby, list) else []
+    nearby += observation_stations(additional).values()
+    hierarchy["nearby"] = nearby
+    return {**place, "location_hierarchy": hierarchy}
+
+
 def _observation_station_id(payload: Any) -> str | None:
     """Extract the station identity without assuming a well-formed payload."""
     station = payload.get("stn") if isinstance(payload, dict) else None

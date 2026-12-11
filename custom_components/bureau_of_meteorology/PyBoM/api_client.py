@@ -24,6 +24,9 @@ PLACE_AUTOCOMPLETE_FILTER = (
     "nearby_type:bom_stn,elevation:300,capability:SENSOR_TEMPERATURE_DB,"
     "match_coastal_status:true"
 )
+# BoM's website filter also matches elevation and coastal status, which can drop
+# the closest stations. The manual station picker offers these as well.
+PICKER_STATION_FILTER = "nearby_type:bom_stn,capability:SENSOR_TEMPERATURE_DB"
 # observations/latest-list returns HTTP 422 for more station ids than this.
 LATEST_LIST_MAX_STATIONS = 10
 DEFAULT_HEADERS = {"User-Agent": "MakeThisAPIOpenSource/1.0.0"}
