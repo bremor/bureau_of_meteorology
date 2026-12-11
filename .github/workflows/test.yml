@@ -1,0 +1,117 @@
+name: Test
+
+on:
+  push:
+    branches: [main, v2]
+  pull_request:
+    branches: [main, v2]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: ${{ matrix.experimental }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Tests (HA 2023.9.0 / Python 3.11)
+            python: "3.11"
+            homeassistant: "2023.9.0"
+            experimental: false
+            venv: .venv
+            primary: true
+          - name: Tests (HA 2026.11.0 / Python 3.14)
+            python: "3.14"
+            homeassistant: "2026.11.0"
+            experimental: true
+            venv: .venv-modern
+            primary: false
+
+    env:
+      PYTHON_VERSION: ${{ matrix.python }}
+      HA_VERSION: ${{ matrix.homeassistant }}
+      VENV_PATH: ${{ matrix.venv }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit || github.sha }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install Python
+        run: uv python install "$PYTHON_VERSION"
+
+      - name: Install minimum supported environment
+        if: ${{ !matrix.experimental }}
+        run: uv sync --locked --python "$PYTHON_VERSION" --group dev
+
+      - name: Install modern compatibility environment
+        if: ${{ matrix.experimental }}
+        run: |
+          # The project's lockfile and Python restriction apply to HA 2023.9.
+          # Resolve a separate environment without modifying either file.
+          uv venv --no-project --python "$PYTHON_VERSION" "$VENV_PATH"
+          uv pip install --python "$VENV_PATH/bin/python" \
+            "homeassistant==$HA_VERSION" \
+            "iso8601>=2.1.0" \
+            "python-dateutil>=2.9.0,<3.0.0" \
+            "mutagen>=1.47.0" \
+            "numpy>=1.26.0" \
+            "pytest>=9.2.0" \
+            "pytest-asyncio>=1.5.0" \
+            "pytest-cov>=7.1.0"
+
+      - name: Verify installed versions
+        run: |
+          "$VENV_PATH/bin/python" - <<'PY'
+          import os
+          import sys
+          from importlib.metadata import version
+
+          python_version = f"{sys.version_info.major}.{sys.version_info.minor}"
+          ha_version = version("homeassistant")
+          print(f"Python: {sys.version}")
+          print(f"Home Assistant: {ha_version}")
+          assert python_version == os.environ["PYTHON_VERSION"]
+          assert ha_version == os.environ["HA_VERSION"]
+          PY
+
+      - name: Run tests with coverage (Python ${{ matrix.python }})
+        run: |
+          "$VENV_PATH/bin/python" -m pytest -v \
+            --cov=custom_components/bureau_of_meteorology \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage.xml
+
+      - name: Save PR number
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: printf '%s\n' "$PR_NUMBER" > pr_number.txt
+      - name: Upload coverage artifact
+        if: ${{ !env.ACT && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.primary && 'coverage-report' || format('coverage-report-python-{0}', matrix.python) }}
+          path: |
+            coverage.xml
+            pr_number.txt
+          if-no-files-found: error

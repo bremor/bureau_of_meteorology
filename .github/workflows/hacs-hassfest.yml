@@ -1,0 +1,75 @@
+name: Validate
+
+on:
+  push:
+    branches: [main, v2]
+  pull_request:
+    branches: [main, v2]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run HACS validation
+        if: ${{ inputs.commit == '' }}
+        uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
+        env:
+          REPOSITORY_REF: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
+        with:
+          category: integration
+          comment: false
+          ignore: ${{ (github.event.repository.fork || github.event.pull_request.head.repo.fork) && 'issues topics' || '' }}
+
+      - name: Validate release commit with HACS
+        if: ${{ inputs.commit != '' }}
+        env:
+          REPOSITORY_REF: ${{ inputs.commit }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          INPUT_GITHUB_TOKEN: ${{ github.token }}
+          INPUT_CATEGORY: integration
+          INPUT_IGNORE: ${{ github.event.repository.fork && 'issues topics' || '' }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REPOSITORY_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Release commit must be a full SHA"
+            exit 1
+          fi
+
+          log="$RUNNER_TEMP/hacs-validation.log"
+          docker run --rm \
+            -e REPOSITORY_REF -e GITHUB_REPOSITORY -e INPUT_GITHUB_TOKEN \
+            -e INPUT_CATEGORY -e INPUT_IGNORE \
+            ghcr.io/hacs/action@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1 \
+            2>&1 | tee "$log"
+
+          if grep -Fq 'falling back to default' "$log" ||
+            ! awk -v expected="$REPOSITORY_REF" '
+              /Running checks against / { found = 1; if ($NF != expected) invalid = 1 }
+              END { exit !(found && !invalid) }
+            ' "$log" ||
+            ! grep -Eq 'All \([1-9][0-9]*\) checks passed' "$log"; then
+            echo "HACS did not confirm successful validation of the release commit"
+            exit 1
+          fi
+
+  hassfest:
+    name: Hassfest validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit || github.sha }}
+      - name: Run Hassfest validation
+        uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235 # master

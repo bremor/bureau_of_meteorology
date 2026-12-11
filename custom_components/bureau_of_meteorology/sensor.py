@@ -6,6 +6,7 @@ from typing import Any
 import iso8601
 import zoneinfo
 import math #Required for calculated observations (e.g dew point)
+import string
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
@@ -195,7 +196,6 @@ class SensorBase(CoordinatorEntity[BomDataUpdateCoordinator], SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Set up a listener and load data."""
         self.async_on_remove(self.coordinator.async_add_listener(self._update_callback))
-        self.async_on_remove(self.coordinator.async_add_listener(self._update_callback))
         self._update_callback()
 
     @callback
@@ -241,7 +241,9 @@ class ObservationSensor(SensorBase):
             except iso8601.ParseError:
                 attr[key] = self.collector.observations_data["metadata"][key]
 
-        attr.update(self.collector.observations_data["data"]["station"])
+        station = self.collector.observations_data["data"].get("station")
+        if isinstance(station, dict):
+            attr.update(station)
         attr[ATTR_ATTRIBUTION] = ATTRIBUTION
 
         # Only proceed for max_temp or min_temp
@@ -290,7 +292,8 @@ class ObservationSensor(SensorBase):
     @property
     def name(self):
         """Return the name of the sensor."""
-        return f"{self.location_name} {self.sensor_name.replace('_', ' ').title()}"
+        # capwords rather than title() so "9am" is not rendered as "9Am"
+        return f"{self.location_name} {string.capwords(self.sensor_name.replace('_', ' '))}"
 
 
 class ForecastSensor(SensorBase):
@@ -356,6 +359,12 @@ class ForecastSensor(SensorBase):
                         f'{self.collector.daily_forecasts_data["data"][self.day]["uv_max_index"]} '
                         f'[{self.collector.daily_forecasts_data["data"][self.day]["uv_category"].replace("veryhigh", "very high").title()}]'
                     )
+                elif (
+                    self.collector.daily_forecasts_data["data"][self.day]["uv_end_time"]
+                    is None
+                ):
+                    # BOM occasionally sends a start time without an end time.
+                    return None
                 else:
                     utc = timezone.utc
                     local = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])

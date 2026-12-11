@@ -1,0 +1,89 @@
+name: Prepare Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Release branch"
+        required: true
+        type: choice
+        options:
+          - main
+          - v2
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-publication
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare release PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require workflow from main
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          echo "Run this workflow from main, selecting the release branch in the input."
+          exit 1
+      - name: Checkout trusted workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Resolve and validate version
+        id: version
+        env:
+          BRANCH: ${{ inputs.branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(python scripts/release.py draft-version "$BRANCH")
+          python scripts/release.py check "$BRANCH" "$VERSION"
+          tag=$(git ls-remote origin "refs/tags/v${VERSION}")
+          if [[ -n "$tag" ]]; then
+            echo "Tag v${VERSION} already exists"
+            exit 1
+          fi
+          release_branch=$(git ls-remote origin "refs/heads/release/v${VERSION}")
+          if [[ -n "$release_branch" ]]; then
+            echo "Release branch release/v${VERSION} already exists"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout release branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+      - name: Update manifest version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          jq --arg version "$VERSION" '.version = $version' \
+            custom_components/bureau_of_meteorology/manifest.json > manifest.json.tmp
+          mv manifest.json.tmp custom_components/bureau_of_meteorology/manifest.json
+
+      - name: Create release branch and pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BASE_BRANCH: ${{ inputs.branch }}
+        run: |
+          branch="release/v${VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add custom_components/bureau_of_meteorology/manifest.json
+          git commit -m "chore(release): v${VERSION}"
+          git push --set-upstream origin "$branch"
+          gh pr create \
+            --base "$BASE_BRANCH" \
+            --head "$branch" \
+            --title "chore: Prepare release v${VERSION}" \
+            --label "chore" \
+            --body "Updates the Home Assistant integration version to v${VERSION}."

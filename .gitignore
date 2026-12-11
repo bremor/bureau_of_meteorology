@@ -1,3 +1,13 @@
 __pycache__/
-config/
+
 .python_version
+.venv/
+.coverage
+coverage.xml
+.ruff_cache
+
+# Home Assistant configuration
+config/*
+!config/configuration.yaml
+
+*.har
