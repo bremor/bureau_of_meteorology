@@ -458,7 +458,9 @@ async def test_confirmed_404_excluded_from_new_station_choices(entry_data, monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("endpoint", ["daily_forecasts", "latest_observations_list"])
-async def test_failed_validation_does_not_save_entry(entry_data, monkeypatch, endpoint):
+async def test_failed_validation_does_not_save_entry(
+    entry_data, monkeypatch, endpoint, caplog
+):
     flow = make_flow(entry_data, {})
     client = mock_location_client(flow, monkeypatch)
     getattr(client, endpoint).side_effect = BoMApiError(503, "unavailable")
@@ -468,6 +470,7 @@ async def test_failed_validation_does_not_save_entry(entry_data, monkeypatch, en
     )
     assert result["step_id"] == "coordinates"
     assert result["errors"] == {"base": "cannot_connect"}
+    assert "BoM API request to unavailable returned HTTP 503" in caplog.text
     assert flow.data == {}
     assert flow._config_entry.data == entry_data
     assert flow._config_entry.options == {}
