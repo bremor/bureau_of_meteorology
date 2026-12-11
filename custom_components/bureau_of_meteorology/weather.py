@@ -1,4 +1,5 @@
 """Platform for sensor integration."""
+
 from __future__ import annotations
 
 import logging
@@ -12,7 +13,12 @@ from homeassistant.components.weather import (
     WeatherEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfSpeed, UnitOfTemperature
+from homeassistant.const import (
+    UnitOfLength,
+    UnitOfPressure,
+    UnitOfSpeed,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
@@ -84,7 +90,10 @@ class WeatherBase(WeatherEntity):
         tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
         return [
             Forecast(
-                datetime=iso8601.parse_date(data["date"]).astimezone(tzinfo).replace(tzinfo=None).isoformat(),
+                datetime=iso8601.parse_date(data["date"])
+                .astimezone(tzinfo)
+                .replace(tzinfo=None)
+                .isoformat(),
                 native_temperature=data["temp_max"],
                 condition=MAP_CONDITION.get(data["icon_descriptor"]),
                 native_templow=data["temp_min"],
@@ -100,7 +109,10 @@ class WeatherBase(WeatherEntity):
         tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
         return [
             Forecast(
-                datetime=iso8601.parse_date(data["time"]).astimezone(tzinfo).replace(tzinfo=None).isoformat(),
+                datetime=iso8601.parse_date(data["time"])
+                .astimezone(tzinfo)
+                .replace(tzinfo=None)
+                .isoformat(),
                 native_temperature=data["temp"],
                 condition=MAP_CONDITION.get(data["icon_descriptor"]),
                 native_precipitation=data["rain_amount_max"],
@@ -116,8 +128,10 @@ class WeatherBase(WeatherEntity):
 
     @property
     def supported_features(self) -> WeatherEntityFeature:
-      """Determine supported features based on available data sets reported by WeatherKit."""
-      return WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
+        """Determine supported features based on available data sets reported by WeatherKit."""
+        return (
+            WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
+        )
 
     @callback
     def _update_callback(self) -> None:
@@ -132,12 +146,51 @@ class WeatherBase(WeatherEntity):
     @property
     def available(self) -> bool:
         """Do not publish retained observations after a failed refresh."""
-        return self.coordinator.last_update_success and self.collector.last_update_success
+        return (
+            self.coordinator.last_update_success and self.collector.last_update_success
+        )
 
     @property
     def native_temperature(self):
         """Return the platform temperature."""
         return self.collector.observations_data["data"]["temp"]
+
+    @property
+    def native_apparent_temperature(self):
+        """Return the observed feels-like temperature in Celsius."""
+        return self.collector.observations_data["data"].get("temp_feels_like")
+
+    @property
+    def native_dew_point(self):
+        """Return the BOM-supplied dew point in Celsius."""
+        return self.collector.observations_data["data"].get("dew_point")
+
+    @property
+    def native_pressure(self):
+        """Return mean sea level pressure in hPa."""
+        return self.collector.observations_data["data"].get("pressure_msl")
+
+    @property
+    def native_pressure_unit(self):
+        """Return the native pressure unit."""
+        return UnitOfPressure.HPA
+
+    @property
+    def native_visibility(self):
+        """Return horizontal visibility in kilometres."""
+        return self.collector.observations_data["data"].get("visibility_kilometre")
+
+    @property
+    def native_visibility_unit(self):
+        """Return the native visibility unit."""
+        return UnitOfLength.KILOMETERS
+
+    @property
+    def native_wind_gust_speed(self):
+        """Return current gust speed, not the maximum gust fallback."""
+        return self.collector.observations_data["data"].get(
+            "current_gust_speed_kilometre"
+        )
 
     @property
     def icon(self):
@@ -215,7 +268,7 @@ class WeatherDaily(WeatherBase):
 
     @property
     def supported_features(self):
-      return WeatherEntityFeature.FORECAST_DAILY
+        return WeatherEntityFeature.FORECAST_DAILY
 
     @property
     def name(self):
@@ -241,7 +294,7 @@ class WeatherHourly(WeatherBase):
 
     @property
     def supported_features(self):
-      return WeatherEntityFeature.FORECAST_HOURLY
+        return WeatherEntityFeature.FORECAST_HOURLY
 
     @property
     def name(self):
