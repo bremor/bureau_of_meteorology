@@ -1,6 +1,8 @@
 """Validate and map coordinate warnings to the existing legacy envelope."""
 
+import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 
@@ -58,3 +60,66 @@ def map_warning_list(
         "metadata": {"response_timestamp": timestamp()},
         "data": warnings,
     }
+
+
+WarningRevision = tuple[str, datetime]
+
+
+def _warning_timestamp(value: object) -> datetime | None:
+    """Parse an offset-aware source timestamp without guessing a timezone."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+def warning_revision(warning: object) -> WarningRevision | None:
+    """Return an enrichment-eligible product ID and normalized issue instant."""
+    if not isinstance(warning, dict):
+        return None
+    product_id = warning.get("id")
+    if not isinstance(product_id, str) or not re.fullmatch(
+        r"ID[A-Z][0-9]{5}", product_id
+    ):
+        return None
+    issue = _warning_timestamp(
+        warning.get("issue_time", warning.get("issue_datetime_utc"))
+    )
+    if issue is None or (
+        "issue_datetime_utc" in warning
+        and _warning_timestamp(warning["issue_datetime_utc"]) != issue
+    ):
+        return None
+    return product_id, issue
+
+
+def warning_is_expired(warning: dict[str, Any], now: float) -> bool:
+    """Only a valid, offset-aware expiry can make a warning ineligible."""
+    expiry = _warning_timestamp(
+        warning.get("expiry_time", warning.get("expires_datetime_utc"))
+    )
+    return expiry is not None and expiry.timestamp() <= now
+
+
+def details_match_revision(payload: object, revision: WarningRevision) -> bool:
+    """Require both detail IDs and the metadata issue instant to match."""
+    if not isinstance(payload, dict):
+        return False
+    ref, meta, warning = (payload.get(key) for key in ("ref", "meta", "warning"))
+    if not (
+        isinstance(ref, dict) and isinstance(meta, dict) and isinstance(warning, dict)
+    ):
+        return False
+    product = ref.get("product")
+    product_id, issue = revision
+    return (
+        isinstance(product, dict)
+        and product.get("number") == product_id
+        and warning.get("id") == product_id
+        and _warning_timestamp(meta.get("issue_datetime_utc")) == issue
+    )
