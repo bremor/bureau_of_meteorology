@@ -30,6 +30,7 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     CONF_PLACE_SEARCH,
+    CONF_WARNING_ENRICHMENT,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -54,6 +55,7 @@ def entry_data():
         CONF_FORECASTS_MONITORED: ["temp_max"],
         CONF_FORECASTS_DAYS: 5,
         CONF_WARNINGS_BASENAME: "Warnings",
+        CONF_WARNING_ENRICHMENT: False,
     }
 
 
@@ -118,7 +120,7 @@ def test_cloud_polling_is_declared_in_manifest():
             "forecasts_monitored",
             [CONF_FORECASTS_BASENAME, CONF_FORECASTS_MONITORED, CONF_FORECASTS_DAYS],
         ),
-        ("warnings_basename", [CONF_WARNINGS_BASENAME]),
+        ("warnings_basename", [CONF_WARNINGS_BASENAME, CONF_WARNING_ENRICHMENT]),
     ],
 )
 async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
@@ -136,6 +138,7 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_FORECASTS_MONITORED: ["temp_min"],
         CONF_FORECASTS_DAYS: 3,
         CONF_WARNINGS_BASENAME: "Updated warnings",
+        CONF_WARNING_ENRICHMENT: True,
         CONF_PLACE_NAME: "Updated location",
         CONF_PLACE_SEARCH: "Updated location",
         CONF_OBSERVATION_STATION: "auto",
@@ -153,6 +156,7 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_FORECASTS_MONITORED: None,
         CONF_FORECASTS_DAYS: 0,
         CONF_WARNINGS_BASENAME: "Location",
+        CONF_WARNING_ENRICHMENT: False,
     }
     flow = make_flow(
         {} if source == "fallback" else entry_data,
@@ -205,7 +209,7 @@ async def test_options_flow_completes_without_changing_entry_data(
             "forecasts_monitored",
             [CONF_FORECASTS_BASENAME, CONF_FORECASTS_MONITORED, CONF_FORECASTS_DAYS],
         ),
-        ("warnings_basename", [CONF_WARNINGS_BASENAME]),
+        ("warnings_basename", [CONF_WARNINGS_BASENAME, CONF_WARNING_ENRICHMENT]),
     ]:
         user_input = {
             key: (
@@ -584,3 +588,93 @@ def test_location_workflow_translation_consistency():
                 )
         for error in ("bad_station", "no_zones"):
             assert source[section]["error"][error] == english[section]["error"][error]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_options", [False, True])
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_warning_enrichment_opt_in_saved(entry_data, is_options, enabled):
+    """The checkbox is default-off on new and legacy entries."""
+    entry_data.pop(CONF_WARNING_ENRICHMENT)
+    options = make_flow(entry_data, {})
+    flow = options if is_options else ConfigFlow()
+    flow.hass = options.hass
+    flow.location = options.location
+    flow.data = {}
+    result = await flow.async_step_sensors_create(
+        {
+            CONF_OBSERVATIONS_CREATE: False,
+            CONF_FORECASTS_CREATE: False,
+            CONF_WARNINGS_CREATE: True,
+        }
+    )
+    assert result["step_id"] == "warnings_basename"
+    schema = result["data_schema"]
+    user_input = schema({CONF_WARNINGS_BASENAME: "Alerts"})
+    assert user_input[CONF_WARNING_ENRICHMENT] is False
+    user_input[CONF_WARNING_ENRICHMENT] = enabled
+    result = await flow.async_step_warnings_basename(user_input)
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_WARNING_ENRICHMENT] is enabled
+    assert result["data"][CONF_WARNINGS_BASENAME] == "Alerts"
+    assert CONF_WARNING_ENRICHMENT not in entry_data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("saved", "override", "expected"),
+    [
+        (True, {}, True),
+        (False, {CONF_WARNING_ENRICHMENT: True}, True),
+        (True, {CONF_WARNING_ENRICHMENT: False}, False),
+    ],
+)
+async def test_warning_enrichment_options_precedence(
+    entry_data, saved, override, expected
+):
+    entry_data[CONF_WARNING_ENRICHMENT] = saved
+    flow = make_flow(entry_data, override)
+    result = await flow.async_step_warnings_basename()
+    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    assert defaults[CONF_WARNING_ENRICHMENT] is expected
+    # Saving a new preference must not mutate the original entry data.
+    result = await flow.async_step_warnings_basename(
+        {CONF_WARNINGS_BASENAME: "Warnings", CONF_WARNING_ENRICHMENT: not expected}
+    )
+    assert result["data"][CONF_WARNING_ENRICHMENT] is not expected
+    assert entry_data[CONF_WARNING_ENRICHMENT] is saved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_options", [False, True])
+async def test_no_warning_sensor_disables_enrichment(entry_data, is_options):
+    entry_data[CONF_WARNING_ENRICHMENT] = True
+    options = make_flow(entry_data, {})
+    flow = options if is_options else ConfigFlow()
+    flow.hass = options.hass
+    flow.location = options.location
+    flow.data = {CONF_WARNING_ENRICHMENT: True}
+    result = await flow.async_step_sensors_create(
+        {
+            CONF_OBSERVATIONS_CREATE: False,
+            CONF_FORECASTS_CREATE: False,
+            CONF_WARNINGS_CREATE: False,
+        }
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_WARNING_ENRICHMENT] is False
+
+
+def test_warning_enrichment_translations():
+    root = ROOT / "custom_components" / "bureau_of_meteorology"
+    source = json.loads((root / "strings.json").read_text())
+    english = json.loads((root / "translations" / "en.json").read_text())
+    for section in ("config", "options"):
+        step = source[section]["step"]["warnings_basename"]
+        translated = english[section]["step"]["warnings_basename"]
+        assert (
+            step["data"][CONF_WARNING_ENRICHMENT]
+            == (translated["data"][CONF_WARNING_ENRICHMENT])
+        )
+        assert step["description"] == translated["description"]
+        assert "additional BoM API requests" in step["description"]

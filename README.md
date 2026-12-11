@@ -26,6 +26,10 @@ To update an existing location or its sensors, open the integration and click
 `Configure`. Saved options are used as defaults, falling back to the original
 configuration for settings that have not been changed.
 
+When creating or configuring a warnings sensor, select **Enable extended warning
+information** to retrieve the warning summary and weather situation, when
+available. This option is off by default and makes additional BoM API requests.
+
 ## Troubleshooting
 
 Please set your logging for the custom_component to debug:

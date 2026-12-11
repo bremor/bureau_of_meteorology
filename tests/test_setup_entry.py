@@ -22,6 +22,8 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_OBSERVATION_STATION,
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
+    CONF_WARNING_ENRICHMENT,
+    CONF_WARNINGS_CREATE,
     DOMAIN,
     UPDATE_LISTENER,
 )
@@ -431,3 +433,64 @@ async def test_unload_failure_leaves_registry_and_listener_untouched(
     registry_get.assert_not_called()
     listener.assert_not_called()
     assert entry.entry_id in hass.data[DOMAIN]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("data", "options", "expected"),
+    [
+        ({}, {}, False),
+        ({CONF_WARNINGS_CREATE: True}, {}, False),
+        ({CONF_WARNING_ENRICHMENT: True}, {}, False),
+        ({CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: True}, {}, True),
+        ({CONF_WARNINGS_CREATE: False, CONF_WARNING_ENRICHMENT: True}, {}, False),
+        ({CONF_WARNINGS_CREATE: True}, {CONF_WARNING_ENRICHMENT: True}, True),
+        (
+            {CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: True},
+            {CONF_WARNING_ENRICHMENT: False},
+            False,
+        ),
+        (
+            {CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: True},
+            {CONF_WARNINGS_CREATE: False},
+            False,
+        ),
+        (
+            {CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: False},
+            {CONF_WARNING_ENRICHMENT: True},
+            True,
+        ),
+        (
+            {CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: True},
+            {CONF_PLACE_ID: "adelaide", CONF_LATITUDE: -34.9, CONF_LONGITUDE: 138.6},
+            True,
+        ),
+        ({CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: "true"}, {}, False),
+    ],
+)
+async def test_setup_warning_enrichment_opt_in(
+    setup_env, monkeypatch, data, options, expected
+):
+    hass, entry = setup_env
+    entry.data.update(data)
+    entry.options = options.copy()
+    original_data = entry.data.copy()
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Melbourne"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+    assert await integration.async_setup_entry(hass, entry) is True
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    assert (collector._warning_enrichment is not None) is expected
+    assert entry.data == original_data
+    assert entry.options == options
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_warning_enrichment_option_change_reloads_entry(setup_env):
+    hass, entry = setup_env
+    hass.config_entries.async_reload = AsyncMock()
+    await integration.async_update_options(hass, entry)
+    hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)

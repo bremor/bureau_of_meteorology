@@ -26,6 +26,7 @@ from .const import (
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     CONF_PLACE_SEARCH,
+    CONF_WARNING_ENRICHMENT,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -402,6 +403,8 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
             try:
                 # Save the user input into self.data so it's retained
                 self.data.update(user_input)
+                if not self.data[CONF_WARNINGS_CREATE]:
+                    self.data[CONF_WARNING_ENRICHMENT] = False
 
                 # Move onto the next step of the config flow
                 if self.data[CONF_OBSERVATIONS_CREATE]:
@@ -512,13 +515,14 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_warnings_basename(self, user_input=None):
-        """Handle the forecasts monitored step."""
+        """Configure the warnings sensor and optional extended information."""
         data_schema = vol.Schema(
             {
                 vol.Required(
                     CONF_WARNINGS_BASENAME,
                     default=self.location["name"],
                 ): str,
+                vol.Required(CONF_WARNING_ENRICHMENT, default=False): bool,  # pyright: ignore[reportArgumentType]
             }
         )
 
@@ -623,6 +627,8 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
             try:
                 # Save the user input into self.data so it's retained
                 self.data.update(user_input)
+                if not self.data[CONF_WARNINGS_CREATE]:
+                    self.data[CONF_WARNING_ENRICHMENT] = False
 
                 # Move onto the next step of the config flow
                 if self.data[CONF_OBSERVATIONS_CREATE]:
@@ -753,7 +759,7 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
         )
 
     async def async_step_warnings_basename(self, user_input=None):
-        """Handle the forecasts monitored step."""
+        """Configure the warnings sensor and optional extended information."""
         data_schema = vol.Schema(
             {
                 vol.Required(
@@ -766,6 +772,13 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
                         ),
                     ),
                 ): str,
+                vol.Required(
+                    CONF_WARNING_ENRICHMENT,
+                    default=self._config_entry.options.get(
+                        CONF_WARNING_ENRICHMENT,
+                        self._config_entry.data.get(CONF_WARNING_ENRICHMENT, False),
+                    ),
+                ): bool,
             }
         )
 

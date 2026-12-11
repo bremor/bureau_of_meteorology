@@ -64,9 +64,10 @@
             },
             "warnings_basename": {
                 "title": "Customise Warnings Sensor",
-                "description": "You can set the basename of the sensor which will hold the warnings data (e.g. Cairns for sensor.cairns_warnings).",
+                "description": "Choose the warnings sensor basename (e.g. Cairns for sensor.cairns_warnings). Optionally retrieve warning summaries and weather situation text using additional BoM API requests. Enable only if you are authorised to use the warning details API.",
                 "data": {
-                    "warnings_basename": "Choose a name for your warnings sensor"
+                    "warnings_basename": "Choose a name for your warnings sensor",
+                    "warning_enrichment": "Enable extended warning information"
                 }
             },
             "place_search": {
@@ -159,9 +160,10 @@
             },
             "warnings_basename": {
                 "title": "Change Warnings Sensor",
-                "description": "You can change the basename of the sensor which holds the warnings data (e.g. Cairns for sensor.cairns_warnings).",
+                "description": "Choose the warnings sensor basename (e.g. Cairns for sensor.cairns_warnings). Optionally retrieve warning summaries and weather situation text using additional BoM API requests. Enable only if you are authorised to use the warning details API.",
                 "data": {
-                    "warnings_basename": "Change the name of the warnings sensor"
+                    "warnings_basename": "Change the name of the warnings sensor",
+                    "warning_enrichment": "Enable extended warning information"
                 }
             },
             "place_search": {
