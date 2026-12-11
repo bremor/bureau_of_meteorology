@@ -1,5 +1,6 @@
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -34,7 +35,10 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
 )
-from custom_components.bureau_of_meteorology.PyBoM.api_client import BoMApiError
+from custom_components.bureau_of_meteorology.PyBoM.api_client import (
+    PLACE_AUTOCOMPLETE_FILTER,
+    BoMApiError,
+)
 
 
 @pytest.fixture
@@ -587,3 +591,77 @@ def test_location_workflow_translation_consistency():
                 )
         for error in ("bad_station", "no_zones"):
             assert source[section]["error"][error] == english[section]["error"][error]
+
+
+@pytest.mark.asyncio
+async def test_station_picker_offers_stations_dropped_by_bom_filter(
+    entry_data, monkeypatch
+):
+    """Truganina, VIC: BoM's website filter drops the closest station (#434)."""
+    flow = make_flow(entry_data, {})
+    client = mock_location_client(flow, monkeypatch)
+    filtered = client.place_details.return_value
+    unfiltered = deepcopy(filtered)
+    unfiltered["place"]["location_hierarchy"] = {
+        "nearest": {"id": "87031", "name": "Laverton", "distance": 300},
+        "nearby": [
+            {"id": "123", "name": "Nearest", "distance": 500},
+            {"id": "87185", "name": "Point Cook", "distance": 1500},
+        ],
+    }
+
+    async def place_details(place_id, *, filter=PLACE_AUTOCOMPLETE_FILTER, **_kw):
+        return deepcopy(filtered if filter == PLACE_AUTOCOMPLETE_FILTER else unfiltered)
+
+    client.place_details.side_effect = place_details
+    client.latest_observations_list.return_value["obs_list"] += [
+        {
+            "stn": {"identity": {"bom_stn_num": station}},
+            "obs": {
+                "datetime_utc": "2026-12-10T00:00:00Z",
+                "temp": {"dry_bulb_1min_cel": 20},
+            },
+        }
+        for station in (87031, 87185)
+    ]
+    await flow.async_step_init()
+    result = await flow.async_step_coordinates(
+        {CONF_LATITUDE: -37.8, CONF_LONGITUDE: 144.7}
+    )
+
+    assert result["step_id"] == "weather_name"
+    # Automatic selection still mirrors BoM's website; the picker is nearest-first.
+    assert list(flow._station_choices()) == ["auto", "87031", "123", "87185", "456"]
+    assert flow.data[CONF_AUTOMATIC_STATION] == "auto"
+    assert flow._station_choices()["auto"].startswith("Automatic — Nearest (123)")
+    assert flow._station_choices()["87031"] == "Laverton (87031) — 0.3 km"
+
+    await flow.async_step_weather_name(
+        {CONF_WEATHER_NAME: "Home", CONF_OBSERVATION_STATION: "87031"}
+    )
+    assert flow.data[CONF_OBSERVATION_STATION] == "87031"
+    assert flow._selected_station_name() == "Laverton"
+
+
+@pytest.mark.asyncio
+async def test_station_picker_keeps_filtered_stations_when_unfiltered_lookup_fails(
+    entry_data, monkeypatch, caplog
+):
+    flow = make_flow(entry_data, {})
+    client = mock_location_client(flow, monkeypatch)
+    filtered = client.place_details.return_value
+
+    async def place_details(place_id, *, filter=PLACE_AUTOCOMPLETE_FILTER, **_kw):
+        if filter != PLACE_AUTOCOMPLETE_FILTER:
+            raise BoMApiError(503, "unfiltered")
+        return deepcopy(filtered)
+
+    client.place_details.side_effect = place_details
+    await flow.async_step_init()
+    result = await flow.async_step_coordinates(
+        {CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.2}
+    )
+
+    assert result["step_id"] == "weather_name"
+    assert list(flow._station_choices()) == ["auto", "123", "456"]
+    assert "unfiltered" in caplog.text
