@@ -38,6 +38,9 @@ async def search_places(client: NewApiClient, query: str) -> list[dict[str, Any]
     for candidate in candidates:
         if not isinstance(candidate, dict) or not candidate.get("id"):
             continue
+        # Autocomplete also returns stations, which have no place details.
+        if candidate.get("type", "place") != "place":
+            continue
         coordinate = candidate.get("coordinate")
         if not candidate.get("name") or not isinstance(coordinate, dict):
             continue
