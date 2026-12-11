@@ -24,6 +24,8 @@ PLACE_AUTOCOMPLETE_FILTER = (
     "nearby_type:bom_stn,elevation:300,capability:SENSOR_TEMPERATURE_DB,"
     "match_coastal_status:true"
 )
+# observations/latest-list returns HTTP 422 for more station ids than this.
+LATEST_LIST_MAX_STATIONS = 10
 DEFAULT_HEADERS = {"User-Agent": "MakeThisAPIOpenSource/1.0.0"}
 _LOGGER = logging.getLogger(__name__)
 
@@ -247,14 +249,37 @@ class NewApiClient:
         )
 
     async def latest_observations_list(self, station_ids: Sequence[str]):
-        """Fetch latest surface-air observations for multiple stations."""
+        """Fetch latest surface-air observations for multiple stations.
+
+        BoM rejects requests for more than ``LATEST_LIST_MAX_STATIONS`` stations
+        with HTTP 422, so larger lists are fetched in batches and their
+        ``obs_list`` rows combined in request order.
+        """
         if not station_ids or isinstance(station_ids, str):
             raise ValueError("A non-empty sequence of station IDs is required")
-        params = [("bom_stn_num", str(station_id)) for station_id in station_ids]
-        params.append(("include_qc_results", "false"))
-        return await self._get_json(
-            f"{API_BASE}/observations/latest-list/atm/surf_air", params=params
-        )
+        station_ids = [str(station_id) for station_id in station_ids]
+        payloads = []
+        for start in range(0, len(station_ids), LATEST_LIST_MAX_STATIONS):
+            params = [
+                ("bom_stn_num", station_id)
+                for station_id in station_ids[start : start + LATEST_LIST_MAX_STATIONS]
+            ]
+            params.append(("include_qc_results", "false"))
+            payloads.append(
+                await self._get_json(
+                    f"{API_BASE}/observations/latest-list/atm/surf_air", params=params
+                )
+            )
+        if len(payloads) == 1:
+            return payloads[0]
+        rows = []
+        for payload in payloads:
+            batch_rows = payload.get("obs_list") if isinstance(payload, dict) else None
+            if not isinstance(batch_rows, list):
+                # Hand the malformed batch to the caller's own validation.
+                return payload
+            rows.extend(batch_rows)
+        return {**payloads[0], "obs_list": rows}
 
     async def warnings(self, longitude: float, latitude: float):
         """Fetch warnings with coordinates truncated toward zero to two decimals."""

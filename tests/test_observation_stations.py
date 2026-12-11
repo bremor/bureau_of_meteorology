@@ -13,7 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from custom_components.bureau_of_meteorology.PyBoM.api_client import BoMApiError
+from custom_components.bureau_of_meteorology.PyBoM.api_client import (
+    BoMApiError,
+    NewApiClient,
+)
 from custom_components.bureau_of_meteorology.PyBoM.observation_stations import (
     eligible_observations,
     observation_stations,
@@ -269,3 +272,54 @@ async def test_temporary_confirmation_failure_stops_fanout(client, place, error)
     with pytest.raises(type(error)):
         await validate_observation_stations(client, place)
     client.latest_observations.assert_awaited_once_with("00123")
+
+
+class _LatestListResponse:
+    def __init__(self, status, payload):
+        self.status = status
+        self._payload = payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    async def json(self):
+        return self._payload
+
+
+class _LatestListSession:
+    """Emulate BoM's latest-list endpoint, which rejects more than 10 stations."""
+
+    def __init__(self):
+        self.requested = []
+
+    def get(self, url, *, params=None, headers=None):
+        station_ids = [value for key, value in params if key == "bom_stn_num"]
+        self.requested.append(station_ids)
+        if len(station_ids) > 10:
+            return _LatestListResponse(422, {"errors": [{"code": "DMP-OR-S0034"}]})
+        return _LatestListResponse(
+            200, {"obs_list": [observation(station) for station in station_ids]}
+        )
+
+
+@pytest.mark.asyncio
+async def test_more_than_ten_candidates_are_validated_in_batches(client):
+    """Laverton, VIC: nearest station plus ten distinct nearby stations (#434)."""
+    nearby = ["87185", "86338", "87113", "86077", "86371"]
+    nearby += ["86388", "87184", "86361", "86373", "90180"]
+    place = {
+        "location_hierarchy": {
+            "nearest": {"id": "87031", "name": "Laverton RAAF"},
+            "nearby": [{"id": station, "name": station} for station in nearby],
+        }
+    }
+    session = _LatestListSession()
+
+    result = await validate_observation_stations(NewApiClient(session), place)
+
+    assert list(result) == ["87031", *nearby]
+    assert all(candidate.availability == "available" for candidate in result.values())
+    assert all(len(batch) <= 10 for batch in session.requested)
