@@ -66,7 +66,10 @@ class FakeApiClient(NewApiClient):
                 }
             },
             "obs": {
-                "datetime_utc": datetime.now(UTC).isoformat(),
+                # A minute old: datetime.now() can read slightly ahead of
+                # time.time() on Windows, which made a "now" reading look
+                # like a future observation and fail eligibility.
+                "datetime_utc": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
                 "temp": {
                     "dry_bulb_1min_cel": 23.6,
                     "apparent_1min_cel": 25.25,
