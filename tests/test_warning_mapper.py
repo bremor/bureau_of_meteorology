@@ -100,6 +100,112 @@ def test_map_warning_list_existing_field_rules(fields, expected):
     assert result["data"][0] is not warning
 
 
+def test_map_warning_list_normalises_storm_display_fields():
+    area = (
+        "<p>parts of Darling Downs and Granite Belt and Southeast Coast Forecast "
+        "Districts.</p>\n\n<p></p>"
+    )
+    source = {
+        "id": "IDQ21033",
+        "type": "WST",
+        "title": "<p>Severe Thunderstorm Warning</p> <p>for HEAVY RAINFALL</p>",
+        "sub_title": area,
+        "area_summary": [area],
+        "phenomena_summary": "<p>for HEAVY RAINFALL</p>",
+        "issue_type": "Alert",
+        "severity_code": ["STD"],
+        "issue_datetime_utc": "2026-12-12T12:16:10Z",
+        "expires_datetime_utc": "2026-12-12T17:16:03Z",
+    }
+    before = deepcopy(source)
+    result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
+    plain_area = (
+        "parts of Darling Downs and Granite Belt and Southeast Coast Forecast "
+        "Districts."
+    )
+    assert result["data"] == [
+        {
+            **source,
+            "type": "severe_thunderstorm_warning",
+            "title": "Severe Thunderstorm Warning for HEAVY RAINFALL",
+            "sub_title": plain_area,
+            "area_summary": [plain_area],
+            "phenomena_summary": "for HEAVY RAINFALL",
+            "issue_time": source["issue_datetime_utc"],
+            "expiry_time": source["expires_datetime_utc"],
+            "phase": "alert",
+        }
+    ]
+    assert source == before
+    assert result["data"][0]["area_summary"] is not source["area_summary"]
+
+
+@pytest.mark.parametrize(
+    "key", ["title", "sub_title", "area_summary", "phenomena_summary"]
+)
+@pytest.mark.parametrize(
+    "value", [None, "", " \n\t", "<p></p>", "<script>hidden</script>", 0, False]
+)
+def test_map_warning_list_omits_unusable_display_fields(key, value):
+    result = map_warning_list(
+        {"warnings": [{"id": "synthetic", key: value}]}, timestamp=lambda: "fixed"
+    )
+    assert result["data"] == [{"id": "synthetic"}]
+
+
+@pytest.mark.parametrize("key", ["area_summary", "phenomena_summary"])
+def test_map_warning_list_keeps_summary_list_shape_order_and_structure(key):
+    value = [
+        "<p>First &amp; second</p>",
+        None,
+        "<p></p>",
+        "<ul><li>Area<ol><li>Subarea</li></ol></li></ul>",
+        "First & second",
+        42,
+    ]
+    source = {"id": "synthetic", key: value}
+    before = deepcopy(source)
+    result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
+    assert result["data"][0][key] == [
+        "First & second",
+        "• Area\n    1. Subarea",
+        "First & second",
+    ]
+    assert source == before
+
+
+@pytest.mark.parametrize("key", ["area_summary", "phenomena_summary"])
+@pytest.mark.parametrize("value", [[], [None, "<p></p>", " "]])
+def test_map_warning_list_omits_empty_summary_lists(key, value):
+    result = map_warning_list(
+        {"warnings": [{"id": "synthetic", key: value}]}, timestamp=lambda: "fixed"
+    )
+    assert result["data"] == [{"id": "synthetic"}]
+
+
+def test_map_warning_list_preserves_plain_heatwave_and_unknown_fields():
+    source = {
+        "id": "IDQ21013",
+        "type": "WHW",
+        "title": "Heatwave warning",
+        "sub_title": "Queensland",
+        "area_summary": "Peninsula\n\n- Coast\n    - District",
+        "phenomena_summary": "<p>Severe heatwave</p>",
+        "custom": {"text": "<p>Unmapped source text</p>", "none": None},
+        "other": False,
+        "zero": 0,
+    }
+    result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
+    assert result["data"] == [
+        {
+            **source,
+            "type": "heatwave_warning",
+            "area_summary": "Peninsula\n- Coast\n    - District",
+            "phenomena_summary": "Severe heatwave",
+        }
+    ]
+
+
 def test_map_warning_list_empty_snapshot_uses_timestamp_once():
     calls = []
 

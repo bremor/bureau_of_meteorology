@@ -5,6 +5,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from .warning_parser import normalise_warning_text
+
 
 def valid_warning_list(payload: Any) -> bool:
     """Check the existing coordinate warning list shape and identifiers."""
@@ -20,10 +22,32 @@ def valid_warning_list(payload: Any) -> bool:
     )
 
 
+def _normalise_display_fields(warning: dict[str, Any]) -> None:
+    """Clean known human-readable fields without altering identifiers or codes."""
+    for key in ("title", "sub_title", "area_summary", "phenomena_summary"):
+        if key not in warning:
+            continue
+        value = warning[key]
+        cleaned: str | list[str]
+        if isinstance(value, list) and key in ("area_summary", "phenomena_summary"):
+            # Keep each affected area or phenomenon separate and in source order.
+            texts = [normalise_warning_text(item) for item in value]
+            cleaned = [text for text in texts if text]
+        else:
+            cleaned = normalise_warning_text(value)
+            if key in ("title", "sub_title"):
+                # Titles are display labels; HTML paragraph boundaries are spaces.
+                cleaned = " ".join(cleaned.split())
+        if cleaned:
+            warning[key] = cleaned
+        else:
+            del warning[key]
+
+
 def map_warning_list(
     warnings_payload: dict[str, Any], *, timestamp: Callable[[], str]
 ) -> dict[str, Any]:
-    """Map warnings, omitting null fields while preserving type and phase rules."""
+    """Clean display text and omit nulls while preserving type and phase rules."""
     warning_types = {
         "WST": "severe_thunderstorm_warning",
         "STW": "severe_thunderstorm_warning",
@@ -39,6 +63,7 @@ def map_warning_list(
     warnings = []
     for item in warnings_payload["warnings"]:
         warning = dict(item)
+        _normalise_display_fields(warning)
         warning_type = warning.get("type")
         if isinstance(warning_type, str):
             warning["type"] = warning_types.get(warning_type, warning_type)

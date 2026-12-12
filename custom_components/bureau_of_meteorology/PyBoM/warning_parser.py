@@ -28,6 +28,11 @@ _PLAIN_LIST_ITEM = re.compile(_LIST_MARKER)
 _TEXT_BOUNDARY = re.compile(r"\r?\n[ \t]*\r?\n|\r?\n(?=[ \t]*" + _LIST_MARKER + ")")
 
 
+def normalise_warning_text(value: object) -> str:
+    """Expose the warning text normaliser for list and detail display fields."""
+    return _normalise_text(value)
+
+
 def _list_number(value: str | None) -> int | None:
     """Read a bounded HTML start/value attribute, not arbitrary markup."""
     if value is not None and re.fullmatch(r"[+-]?[0-9]{1,9}", value.strip()):
