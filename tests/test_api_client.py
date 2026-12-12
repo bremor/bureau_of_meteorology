@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
 
 from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     API_BASE,
+    PICKER_STATION_FILTER,
     PLACE_AUTOCOMPLETE_FILTER,
     BoMApiError,
     NewApiClient,
@@ -85,6 +86,18 @@ class Session:
             "/locations/places/details/place/o6051889726",
             {
                 "filter": PLACE_AUTOCOMPLETE_FILTER,
+                "radius": "100000",
+                "nearby_limit": "10",
+            },
+            None,
+        ),
+        (
+            "place_details",
+            ("o6051889726",),
+            {"filter": PICKER_STATION_FILTER},
+            "/locations/places/details/place/o6051889726",
+            {
+                "filter": "nearby_type:bom_stn,capability:SENSOR_TEMPERATURE_DB",
                 "radius": "100000",
                 "nearby_limit": "10",
             },
@@ -387,6 +400,76 @@ def test_observation_mapper_converts_units_and_uses_station_fallbacks():
         "distance": 3,
     }
     assert result["data"]["rain_since_9am"] == 1.2
+
+
+def test_observation_mapper_maps_native_weather_measurements():
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {"dry_bulb_1min_cel": 23.6, "dew_pnt_1min_cel": -2.5},
+                "pres": {"msl_hpa": 1013.25, "qnh_hpa": 999.5},
+                "visibility": {"horiz_m": 750},
+                "wind": {"gust_speed_10m_mps": 5, "gust_speed_10m_max_mps": 10},
+            }
+        },
+    )["data"]
+
+    assert data["dew_point"] == -2.5
+    assert data["pressure_msl"] == 1013.25
+    assert data["visibility_kilometre"] == 0.75
+    assert data["current_gust_speed_kilometre"] == 18
+    assert data["gust"]["speed_kilometre"] == 18
+
+
+@pytest.mark.parametrize("value", [None, True, "12", {}, float("nan"), float("inf")])
+def test_observation_mapper_ignores_invalid_optional_measurements(value):
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {"dry_bulb_1min_cel": 23.6, "dew_pnt_1min_cel": value},
+                "pres": {"msl_hpa": value},
+                "visibility": {"horiz_m": value},
+                "wind": {"gust_speed_10m_mps": value, "gust_speed_10m_max_mps": 4},
+            }
+        },
+    )["data"]
+
+    assert data["temp"] == 23.6
+    assert data["dew_point"] is None
+    assert data["pressure_msl"] is None
+    assert data["visibility_kilometre"] is None
+    assert data["current_gust_speed_kilometre"] is None
+    assert data["gust"]["speed_kilometre"] == 14
+
+
+def test_observation_mapper_preserves_zero_optional_measurements():
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {"dew_pnt_1min_cel": 0},
+                "visibility": {"horiz_m": 0},
+                "wind": {"gust_speed_10m_mps": 0, "gust_speed_10m_max_mps": 4},
+            }
+        },
+    )["data"]
+
+    assert data["dew_point"] == 0
+    assert data["visibility_kilometre"] == 0
+    assert data["current_gust_speed_kilometre"] == 0
+    assert data["gust"]["speed_kilometre"] == 0
+
+
+@pytest.mark.parametrize("group", [None, [], "invalid", 42])
+def test_observation_mapper_handles_malformed_optional_groups(group):
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {}, {"obs": {"pres": group, "visibility": group}}
+    )["data"]
+
+    assert data["pressure_msl"] is None
+    assert data["visibility_kilometre"] is None
 
 
 def test_observation_mapper_uses_selected_station_metadata():

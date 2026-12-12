@@ -324,6 +324,19 @@ class NewApiPayloadMapper:
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     @staticmethod
+    def _optional_measurement(group, key, *, minimum=None):
+        """Return a finite numeric observation, without coercing invalid values."""
+        value = group.get(key) if isinstance(group, dict) else None
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and (minimum is None or value >= minimum)
+        ):
+            return value
+        return None
+
+    @staticmethod
     def _speed_mps_to_kmh(speed_mps):
         return None if speed_mps is None else round(speed_mps * 3.6)
 
@@ -508,10 +521,14 @@ class NewApiPayloadMapper:
             if wind.get("speed_10m_mps") is not None
             else wind.get("speed_10m_avg_mps")
         )
+        current_gust = cls._optional_measurement(wind, "gust_speed_10m_mps", minimum=0)
         gust = (
-            wind.get("gust_speed_10m_mps")
-            if wind.get("gust_speed_10m_mps") is not None
-            else wind.get("gust_speed_10m_max_mps")
+            current_gust
+            if current_gust is not None
+            else cls._optional_measurement(wind, "gust_speed_10m_max_mps", minimum=0)
+        )
+        visibility = cls._optional_measurement(
+            observation.get("visibility"), "horiz_m", minimum=0
         )
 
         return {
@@ -523,6 +540,14 @@ class NewApiPayloadMapper:
             "data": {
                 "temp": temp.get("dry_bulb_1min_cel"),
                 "temp_feels_like": temp.get("apparent_1min_cel"),
+                "dew_point": cls._optional_measurement(temp, "dew_pnt_1min_cel"),
+                "pressure_msl": cls._optional_measurement(
+                    observation.get("pres"), "msl_hpa", minimum=0
+                ),
+                "visibility_kilometre": (
+                    None if visibility is None else visibility / 1000
+                ),
+                "current_gust_speed_kilometre": cls._speed_mps_to_kmh(current_gust),
                 "wind": {
                     "speed_kilometre": cls._speed_mps_to_kmh(speed),
                     "speed_knot": cls._speed_mps_to_knots(speed),
