@@ -417,6 +417,8 @@ class NewApiCollector:
                 except Exception as err:  # noqa: BLE001
                     # Keep the authoritative base list even if optional work fails.
                     # CancelledError is not an Exception and still propagates.
+                    for warning in self.warnings_data["data"]:
+                        warning["enrichment_status"] = "unavailable"
                     _LOGGER.warning("Warning enrichment failed: %s", type(err).__name__)
 
         self.last_update_success = (

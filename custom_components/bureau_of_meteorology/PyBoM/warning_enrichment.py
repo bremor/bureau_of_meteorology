@@ -108,6 +108,8 @@ class WarningEnrichment:
 
         No enrichment is attempted by default, for failed updates, malformed
         snapshots or duplicate product IDs. Valid empty lists prune revisions.
+        Fresh valid snapshots report complete, unavailable or not_applicable
+        per warning only when enrichment is enabled.
         The caller owns the base list, availability and scheduling semantics.
         """
         enriched = deepcopy(snapshot)
@@ -120,6 +122,8 @@ class WarningEnrichment:
         ):
             return enriched
         warnings = enriched["data"]
+        for warning in warnings:
+            warning["enrichment_status"] = "unavailable"
         if len({warning["id"] for warning in warnings}) != len(warnings):
             return enriched
 
@@ -130,12 +134,13 @@ class WarningEnrichment:
     async def _enrich_fresh(self, warnings: list[dict[str, Any]]) -> None:
         """Prune, apply cached fields and attempt bounded round-robin requests."""
         now = self._wall_time()
-        active = {
-            revision: warning
-            for warning in warnings
-            if (revision := warning_revision(warning)) is not None
-            and not warning_is_expired(warning, now)
-        }
+        active = {}
+        for warning in warnings:
+            revision = warning_revision(warning)
+            if revision is None or warning_is_expired(warning, now):
+                warning["enrichment_status"] = "not_applicable"
+            else:
+                active[revision] = warning
         start = self._monotonic()
         for revision, entry in list(self._entries.items()):
             if revision not in active or (isinstance(entry, float) and entry <= start):
@@ -145,6 +150,8 @@ class WarningEnrichment:
         for revision, warning in active.items():
             entry = self._entries.get(revision)
             if isinstance(entry, dict):
+                if entry:
+                    warning["enrichment_status"] = "complete"
                 for key, value in entry.items():
                     warning.setdefault(key, value)
 
@@ -171,6 +178,7 @@ class WarningEnrichment:
                 continue
             warning = active[revision]
             if warning_is_expired(warning, self._wall_time()):
+                warning["enrichment_status"] = "not_applicable"
                 continue
             if not self._make_room():
                 break
@@ -190,7 +198,10 @@ class WarningEnrichment:
                 self._failed(revision, error)
                 continue
             if warning_is_expired(warning, self._wall_time()):
+                warning["enrichment_status"] = "not_applicable"
                 continue
             self._entries[revision] = fields
+            if fields:
+                warning["enrichment_status"] = "complete"
             for key, value in fields.items():
                 warning.setdefault(key, value)

@@ -1245,7 +1245,7 @@ async def test_observed_warning_types_preserve_list_membership():
         {**warnings[0], "type": "flood_warning", "phase": "update"},
         {**warnings[1], "type": "heatwave_warning", "phase": "cancelled"},
         {**warnings[2], "type": "marine_wind_warning", "phase": "cancelled"},
-        {**warnings[3], "type": "ocean_wind_warning"},
+        {"id": "synthetic-4", "type": "ocean_wind_warning"},
         {**warnings[4], "type": "fire_weather_warning"},
         {**warnings[5], "type": "sheep_graziers_warning", "phase": "cancelled"},
         {**warnings[6], "type": "severe_thunderstorm_warning"},
@@ -1371,6 +1371,7 @@ async def test_warning_enrichment_disabled_by_default():
     assert (await collector.async_update())["warnings"] == 1
     client.warning_details.assert_not_awaited()
     assert "summary" not in collector.warnings_data["data"][0]
+    assert "enrichment_status" not in collector.warnings_data["data"][0]
     assert collector.warnings_update_success is True
     assert collector.last_update_success is True
 
@@ -1394,6 +1395,7 @@ async def test_enabled_enrichment_refresh_cache_failure_and_recovery(monkeypatch
         "type": "flood_warning",
         "issue_time": warning["issue_datetime_utc"],
         "summary": "Synthetic flood information",
+        "enrichment_status": "complete",
     }
     assert collector._cache["warnings"]["data"] == {"warnings": [warning]}
     client.warning_details.assert_awaited_once_with(warning["id"])
@@ -1445,6 +1447,7 @@ async def test_enabled_enrichment_refresh_cache_failure_and_recovery(monkeypatch
     client.warning_details.side_effect = TimeoutError
     assert (await collector.async_update())["warnings"] == 1
     assert "summary" not in collector.warnings_data["data"][0]
+    assert collector.warnings_data["data"][0]["enrichment_status"] == "unavailable"
     assert collector.last_update_success is True
     assert collector.warnings_update_success is True
     assert client.warning_details.await_count == 2
@@ -1478,6 +1481,7 @@ async def test_warning_enrichment_preserves_base_when_orchestration_raises(monke
     assert (await collector.async_update())["warnings"] == 1
     assert collector.warnings_data["data"][0]["id"] == warning["id"]
     assert "summary" not in collector.warnings_data["data"][0]
+    assert collector.warnings_data["data"][0]["enrichment_status"] == "unavailable"
     assert collector.last_update_success is True
     assert collector.warnings_update_success is True
     enrich.assert_awaited_once()

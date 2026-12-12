@@ -13,8 +13,6 @@ This Home Assistant custom component uses the [Bureau of Meteorology (BOM)](http
 
 Install via HACS (default store) or install manually by copying the files in a new 'custom_components/bureau_of_meteorology' directory.
 
-[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=bureau_of_meteorology)
-
 ## Configuration
 
 After you have installed the custom component (see above):
@@ -28,9 +26,15 @@ To update an existing location or its sensors, open the integration and click
 `Configure`. Saved options are used as defaults, falling back to the original
 configuration for settings that have not been changed.
 
-When creating or configuring a warnings sensor, select **Enable extended warning
-information** to retrieve the warning summary and weather situation, when
+When creating or configuring a warnings sensor, select **Enable Warning
+Enrichment** to retrieve the warning summary and weather situation, when
 available. This option is off by default and makes additional BoM API requests.
+
+When enabled, each warning reports `enrichment_status`: `complete` (additional
+content available), `unavailable` (no usable content, a failed request or
+awaiting retrieval), or `not_applicable` (expired or no valid revision). The
+status is omitted when enrichment is disabled. Null top-level warning fields
+are omitted regardless of the enrichment setting.
 
 ## Troubleshooting
 
@@ -50,4 +54,4 @@ logger:
 
 ## Release Notes
 
-See [Releases](https://github.com/bremor/bureau_of_meteorology/releases)
+See [Releases](releases)

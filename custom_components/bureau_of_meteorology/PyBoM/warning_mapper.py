@@ -23,7 +23,7 @@ def valid_warning_list(payload: Any) -> bool:
 def map_warning_list(
     warnings_payload: dict[str, Any], *, timestamp: Callable[[], str]
 ) -> dict[str, Any]:
-    """Map an accepted warning list, preserving existing field and phase rules."""
+    """Map warnings, omitting null fields while preserving type and phase rules."""
     warning_types = {
         "WST": "severe_thunderstorm_warning",
         "STW": "severe_thunderstorm_warning",
@@ -55,7 +55,9 @@ def map_warning_list(
             if phase.startswith("cancel") or "CAN" in severity:
                 phase = "cancelled"
             warning["phase"] = phase
-        warnings.append(warning)
+        warnings.append(
+            {key: value for key, value in warning.items() if value is not None}
+        )
     return {
         "metadata": {"response_timestamp": timestamp()},
         "data": warnings,

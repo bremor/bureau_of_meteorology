@@ -88,7 +88,13 @@ def test_map_warning_list_existing_field_rules(fields, expected):
 
     assert result == {
         "metadata": {"response_timestamp": "fixed"},
-        "data": [{**warning, **expected}],
+        "data": [
+            {
+                key: value
+                for key, value in {**warning, **expected}.items()
+                if value is not None
+            }
+        ],
     }
     assert payload == before
     assert result["data"][0] is not warning
@@ -232,3 +238,39 @@ def test_details_reject_missing_envelope(payload):
 def test_expiry_is_only_a_valid_offset_aware_instant(expiry, expected):
     now = REVISION[1].timestamp()
     assert warning_is_expired({"expiry_time": expiry}, now) is expected
+
+
+def test_map_warning_list_omits_only_top_level_nulls():
+    warning = {
+        "id": "IDQ00000",
+        "type": "WHW",
+        "area_summary": None,
+        "phenomena_summary": None,
+        "issue_datetime_utc": "2026-01-01T00:00:00Z",
+        "expires_datetime_utc": None,
+        "severity_code": ["SEV"],
+        "zero": 0,
+        "flag": False,
+        "empty_text": "",
+        "empty_list": [],
+        "empty_object": {},
+        "nested": {"source": None},
+    }
+    before = deepcopy(warning)
+    result = map_warning_list({"warnings": [warning]}, timestamp=lambda: "fixed")
+    assert result["data"] == [
+        {
+            "id": "IDQ00000",
+            "type": "heatwave_warning",
+            "issue_datetime_utc": "2026-01-01T00:00:00Z",
+            "issue_time": "2026-01-01T00:00:00Z",
+            "severity_code": ["SEV"],
+            "zero": 0,
+            "flag": False,
+            "empty_text": "",
+            "empty_list": [],
+            "empty_object": {},
+            "nested": {"source": None},
+        }
+    ]
+    assert warning == before

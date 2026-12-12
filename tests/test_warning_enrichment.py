@@ -62,6 +62,13 @@ def snapshot(*warnings):
     return map_warning_list({"warnings": list(warnings)}, timestamp=lambda: "fixed")
 
 
+def with_status(base, status):
+    return {
+        **base,
+        "data": [{**item, "enrichment_status": status} for item in base["data"]],
+    }
+
+
 def details(product_id=PRODUCT, issue=ISSUE, text="Example summary"):
     return {
         "ref": {"product": {"number": product_id}},
@@ -111,6 +118,7 @@ async def test_cache_unchanged_revision_and_copy_isolation(enrichment, fetcher):
         **base["data"][0],
         "summary": "Example summary",
         "weather_situation": "Example trough",
+        "enrichment_status": "complete",
     }
     assert result["metadata"] == base["metadata"]
     assert base == before
@@ -120,6 +128,7 @@ async def test_cache_unchanged_revision_and_copy_isolation(enrichment, fetcher):
     equivalent = snapshot(warning(issue="2026-01-01T10:00:00+10:00"))
     second = await enrichment.enrich(equivalent, fresh=True)
     assert second["data"][0]["summary"] == "Example summary"
+    assert second["data"][0]["enrichment_status"] == "complete"
     assert second["data"][0]["issue_time"] == "2026-01-01T10:00:00+10:00"
     assert second["data"][0]["severity_code"] == ["STD", "CAN"]
     assert base == before
@@ -129,7 +138,7 @@ async def test_cache_unchanged_revision_and_copy_isolation(enrichment, fetcher):
 @pytest.mark.asyncio
 async def test_base_fields_take_precedence(enrichment, fetcher):
     base = snapshot(warning(summary="base", weather_situation="source"))
-    assert await enrichment.enrich(base, fresh=True) == base
+    assert await enrichment.enrich(base, fresh=True) == with_status(base, "complete")
     fetcher.assert_awaited_once_with(PRODUCT)
 
 
@@ -139,9 +148,13 @@ async def test_changed_revision_never_reuses_previous_text(enrichment, fetcher):
     assert (await enrichment.enrich(first, fresh=True))["data"][0]["summary"]
     next_base = snapshot(warning(issue=UPDATED))
     # Details endpoint still returns the previous revision.
-    assert await enrichment.enrich(next_base, fresh=True) == next_base
+    assert await enrichment.enrich(next_base, fresh=True) == with_status(
+        next_base, "unavailable"
+    )
     assert fetcher.await_count == 2
-    assert await enrichment.enrich(next_base, fresh=True) == next_base
+    assert await enrichment.enrich(next_base, fresh=True) == with_status(
+        next_base, "unavailable"
+    )
     assert fetcher.await_count == 2
 
 
@@ -195,7 +208,9 @@ async def test_duplicate_ids_are_not_authoritative_for_enrichment(enrichment, fe
     base = snapshot(warning())
     await enrichment.enrich(base, fresh=True)
     duplicate = snapshot(warning(OTHER), warning(OTHER, issue=UPDATED))
-    assert await enrichment.enrich(duplicate, fresh=True) == duplicate
+    assert await enrichment.enrich(duplicate, fresh=True) == with_status(
+        duplicate, "unavailable"
+    )
     await enrichment.enrich(base, fresh=True)
     fetcher.assert_awaited_once_with(PRODUCT)
 
@@ -209,7 +224,7 @@ async def test_ineligible_or_expired_warnings_stay_in_base_list(enrichment, fetc
         warning(THIRD, expiry_time="2026-01-02T00:00:00Z"),
     )
     result = await enrichment.enrich(base, fresh=True)
-    assert result["data"][:3] == base["data"][:3]
+    assert result["data"][:3] == with_status(base, "not_applicable")["data"][:3]
     assert result["data"][3]["summary"] == "Example summary"
     assert len(result["data"]) == 4
     fetcher.assert_awaited_once_with(THIRD)
@@ -220,7 +235,9 @@ async def test_expired_cached_revision_is_not_published(enrichment, fetcher, clo
     base = snapshot(warning(expires_datetime_utc="2026-01-01T00:00:01Z"))
     await enrichment.enrich(base, fresh=True)
     clock.advance(1)
-    assert await enrichment.enrich(base, fresh=True) == base
+    assert await enrichment.enrich(base, fresh=True) == with_status(
+        base, "not_applicable"
+    )
     assert not enrichment._entries
     fetcher.assert_awaited_once_with(PRODUCT)
 
@@ -233,7 +250,9 @@ async def test_valid_empty_content_is_cached(enrichment, fetcher):
     fetcher.return_value = data
     base = snapshot(warning())
     for _ in range(2):
-        assert await enrichment.enrich(base, fresh=True) == base
+        assert await enrichment.enrich(base, fresh=True) == with_status(
+            base, "unavailable"
+        )
     fetcher.assert_awaited_once_with(PRODUCT)
 
 
@@ -261,7 +280,7 @@ async def test_failure_isolated_and_retried_only_after_cooldown(
     fetcher.side_effect = get
     base = snapshot(warning(), warning(OTHER))
     result = await enrichment.enrich(base, fresh=True)
-    assert result["data"][0] == base["data"][0]
+    assert result["data"][0] == with_status(base, "unavailable")["data"][0]
     assert result["data"][1]["summary"] == "Example summary"
     clock.advance(899)
     await enrichment.enrich(base, fresh=True)
@@ -270,6 +289,7 @@ async def test_failure_isolated_and_retried_only_after_cooldown(
     fetcher.side_effect = lambda product_id: details(product_id)
     recovered = await enrichment.enrich(base, fresh=True)
     assert recovered["data"][0]["summary"] == "Example summary"
+    assert recovered["data"][0]["enrichment_status"] == "complete"
     assert fetcher.await_args_list == [call(PRODUCT), call(OTHER), call(PRODUCT)]
 
 
@@ -280,10 +300,10 @@ async def test_denial_sticky_for_entry_even_after_clear(
 ):
     fetcher.side_effect = WarningDetailsApiError(status, "https://example.invalid")
     base = snapshot(warning(), warning(OTHER))
-    assert await enrichment.enrich(base, fresh=True) == base
+    assert await enrichment.enrich(base, fresh=True) == with_status(base, "unavailable")
     await enrichment.enrich(snapshot(), fresh=True)
     clock.advance(100_000)
-    assert await enrichment.enrich(base, fresh=True) == base
+    assert await enrichment.enrich(base, fresh=True) == with_status(base, "unavailable")
     fetcher.assert_awaited_once_with(PRODUCT)
     assert enrichment._access_denied
     second = WarningEnrichment(
@@ -317,7 +337,7 @@ async def test_endpoint_backoff_survives_clear(
         status, "https://example.invalid", retry_after=header
     )
     base = snapshot(warning(), warning(OTHER))
-    assert await enrichment.enrich(base, fresh=True) == base
+    assert await enrichment.enrich(base, fresh=True) == with_status(base, "unavailable")
     await enrichment.enrich(snapshot(), fresh=True)
     clock.advance(delay - 1)
     await enrichment.enrich(base, fresh=True)
@@ -347,6 +367,15 @@ async def test_round_robin_budget_and_cache_reuse(enrichment, fetcher):
     for expected in (4, 8, 11, 11):
         result = await enrichment.enrich(base, fresh=True)
         assert sum("summary" in item for item in result["data"]) == expected
+        assert (
+            sum(item["enrichment_status"] == "complete" for item in result["data"])
+            == expected
+        )
+        assert all(
+            item["enrichment_status"] == "unavailable"
+            for item in result["data"]
+            if "summary" not in item
+        )
         assert fetcher.await_count == expected
         assert [item["id"] for item in result["data"]] == ids
     assert fetcher.await_args_list == [call(product_id) for product_id in ids]
@@ -374,7 +403,9 @@ async def test_capacity_never_evicts_active_failure_cooldowns(
     fetcher.side_effect = ValueError("failure")
     base = snapshot(warning(), warning(OTHER), warning(THIRD))
     for _ in range(3):
-        assert await enrichment.enrich(base, fresh=True) == base
+        assert await enrichment.enrich(base, fresh=True) == with_status(
+            base, "unavailable"
+        )
     assert fetcher.await_args_list == [call(PRODUCT), call(OTHER)]
     clock.advance(900)
     fetcher.side_effect = lambda product_id: details(product_id)
@@ -395,7 +426,7 @@ async def test_total_refresh_budget_stops_additional_requests(
     base = snapshot(warning(), warning(OTHER))
     result = await enrichment.enrich(base, fresh=True)
     assert result["data"][0]["summary"]
-    assert result["data"][1] == base["data"][1]
+    assert result["data"][1] == with_status(base, "unavailable")["data"][1]
     fetcher.assert_awaited_once_with(PRODUCT)
 
 
@@ -408,7 +439,7 @@ async def test_actual_async_timeout_isolated(monkeypatch, enrichment, fetcher):
 
     fetcher.side_effect = wait_forever
     base = snapshot(warning())
-    assert await enrichment.enrich(base, fresh=True) == base
+    assert await enrichment.enrich(base, fresh=True) == with_status(base, "unavailable")
     fetcher.assert_awaited_once_with(PRODUCT)
 
 
@@ -443,11 +474,11 @@ async def test_parser_failure_and_oversize_are_not_successful_cache(
     fetcher.side_effect = None
     fetcher.return_value = malformed
     base = snapshot(warning())
-    assert await enrichment.enrich(base, fresh=True) == base
+    assert await enrichment.enrich(base, fresh=True) == with_status(base, "unavailable")
     clock.advance(900)
     monkeypatch.setattr(warning_enrichment, "MAX_TEXT_CHARS", 1)
     fetcher.return_value = details()
-    assert await enrichment.enrich(base, fresh=True) == base
+    assert await enrichment.enrich(base, fresh=True) == with_status(base, "unavailable")
     clock.advance(900)
     monkeypatch.setattr(warning_enrichment, "MAX_TEXT_CHARS", 32768)
     assert (await enrichment.enrich(base, fresh=True))["data"][0]["summary"]
@@ -517,7 +548,9 @@ async def test_expiry_during_fetch_skips_publication_and_later_expired_requests(
         warning(expires_datetime_utc=expiry),
         warning(OTHER, expires_datetime_utc=expiry),
     )
-    assert await enrichment.enrich(base, fresh=True) == base
+    assert await enrichment.enrich(base, fresh=True) == with_status(
+        base, "not_applicable"
+    )
     assert not enrichment._entries
     fetcher.assert_awaited_once_with(PRODUCT)
 
@@ -529,8 +562,28 @@ async def test_revision_mismatch_rejected_then_recovered(
 ):
     fetcher.side_effect = lambda product_id: details(product_id, issue)
     base = snapshot(warning())
-    assert await enrichment.enrich(base, fresh=True) == base
+    assert await enrichment.enrich(base, fresh=True) == with_status(base, "unavailable")
     clock.advance(900)
     fetcher.side_effect = lambda product_id: details(product_id)
     assert (await enrichment.enrich(base, fresh=True))["data"][0]["summary"]
     assert fetcher.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_summary_only_warning_enrichment_is_complete(enrichment, fetcher):
+    data = details()
+    data["warning"]["info"] = [{"summary": "Heatwave information"}]
+    fetcher.side_effect = None
+    fetcher.return_value = data
+    base = snapshot(warning(type="WHW", area_summary=None, summary=None))
+    expected = {
+        **base["data"][0],
+        "summary": "Heatwave information",
+        "enrichment_status": "complete",
+    }
+    for _ in range(2):
+        assert (await enrichment.enrich(base, fresh=True))["data"] == [expected]
+    assert "summary" not in base["data"][0]
+    assert "area_summary" not in base["data"][0]
+    assert "weather_situation" not in expected
+    fetcher.assert_awaited_once_with(PRODUCT)

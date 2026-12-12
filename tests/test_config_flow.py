@@ -683,6 +683,9 @@ def test_warning_enrichment_translations():
             step["data"][CONF_WARNING_ENRICHMENT]
             == (translated["data"][CONF_WARNING_ENRICHMENT])
         )
+        assert step["data"][CONF_WARNING_ENRICHMENT].startswith(
+            "Enable Warning Enrichment (this will poll the BoM"
+        )
         assert step["description"] == translated["description"]
         assert "additional BoM API requests" in step["description"]
 
