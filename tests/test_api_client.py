@@ -3,6 +3,7 @@
 import sys
 from copy import deepcopy
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import pytest
@@ -371,7 +372,7 @@ def test_observation_mapper_converts_units_and_uses_station_fallbacks():
     )
 
     assert result["data"]["temp"] == 22.6
-    assert result["data"]["temp_feels_like"] == 25.25
+    assert result["data"]["temp_feels_like"] == 25.3
     assert result["data"]["wind"] == {
         "speed_kilometre": 7,
         "speed_knot": 4,
@@ -409,8 +410,8 @@ def test_observation_mapper_uses_selected_station_metadata():
     }
 
 
-@pytest.mark.parametrize("value", [29.8, 29.9, 25.25, -2.45, 0.0, None])
-def test_observation_mapper_preserves_temperature_precision(value):
+@pytest.mark.parametrize("value", [29.8, 29.9, 25.25, 34.35, -2.45, 0.0, None])
+def test_observation_mapper_preserves_other_temperature_precision(value):
     temp = dict.fromkeys(
         (
             "dry_bulb_1min_cel",
@@ -425,7 +426,12 @@ def test_observation_mapper_preserves_temperature_precision(value):
     ]
 
     assert data["temp"] == value
-    assert data["temp_feels_like"] == value
+    expected_feels_like = (
+        None
+        if value is None
+        else float(Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    )
+    assert data["temp_feels_like"] == expected_feels_like
     assert data["max_temp"]["value"] == value
     assert data["min_temp"]["value"] == value
 

@@ -221,7 +221,7 @@ async def test_new_collector_loads_and_maps_all_active_data():
     assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
     assert collector.warnings_data["data"] == [{"id": "warning-1"}]
     assert state["temp"] == 23.6
-    assert state["temp_feels_like"] == 25.25
+    assert state["temp_feels_like"] == 25.3
     assert collector.observations_data["data"]["max_temp"]["value"] == 30.1
     assert collector.observations_data["data"]["min_temp"]["value"] == 21.2
     assert collector.daily_forecasts_data["data"][0]["temp_max"] == 31
