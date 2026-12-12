@@ -1461,8 +1461,6 @@ def test_now_block_before_sunrise_uses_this_mornings_min():
         (1, "2026-12-09T19:00:00+00:00", ("clear", "mdi:weather-night")),
         (1, "2026-12-10T05:30:00+00:00", ("sunny", "mdi:weather-sunny")),
         (1, "2026-12-10T12:00:00+00:00", ("clear", "mdi:weather-night")),
-        (2, "2026-12-10T05:30:00+00:00", ("sunny", "mdi:weather-sunny")),
-        (2, "2026-12-10T12:00:00+00:00", ("clear", "mdi:weather-night")),
         (12, "2026-12-10T12:00:00+00:00", ("rain", "mdi:weather-pouring")),
     ],
 )
@@ -1477,6 +1475,36 @@ def test_only_todays_clear_sky_icon_follows_day_and_night(code, now, icon):
 
     assert (today["icon_descriptor"], today["mdi_icon"]) == icon
     assert tomorrow["icon_descriptor"] == ("rain" if code == 12 else "sunny")
+
+
+@pytest.mark.parametrize(
+    ("now", "icons"),
+    [
+        # 20:00 AWST the evening before: day 0 is already tomorrow.
+        ("2026-12-09T12:00:00+00:00", ["sunny", "sunny"]),
+        # 00:30 AWST: day 0 is still yesterday.
+        ("2026-12-10T16:30:00+00:00", ["sunny", "clear"]),
+    ],
+)
+def test_night_icon_follows_the_date_when_day_0_is_not_today(now, icons):
+    daily, astronomy = _now_block_payloads()
+    for item in daily["fcst"]["daily"]:
+        item["atm"]["surf_air"]["weather"] = {"icon_code": 1}
+    astronomy["fcst"]["daily"].append(
+        {
+            "date_utc": "2026-12-10T16:00:00Z",
+            "astro": {
+                "sunrise_utc": "2026-12-10T21:05:00Z",
+                "sunset_utc": "2026-12-11T11:15:00Z",
+            },
+        }
+    )
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        daily, None, None, astronomy, None, now=datetime.fromisoformat(now)
+    )
+
+    days = result["daily_forecasts_data"]["data"]
+    assert [day["icon_descriptor"] for day in days] == icons
 
 
 def test_naive_now_is_taken_as_utc():

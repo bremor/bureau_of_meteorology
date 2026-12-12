@@ -6,7 +6,7 @@ import logging
 import math
 import time
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -706,10 +706,19 @@ class NewApiPayloadMapper:
         before_sunrise = sunrise is not None and now < sunrise
         after_sunset = sunset is not None and now >= sunset
 
-        # v1 showed today's clear sky as a night sky while it was dark.
-        if (before_sunrise or after_sunset) and today["icon_descriptor"] == "sunny":
-            today["icon_descriptor"] = "clear"
-            today["mdi_icon"] = MAP_MDI_ICON["clear"]
+        # v1 showed today's clear sky as a night sky while it was dark. Match on
+        # the date, as day 0 can be yesterday or tomorrow around a new issue.
+        for day in converted_daily:
+            start = _parse_utc_timestamp(day["date"])
+            rise = _parse_utc_timestamp(day["astronomical_sunrise_time"])
+            fall = _parse_utc_timestamp(day["astronomical_sunset_time"])
+            if (
+                day["icon_descriptor"] == "sunny"
+                and start <= now < start + timedelta(days=1)
+                and ((rise and now < rise) or (fall and now >= fall))
+            ):
+                day["icon_descriptor"] = "clear"
+                day["mdi_icon"] = MAP_MDI_ICON["clear"]
 
         if before_sunrise and today["temp_min"] is not None:
             overnight_min = today["temp_min"]
