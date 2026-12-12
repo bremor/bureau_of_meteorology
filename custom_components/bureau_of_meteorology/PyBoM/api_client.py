@@ -394,6 +394,8 @@ class NewApiPayloadMapper:
                 return "partly-cloudy-night"
             if is_night is False:
                 return "partly-cloudy-day"
+        if descriptor in ("sunny", "clear") and is_night is not None:
+            return "clear" if is_night else "sunny"
         return descriptor
 
     @staticmethod
@@ -618,7 +620,7 @@ class NewApiPayloadMapper:
                 precis_item = precis_by_date.get(item.get("date_utc"), {})
                 icon_descriptor = cls._icon_descriptor_from_code(
                     (surf_air.get("weather") or {}).get("icon_code"),
-                    is_night=False,  # Daily forecasts use the daytime icon.
+                    is_night=False,  # Daytime icon; _fill_now_block adjusts today.
                 )
                 fire_danger, fire_danger_category = cls._fire_danger_category(text_item)
                 uv_max = radiation.get("uv_clear_sky_max_code")
@@ -703,6 +705,11 @@ class NewApiPayloadMapper:
         sunset = _parse_utc_timestamp(astro.get("sunset_utc"))
         before_sunrise = sunrise is not None and now < sunrise
         after_sunset = sunset is not None and now >= sunset
+
+        # v1 showed today's clear sky as a night sky while it was dark.
+        if (before_sunrise or after_sunset) and today["icon_descriptor"] == "sunny":
+            today["icon_descriptor"] = "clear"
+            today["mdi_icon"] = MAP_MDI_ICON["clear"]
 
         if before_sunrise and today["temp_min"] is not None:
             overnight_min = today["temp_min"]

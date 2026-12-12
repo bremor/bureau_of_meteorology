@@ -696,6 +696,7 @@ def test_forecast_mapper_combines_grid_astro_and_text_payloads():
             }
         },
         None,
+        now=datetime.fromisoformat("2026-07-22T00:00:00+00:00"),
     )
 
     daily = result["daily_forecasts_data"]
@@ -813,7 +814,6 @@ def test_forecast_mapper_returns_empty_results_when_no_forecasts_are_available()
     ("code", "descriptor", "mdi_icon"),
     [
         (1, "sunny", "mdi:weather-sunny"),
-        (2, "clear", "mdi:weather-night"),
         (4, "cloudy", "mdi:weather-cloudy"),
         (6, "hazy", "mdi:weather-hazy"),
         (8, "light_shower", "mdi:weather-light-showers"),
@@ -859,8 +859,33 @@ def test_forecast_mapper_preserves_legacy_icon_descriptors(code, descriptor, mdi
 
 
 @pytest.mark.parametrize("with_astronomy", [True, False])
-def test_forecast_mapper_partly_cloudy_day_night_compatibility(with_astronomy):
-    weather = {"atm": {"surf_air": {"weather": {"icon_code": 3}}}}
+@pytest.mark.parametrize(
+    ("code", "day_icon", "night_icon", "unknown_icon"),
+    [
+        (
+            1,
+            ("sunny", "mdi:weather-sunny"),
+            ("clear", "mdi:weather-night"),
+            ("sunny", "mdi:weather-sunny"),
+        ),
+        (
+            2,
+            ("sunny", "mdi:weather-sunny"),
+            ("clear", "mdi:weather-night"),
+            ("clear", "mdi:weather-night"),
+        ),
+        (
+            3,
+            ("partly-cloudy-day", "mdi:weather-partly-cloudy"),
+            ("partly-cloudy-night", "mdi:weather-night-partly-cloudy"),
+            ("partly_cloudy", "mdi:weather-partly-cloudy"),
+        ),
+    ],
+)
+def test_forecast_mapper_day_night_compatibility(
+    code, day_icon, night_icon, unknown_icon, with_astronomy
+):
+    weather = {"atm": {"surf_air": {"weather": {"icon_code": code}}}}
     daily = {"fcst": {"daily": [{"date_utc": "2026-07-22", **weather}]}}
     hourly = {
         "meta": {"local_timezone": "Australia/Darwin"},
@@ -906,26 +931,22 @@ def test_forecast_mapper_partly_cloudy_day_night_compatibility(with_astronomy):
     }
 
     result = NewApiPayloadMapper.forecasts_to_legacy(
-        daily, hourly, three_hourly, astronomy if with_astronomy else None, None
+        daily,
+        hourly,
+        three_hourly,
+        astronomy if with_astronomy else None,
+        None,
+        now=datetime.fromisoformat("2026-07-22T00:00:00+00:00"),
     )
 
     day = result["daily_forecasts_data"]["data"][0]
-    assert day["icon_descriptor"] == "partly-cloudy-day"
-    assert day["mdi_icon"] == "mdi:weather-partly-cloudy"
+    assert (day["icon_descriptor"], day["mdi_icon"]) == day_icon
     rows = result["hourly_forecasts_data"]["data"]
     expected_nights = [True, False, False, True] if with_astronomy else [None] * 4
-    expected_descriptors = {
-        True: "partly-cloudy-night",
-        False: "partly-cloudy-day",
-        None: "partly_cloudy",
-    }
+    expected_icons = {True: night_icon, False: day_icon, None: unknown_icon}
     assert [row["is_night"] for row in rows] == expected_nights
-    assert [row["icon_descriptor"] for row in rows] == [
-        expected_descriptors[night] for night in expected_nights
-    ]
-    assert [row["mdi_icon"] for row in rows] == [
-        "mdi:weather-night-partly-cloudy" if night else "mdi:weather-partly-cloudy"
-        for night in expected_nights
+    assert [(row["icon_descriptor"], row["mdi_icon"]) for row in rows] == [
+        expected_icons[night] for night in expected_nights
     ]
 
 
@@ -1432,6 +1453,30 @@ def test_now_block_before_sunrise_uses_this_mornings_min():
     assert (day["now_now_label"], day["now_temp_now"]) == ("Max", 25)
     assert (day["now_later_label"], day["now_temp_later"]) == ("Overnight Min", 16)
     assert day["temp_min"] == 16
+
+
+@pytest.mark.parametrize(
+    ("code", "now", "icon"),
+    [
+        (1, "2026-12-09T19:00:00+00:00", ("clear", "mdi:weather-night")),
+        (1, "2026-12-10T05:30:00+00:00", ("sunny", "mdi:weather-sunny")),
+        (1, "2026-12-10T12:00:00+00:00", ("clear", "mdi:weather-night")),
+        (2, "2026-12-10T05:30:00+00:00", ("sunny", "mdi:weather-sunny")),
+        (2, "2026-12-10T12:00:00+00:00", ("clear", "mdi:weather-night")),
+        (12, "2026-12-10T12:00:00+00:00", ("rain", "mdi:weather-pouring")),
+    ],
+)
+def test_only_todays_clear_sky_icon_follows_day_and_night(code, now, icon):
+    daily, astronomy = _now_block_payloads()
+    for item in daily["fcst"]["daily"]:
+        item["atm"]["surf_air"]["weather"] = {"icon_code": code}
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        daily, None, None, astronomy, None, now=datetime.fromisoformat(now)
+    )
+    today, tomorrow = result["daily_forecasts_data"]["data"]
+
+    assert (today["icon_descriptor"], today["mdi_icon"]) == icon
+    assert tomorrow["icon_descriptor"] == ("rain" if code == 12 else "sunny")
 
 
 def test_naive_now_is_taken_as_utc():
