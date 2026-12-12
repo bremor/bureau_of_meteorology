@@ -1,5 +1,13 @@
 # Development
 
+## Agent skills and instructions
+
+To aide with agent development, instructions and skills are provided in the repository.
+
+Skills are maintained using [apm](https://microsoft.github.io/apm/). Custom skills are added/edited in `.apm/skills`. You use `apm install` to propagate changes to `.agents` and `.claude`
+
+`apm` can also be used to add and update other external plugins as required.
+
 ## Branches
 
 - `main` receives v1 fixes and produces stable `1.x` releases.

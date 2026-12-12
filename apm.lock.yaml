@@ -1,0 +1,137 @@
+lockfile_version: '4'
+apm_version: 0.40.0
+manifest_targets:
+- claude
+- codex
+- copilot
+- cursor
+dependencies: []
+deployments:
+- kind: project-relative
+  target: claude
+  value: .claude/skills/bom-payload-comparison
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/bom-payload-comparison/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:90ebd774f5b67693e76ed218b908843dd08dcecdb1535d601bccec84f01c816c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/home-assistant-compatibility-review
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/home-assistant-compatibility-review/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:38fb91fb240f56b66556030ebd46d943e55f86cd60cc230e4b8f7faef3329f0c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/release-preflight
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/release-preflight/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:94c4e9c00539774ed5ae1960a83c1f5b31340e0835597588a49e8612c7faf636
+- kind: project-relative
+  target: codex
+  value: .agents/skills/bom-payload-comparison
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/bom-payload-comparison/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:90ebd774f5b67693e76ed218b908843dd08dcecdb1535d601bccec84f01c816c
+- kind: project-relative
+  target: codex
+  value: .agents/skills/home-assistant-compatibility-review
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/home-assistant-compatibility-review/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:38fb91fb240f56b66556030ebd46d943e55f86cd60cc230e4b8f7faef3329f0c
+- kind: project-relative
+  target: codex
+  value: .agents/skills/release-preflight
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/release-preflight/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:94c4e9c00539774ed5ae1960a83c1f5b31340e0835597588a49e8612c7faf636
+local_deployed_files:
+- .agents/skills/bom-payload-comparison
+- .agents/skills/bom-payload-comparison/SKILL.md
+- .agents/skills/home-assistant-compatibility-review
+- .agents/skills/home-assistant-compatibility-review/SKILL.md
+- .agents/skills/release-preflight
+- .agents/skills/release-preflight/SKILL.md
+- .claude/skills/bom-payload-comparison
+- .claude/skills/bom-payload-comparison/SKILL.md
+- .claude/skills/home-assistant-compatibility-review
+- .claude/skills/home-assistant-compatibility-review/SKILL.md
+- .claude/skills/release-preflight
+- .claude/skills/release-preflight/SKILL.md
+local_deployed_file_hashes:
+  .agents/skills/bom-payload-comparison/SKILL.md: sha256:90ebd774f5b67693e76ed218b908843dd08dcecdb1535d601bccec84f01c816c
+  .agents/skills/home-assistant-compatibility-review/SKILL.md: sha256:38fb91fb240f56b66556030ebd46d943e55f86cd60cc230e4b8f7faef3329f0c
+  .agents/skills/release-preflight/SKILL.md: sha256:94c4e9c00539774ed5ae1960a83c1f5b31340e0835597588a49e8612c7faf636
+  .claude/skills/bom-payload-comparison/SKILL.md: sha256:90ebd774f5b67693e76ed218b908843dd08dcecdb1535d601bccec84f01c816c
+  .claude/skills/home-assistant-compatibility-review/SKILL.md: sha256:38fb91fb240f56b66556030ebd46d943e55f86cd60cc230e4b8f7faef3329f0c
+  .claude/skills/release-preflight/SKILL.md: sha256:94c4e9c00539774ed5ae1960a83c1f5b31340e0835597588a49e8612c7faf636
