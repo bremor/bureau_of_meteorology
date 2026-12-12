@@ -1,6 +1,7 @@
 """Extract core plain-text fields from a V2 warning details response."""
 
 import re
+from dataclasses import dataclass, field
 from html import unescape
 from html.parser import HTMLParser
 
@@ -11,8 +12,6 @@ _PARAGRAPH_TAGS = frozenset(
         "section",
         "article",
         "blockquote",
-        "ul",
-        "ol",
         "h1",
         "h2",
         "h3",
@@ -24,38 +23,178 @@ _PARAGRAPH_TAGS = frozenset(
 _IGNORED_TAGS = frozenset({"script", "style", "template", "noscript", "svg"})
 _HTML_TAG = re.compile(r"<[a-zA-Z!?/]")
 
+_LIST_MARKER = r"(?:[-+*•‣◦▪\u2013\u2014]|[+-]?[0-9]+[.)]|[A-Za-z][.)])(?=\s)"
+_PLAIN_LIST_ITEM = re.compile(_LIST_MARKER)
+_TEXT_BOUNDARY = re.compile(r"\r?\n[ \t]*\r?\n|\r?\n(?=[ \t]*" + _LIST_MARKER + ")")
+
+
+def normalise_warning_text(value: object) -> str:
+    """Expose the warning text normaliser for list and detail display fields."""
+    return _normalise_text(value)
+
+
+def _list_number(value: str | None) -> int | None:
+    """Read a bounded HTML start/value attribute, not arbitrary markup."""
+    if value is not None and re.fullmatch(r"[+-]?[0-9]{1,9}", value.strip()):
+        return int(value)
+    return None
+
+
+def _normalise_line(raw: str, list_indents: list[int]) -> str:
+    """Keep list indentation and continuation lines, not incidental spacing."""
+    text = " ".join(raw.split())
+    if not text:
+        return ""
+    raw = raw.lstrip("\r\n")
+    leading = raw[: len(raw) - len(raw.lstrip())]
+    indent = len(leading.expandtabs(4))
+    while list_indents and indent <= list_indents[-1]:
+        list_indents.pop()
+    if _PLAIN_LIST_ITEM.match(text):
+        list_indents.append(indent)
+    return " " * indent + text if list_indents else text
+
+
+def _normalise_lines(value: str) -> str:
+    """Drop blank lines while retaining indentation of plain-text lists."""
+    list_indents: list[int] = []
+    lines = (_normalise_line(raw, list_indents) for raw in value.splitlines())
+    return "\n".join(line for line in lines if line)
+
+
+@dataclass(slots=True)
+class _ListItem:
+    """Track the first line and continuation lines of one HTML list item."""
+
+    indent: int
+    number: int | None
+    started: bool = False
+
+    def render(self, text: str, first: bool) -> str:
+        marker = "• " if self.number is None else f"{self.number}. "
+        prefix = marker if first else " " * len(marker)
+        return " " * self.indent + prefix + text
+
+
+@dataclass(slots=True)
+class _ListState:
+    """Track one list's numbering independently of its nested lists."""
+
+    tag: str
+    next_number: int
+    step: int = 1
+    relative: bool = False
+    count: int = 0
+    deferred: list[_ListItem] = field(default_factory=list)
+    item: _ListItem | None = None
+
+    def start_item(self, indent: int, value: int | None) -> None:
+        self.count += 1
+        if self.tag == "ol" and value is not None:
+            self.next_number = value
+            self.relative = False
+        number = self.next_number if self.tag == "ol" else None
+        self.item = _ListItem(indent, number)
+        if self.relative:
+            self.deferred.append(self.item)
+        self.next_number += self.step
+
+    def finish(self) -> None:
+        # Reversed lists without an explicit start use their direct item count.
+        for item in self.deferred:
+            if item.number is not None:
+                item.number += self.count
+        self.deferred.clear()
+
 
 class _WarningTextParser(HTMLParser):
-    """Collect visible text and boundaries, never markup or attributes."""
+    """Collect visible text and list structure, never markup or raw attributes."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
+        self._parts: list[str] = []
+        self._lines: list[tuple[str, _ListItem | None, bool]] = []
         self._ignored: list[str] = []
+        self._lists: list[_ListState] = []
+        self._plain_list_indents: list[int] = []
+
+    def _flush_line(self) -> None:
+        raw = "".join(self._parts)
+        self._parts.clear()
+        text = " ".join(raw.split())
+        if not text:
+            return
+        item = self._lists[-1].item if self._lists else None
+        if item is not None:
+            self._lines.append((text, item, not item.started))
+            item.started = True
+        else:
+            text = _normalise_line(raw, self._plain_list_indents)
+            self._lines.append((text, None, False))
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _IGNORED_TAGS:
             self._ignored.append(tag)
-        elif not self._ignored:
-            if tag in _PARAGRAPH_TAGS:
-                self.parts.append("\n\n")
-            elif tag in {"br", "li"}:
-                self.parts.append("\n")
+        elif self._ignored:
+            return
+        elif tag in {"ul", "ol"}:
+            self._flush_line()
+            self._plain_list_indents.clear()
+            attributes = dict(attrs)
+            start = _list_number(attributes.get("start"))
+            reversed_list = tag == "ol" and "reversed" in attributes
+            relative = reversed_list and start is None
+            self._lists.append(
+                _ListState(
+                    tag,
+                    start if start is not None else (0 if relative else 1),
+                    -1 if reversed_list else 1,
+                    relative,
+                )
+            )
+        elif tag == "li":
+            self._flush_line()
+            if self._lists:
+                # Bound indentation for pathological markup depth.
+                indent = 4 * min(len(self._lists) - 1, 32)
+                self._lists[-1].start_item(
+                    indent, _list_number(dict(attrs).get("value"))
+                )
+        elif tag in _PARAGRAPH_TAGS or tag == "br":
+            self._flush_line()
 
     def handle_endtag(self, tag: str) -> None:
         if self._ignored:
             if tag == self._ignored[-1]:
                 self._ignored.pop()
+        elif tag in {"ul", "ol"}:
+            self._flush_line()
+            if self._lists and self._lists[-1].tag == tag:
+                self._lists.pop().finish()
+        elif tag == "li":
+            self._flush_line()
+            if self._lists:
+                self._lists[-1].item = None
         elif tag in _PARAGRAPH_TAGS:
-            self.parts.append("\n\n")
+            self._flush_line()
 
     def handle_data(self, data: str) -> None:
         if not self._ignored:
-            # Collapse HTML source wrapping but keep explicit blank lines.
-            paragraphs = re.split(r"\r?\n[ \t]*\r?\n", data)
-            self.parts.append(
-                "\n\n".join(re.sub(r"\s+", " ", part) for part in paragraphs)
-            )
+            # Source wrapping is whitespace; blank lines and explicit list lines
+            # are boundaries even inside mixed plain text and inline HTML.
+            for index, part in enumerate(_TEXT_BOUNDARY.split(data)):
+                if index:
+                    self._flush_line()
+                self._parts.append(part)
+
+    def text(self) -> str:
+        self._flush_line()
+        while self._lists:
+            self._lists.pop().finish()
+        return "\n".join(
+            item.render(text, first) if item is not None else text
+            for text, item, first in self._lines
+        )
 
 
 def _normalise_text(value: object) -> str:
@@ -70,18 +209,16 @@ def _normalise_text(value: object) -> str:
         except AssertionError:
             # HTMLParser can reject malformed declarations; never return raw HTML.
             return ""
-        value = "".join(parser.parts)
+        value = parser.text()
     else:
-        value = unescape(value)
+        value = _normalise_lines(unescape(value))
 
     # Incomplete or entity-escaped markup can survive HTMLParser as text.
     # Omit such ambiguous fields rather than publishing tag-like content.
     if _HTML_TAG.search(value):
         return ""
 
-    # Keep paragraph and line boundaries; collapse horizontal whitespace.
-    lines = [" ".join(line.split()) for line in value.splitlines()]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return value
 
 
 def parse_warning_details(payload: object) -> dict[str, str]:
@@ -111,5 +248,5 @@ def parse_warning_details(payload: object) -> dict[str, str]:
         )
         texts.pop("", None)
         if texts:
-            result[target] = "\n\n".join(texts)
+            result[target] = "\n".join(texts)
     return result

@@ -47,6 +47,7 @@ async def fetch_warning_details(
         headers={**DEFAULT_HEADERS, "Accept-Encoding": "identity"},
         timeout=WARNING_DETAILS_TIMEOUT,
         allow_redirects=False,
+        auto_decompress=False,
         raise_for_status=False,
     ) as response:
         if response.status != 200:

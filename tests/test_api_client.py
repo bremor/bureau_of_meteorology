@@ -579,13 +579,16 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
     if not empty:
         expected = [
             {
-                **storm,
+                **{key: value for key, value in storm.items() if value is not None},
                 "type": "severe_thunderstorm_warning",
                 "issue_time": storm["issue_datetime_utc"],
-                "expiry_time": None,
                 "phase": "cancelled",
             },
-            {**flood, "type": "flood_warning", "phase": "update"},
+            {
+                **{key: value for key, value in flood.items() if value is not None},
+                "type": "flood_warning",
+                "phase": "update",
+            },
             unknown,
         ]
     assert result == {
