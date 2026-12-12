@@ -16,6 +16,6 @@
     "iso8601"
   ],
   "ssdp": [],
-  "version": "2.0.0-alpha.11",
+  "version": "2.0.0-beta.1",
   "zeroconf": []
 }
