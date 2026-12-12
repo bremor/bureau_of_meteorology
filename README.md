@@ -1,28 +1,42 @@
 # Bureau of Meteorology Custom Component
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge)](https://github.com/custom-components/hacs)
+[![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge)](https://github.com/hacs/integration)
 ![GitHub Release](https://img.shields.io/github/v/release/bremor/bureau_of_meteorology?style=for-the-badge)
 ![GitHub License](https://img.shields.io/github/license/bremor/bureau_of_meteorology?style=for-the-badge)
 ![Maintenance](https://img.shields.io/maintenance/yes/2026?style=for-the-badge)
 
-## **This integration only supports locations within Australia.**
+This Home Assistant custom component uses Australia's [Bureau of Meteorology (BOM)](http://www.bom.gov.au) as a source for weather information.
 
-This Home Assistant custom component uses the [Bureau of Meteorology (BOM)](http://www.bom.gov.au) as a source for weather information.
+**NOTE:** This integration only supports locations within Australia.
 
-## Installation (There are two methods, with HACS or manual)
+## Installation
 
-Install via HACS (default store) or install manually by copying the files in a new 'custom_components/bureau_of_meteorology' directory.
+This component can be installed via the Home Assistant Marketplace, or manually.
+
+### Marketplace
+
+If you are running Home Assistant version 2026.11 or newer, use the [Marketplace](https://www.home-assistant.io/integrations/marketplace/) in Home Assistant's "Settings" to search for 'bureau_of_meteorology' and install it.
+
+If your Home Assistant is older than version 2026.11, you can install the component via the Marketplace's predecessor, [HACS](https://hacs.xyz/) (Home Assistant Community Store). If you do not have HACS installed, it will be necessary to install it first.
+
+### Manual Installation
+Download the [latest stable release](https://github.com/bremor/bureau_of_meteorology/releases/latest) in either 'zip' or 'tar.gz' format, extract the archive, and copy the files in a new 'custom_components/bureau_of_meteorology' directory in your Home Assistant installation.
+
+## Configuration
+After installation (which puts the files in place), the integration needs to be added to your Home Assistant instance to make it active, and then configured for your needs.
+
+### Assisted
+This link will open your Home Assistant instance (if you are on the same network) and begin the process of setting up the Bureau of Meteorology integration.
 
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=bureau_of_meteorology)
 
-## Configuration
-
+### Manual
 After you have installed the custom component (see above):
 
 1. Goto the `Configuration` -> `Integrations` page.
 2. On the bottom right of the page, click on the `+ Add Integration` sign to add an integration.
 3. Search for `Bureau of Meteorology`. (If you don't see it, try refreshing your browser page to reload the cache.)
-4. Click `Submit` so add the integration.
+4. Click `Submit` to add the integration.
 
 To update an existing location or its sensors, open the integration and click
 `Configure`. Saved options are used as defaults, falling back to the original
@@ -39,11 +53,15 @@ logger:
     custom_components.bureau_of_meteorology: debug
 ```
 
-### Notes
+Reload Home Assistant.
+
+Go to Settings → System → Logs, select the 'Home Assistant Core' log provider, and either open 'Filters' and select the 'Bureau of Meteorology' integration or enter 'custom_components.bureau_of_meteorology' (without the quotes) in the search box to check the logs for messages from the custom component.
+
+## Notes
 
 1. This integration will not refresh data faster than once every 5 minutes.
-2. All feature requests, issues and questions are welcome.
+2. All feature requests, issues and questions are welcome via the project repository on GitHub.
 
 ## Release Notes
 
-See [Releases](https://github.com/bremor/bureau_of_meteorology/releases)
+See the project's [Releases](https://github.com/bremor/bureau_of_meteorology/releases) page on GitHub for release notes of each version.
