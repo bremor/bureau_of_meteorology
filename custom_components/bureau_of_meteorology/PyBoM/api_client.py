@@ -6,7 +6,7 @@ import logging
 import math
 import time
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -394,6 +394,8 @@ class NewApiPayloadMapper:
                 return "partly-cloudy-night"
             if is_night is False:
                 return "partly-cloudy-day"
+        if descriptor in ("sunny", "clear") and is_night is not None:
+            return "clear" if is_night else "sunny"
         return descriptor
 
     @staticmethod
@@ -618,7 +620,7 @@ class NewApiPayloadMapper:
                 precis_item = precis_by_date.get(item.get("date_utc"), {})
                 icon_descriptor = cls._icon_descriptor_from_code(
                     (surf_air.get("weather") or {}).get("icon_code"),
-                    is_night=False,  # Daily forecasts use the daytime icon.
+                    is_night=False,  # Daytime icon; _fill_now_block adjusts today.
                 )
                 fire_danger, fire_danger_category = cls._fire_danger_category(text_item)
                 uv_max = radiation.get("uv_clear_sky_max_code")
@@ -703,6 +705,20 @@ class NewApiPayloadMapper:
         sunset = _parse_utc_timestamp(astro.get("sunset_utc"))
         before_sunrise = sunrise is not None and now < sunrise
         after_sunset = sunset is not None and now >= sunset
+
+        # v1 showed today's clear sky as a night sky while it was dark. Match on
+        # the date, as day 0 can be yesterday or tomorrow around a new issue.
+        for day in converted_daily:
+            start = _parse_utc_timestamp(day["date"])
+            rise = _parse_utc_timestamp(day["astronomical_sunrise_time"])
+            fall = _parse_utc_timestamp(day["astronomical_sunset_time"])
+            if (
+                day["icon_descriptor"] == "sunny"
+                and start <= now < start + timedelta(days=1)
+                and ((rise and now < rise) or (fall and now >= fall))
+            ):
+                day["icon_descriptor"] = "clear"
+                day["mdi_icon"] = MAP_MDI_ICON["clear"]
 
         if before_sunrise and today["temp_min"] is not None:
             overnight_min = today["temp_min"]
