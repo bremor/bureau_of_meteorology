@@ -98,6 +98,23 @@ class WeatherBase(WeatherEntity):
         if self.collector.locations_data is None:
             raise RuntimeError("BoM place details are not loaded")
         tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
+        hourly_data = list(self.collector.hourly_forecasts_data["data"])
+        forecast_fields = (
+            "temp",
+            "icon_descriptor",
+            "rain_amount_min",
+            "rain_amount_max",
+            "rain_chance",
+            "wind_direction",
+            "wind_speed_kilometre",
+            "wind_gust_speed_kilometre",
+            "relative_humidity",
+            "uv",
+        )
+        while hourly_data and all(
+            hourly_data[-1].get(field) is None for field in forecast_fields
+        ):
+            hourly_data.pop()
         return [
             Forecast(
                 datetime=iso8601.parse_date(data["time"]).astimezone(tzinfo).replace(tzinfo=None).isoformat(),
@@ -111,7 +128,7 @@ class WeatherBase(WeatherEntity):
                 humidity=data["relative_humidity"],
                 uv_index=data["uv"],
             )
-            for data in self.collector.hourly_forecasts_data["data"]
+            for data in hourly_data
         ]
 
     @property
