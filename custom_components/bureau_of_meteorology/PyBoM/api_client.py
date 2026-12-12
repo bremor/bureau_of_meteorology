@@ -7,7 +7,7 @@ import math
 import time
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -332,6 +332,18 @@ class NewApiPayloadMapper:
         return None if speed_mps is None else round(speed_mps * 1.943844)
 
     @staticmethod
+    def _round_observation_temperature(temperature):
+        if temperature is None:
+            return None
+        try:
+            rounded = Decimal(str(temperature)).quantize(
+                Decimal("0.1"), rounding=ROUND_HALF_UP
+            )
+        except (InvalidOperation, ValueError):
+            return None
+        return float(rounded)
+
+    @staticmethod
     def _round_forecast_temperature(temperature):
         if temperature is None:
             return None
@@ -522,7 +534,9 @@ class NewApiPayloadMapper:
             },
             "data": {
                 "temp": temp.get("dry_bulb_1min_cel"),
-                "temp_feels_like": temp.get("apparent_1min_cel"),
+                "temp_feels_like": cls._round_observation_temperature(
+                    temp.get("apparent_1min_cel")
+                ),
                 "wind": {
                     "speed_kilometre": cls._speed_mps_to_kmh(speed),
                     "speed_knot": cls._speed_mps_to_knots(speed),
