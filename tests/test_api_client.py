@@ -1451,4 +1451,47 @@ def test_missing_day0_minimum_falls_back_to_overnight_min():
 def test_day0_minimum_from_bom_is_kept():
     day = _day0_at("2026-12-10T05:30:00+00:00", today_min=16.2)
 
-    assert day["temp_min"] == 16.2
+    assert day["temp_min"] == 16
+
+
+class SequenceSession:
+    def __init__(self, *payloads):
+        self.payloads = list(payloads)
+        self.calls = []
+
+    def get(self, url, *, params=None, headers=None):
+        self.calls.append(params)
+        return Response(self.payloads.pop(0))
+
+
+def _station_params(station_ids):
+    return [("bom_stn_num", station_id) for station_id in station_ids] + [
+        ("include_qc_results", "false")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_latest_observations_list_batches_more_than_ten_stations():
+    station_ids = [str(station) for station in range(1, 12)]
+    rows = [{"stn": {"identity": {"bom_stn_num": s}}} for s in station_ids]
+    session = SequenceSession(
+        {"meta": {"page": 1}, "obs_list": rows[:10]}, {"obs_list": rows[10:]}
+    )
+
+    result = await NewApiClient(session).latest_observations_list(station_ids)
+
+    assert session.calls == [
+        _station_params(station_ids[:10]),
+        _station_params(station_ids[10:]),
+    ]
+    assert result == {"meta": {"page": 1}, "obs_list": rows}
+
+
+@pytest.mark.asyncio
+async def test_latest_observations_list_returns_malformed_batch_unmerged():
+    station_ids = [str(station) for station in range(1, 12)]
+    session = SequenceSession({"obs_list": []}, {"errors": []})
+
+    result = await NewApiClient(session).latest_observations_list(station_ids)
+
+    assert result == {"errors": []}

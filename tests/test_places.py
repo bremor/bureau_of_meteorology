@@ -88,3 +88,24 @@ async def test_blank_place_search_does_not_call_api():
 
     assert await search_places(client, "   ") == []
     client.autocomplete_places.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_place_search_excludes_station_results():
+    """Laverton: autocomplete also returns stations, which have no place details."""
+    vic = {
+        **candidate("bvic_pt037", "Laverton", -37.86, 144.77, "VIC"),
+        "type": "place",
+    }
+    vic_station = {**candidate("87031", "Laverton", -37.86, 144.76, "VIC")}
+    vic_station["type"] = "bom_stn"
+    wa = {**candidate("bwa_pt037", "Laverton", -28.63, 122.4, "WA"), "type": "place"}
+    wa_station = {**candidate("12305", "Laverton", -28.62, 122.42, "WA")}
+    wa_station["type"] = "bom_stn"
+    client = SimpleNamespace(
+        autocomplete_places=AsyncMock(
+            return_value={"candidates": [vic, vic_station, wa, wa_station]}
+        )
+    )
+
+    assert await search_places(client, "Laverton") == [vic, wa]
