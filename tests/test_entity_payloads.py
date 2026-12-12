@@ -223,6 +223,73 @@ async def test_weather_forecasts_allow_missing_condition():
 
 
 @pytest.mark.asyncio
+async def test_weather_hourly_forecast_trims_only_trailing_empty_rows():
+    base = {
+        "icon_descriptor": None,
+        "rain_amount_min": None,
+        "rain_amount_max": None,
+        "rain_chance": None,
+        "wind_direction": None,
+        "wind_speed_kilometre": None,
+        "wind_gust_speed_kilometre": None,
+        "uv": None,
+    }
+    collector = _collector(
+        hourly_forecasts_data={
+            "data": [
+                {
+                    **base,
+                    "time": "2024-01-01T00:00:00Z",
+                    "temp": 20,
+                    "relative_humidity": 50,
+                },
+                {
+                    **base,
+                    "time": "2024-01-01T01:00:00Z",
+                    "temp": None,
+                    "relative_humidity": None,
+                },
+                {
+                    **base,
+                    "time": "2024-01-01T02:00:00Z",
+                    "temp": 21,
+                    "relative_humidity": 51,
+                },
+                {
+                    **base,
+                    "time": "2024-01-01T03:00:00Z",
+                    "temp": 22,
+                    "relative_humidity": None,
+                },
+                {
+                    **base,
+                    "time": "2024-01-01T04:00:00Z",
+                    "temp": None,
+                    "relative_humidity": None,
+                },
+                {
+                    **base,
+                    "time": "2024-01-01T05:00:00Z",
+                    "temp": None,
+                    "relative_humidity": None,
+                },
+            ]
+        },
+    )
+
+    forecasts = await WeatherHourly(
+        _hass_data(collector), "Home"
+    ).async_forecast_hourly()
+
+    assert [forecast["datetime"] for forecast in forecasts] == [
+        "2024-01-01T09:30:00",
+        "2024-01-01T10:30:00",
+        "2024-01-01T11:30:00",
+        "2024-01-01T12:30:00",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_weather_forecast_requires_place_details():
     collector = _collector(locations_data=None)
     weather = WeatherDaily(_hass_data(collector), "Home")
