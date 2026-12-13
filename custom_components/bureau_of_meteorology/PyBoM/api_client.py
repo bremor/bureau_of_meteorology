@@ -885,6 +885,7 @@ class NewApiPayloadMapper:
             local_timezone, astronomy = _astronomy_by_local_date(
                 hourly_payload, astro_payload, astro_items
             )
+            first_astro_date = min(astronomy) if astronomy else None
             missing_astronomy_dates = set()
             three_hourly_buckets = [
                 bucket
@@ -911,10 +912,22 @@ class NewApiPayloadMapper:
                                 local_date not in astronomy
                                 and local_date not in missing_astronomy_dates
                             ):
-                                _LOGGER.warning(
-                                    "No astronomical forecast for local date %s",
-                                    local_date,
-                                )
+                                if (
+                                    first_astro_date is not None
+                                    and local_date < first_astro_date
+                                ):
+                                    # Hourly forecasts just after midnight can still carry
+                                    # trailing hours from the previous local day after daily
+                                    # astronomy has already rolled forward (#453).
+                                    _LOGGER.debug(
+                                        "No astronomical forecast for pre-window local date %s",
+                                        local_date,
+                                    )
+                                else:
+                                    _LOGGER.warning(
+                                        "No astronomical forecast for local date %s",
+                                        local_date,
+                                    )
                                 missing_astronomy_dates.add(local_date)
                     bucket = None
                     if time_utc is not None:
