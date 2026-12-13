@@ -3,6 +3,7 @@
 import sys
 from copy import deepcopy
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import pytest
@@ -384,7 +385,7 @@ def test_observation_mapper_converts_units_and_uses_station_fallbacks():
     )
 
     assert result["data"]["temp"] == 22.6
-    assert result["data"]["temp_feels_like"] == 25.25
+    assert result["data"]["temp_feels_like"] == 25.3
     assert result["data"]["wind"] == {
         "speed_kilometre": 7,
         "speed_knot": 4,
@@ -492,8 +493,8 @@ def test_observation_mapper_uses_selected_station_metadata():
     }
 
 
-@pytest.mark.parametrize("value", [29.8, 29.9, 25.25, -2.45, 0.0, None])
-def test_observation_mapper_preserves_temperature_precision(value):
+@pytest.mark.parametrize("value", [29.8, 29.9, 25.25, 34.35, -2.45, 0.0, None])
+def test_observation_mapper_preserves_other_temperature_precision(value):
     temp = dict.fromkeys(
         (
             "dry_bulb_1min_cel",
@@ -508,7 +509,12 @@ def test_observation_mapper_preserves_temperature_precision(value):
     ]
 
     assert data["temp"] == value
-    assert data["temp_feels_like"] == value
+    expected_feels_like = (
+        None
+        if value is None
+        else float(Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    )
+    assert data["temp_feels_like"] == expected_feels_like
     assert data["max_temp"]["value"] == value
     assert data["min_temp"]["value"] == value
 
@@ -522,8 +528,28 @@ def test_observation_mapper_preserves_missing_temperatures():
     assert data["min_temp"]["value"] is None
 
 
-@pytest.mark.parametrize("value", [34.600002, 22.25, -2.45, 0.0, None])
-def test_forecast_mapper_preserves_all_temperature_precision(value):
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (34.600002, 35),
+        (22.25, 22),
+        (17.5, 17),
+        (32.5, 33),
+        (34.5, 35),
+        (1.59, 1),
+        (1.6, 2),
+        (-2.45, -2),
+        (-2.5, -3),
+        (-1.59, -1),
+        (-1.6, -2),
+        (0.5, 1),
+        (-0.5, -1),
+        (0.0000055, 0),
+        (0.0, 0),
+        (None, None),
+    ],
+)
+def test_forecast_mapper_rounds_all_forecast_temperatures(value, expected):
     daily = {
         "fcst": {
             "daily": [
@@ -549,12 +575,11 @@ def test_forecast_mapper_preserves_all_temperature_precision(value):
     result = NewApiPayloadMapper.forecasts_to_legacy(daily, hourly, None, None, None)
     day = result["daily_forecasts_data"]["data"][0]
     hour = result["hourly_forecasts_data"]["data"][0]
-
-    assert day["temp_max"] == value
-    assert day["temp_min"] == value
-    assert day["now_temp_now"] == value
-    assert day["now_temp_later"] == value
-    assert hour["temp"] == value
+    assert day["temp_max"] == expected
+    assert day["temp_min"] == expected
+    assert day["now_temp_now"] == expected
+    assert day["now_temp_later"] == expected
+    assert hour["temp"] == expected
 
 
 def test_warning_mapper_preserves_warnings_and_handles_empty_list():
@@ -764,8 +789,8 @@ def test_forecast_mapper_combines_grid_astro_and_text_payloads():
 
     daily = result["daily_forecasts_data"]
     assert daily["metadata"]["issue_time"] == "2026-07-21T10:33:26Z"
-    assert daily["data"][0]["temp_max"] == 30.5
-    assert daily["data"][0]["temp_min"] == 21.2
+    assert daily["data"][0]["temp_max"] == 31
+    assert daily["data"][0]["temp_min"] == 21
     assert daily["data"][0]["icon_descriptor"] == "sunny"
     assert daily["data"][0]["uv_category"] == "high"
     assert daily["data"][0]["rain_amount_min"] == 1
@@ -776,7 +801,7 @@ def test_forecast_mapper_combines_grid_astro_and_text_payloads():
 
     hourly = result["hourly_forecasts_data"]
     assert hourly["metadata"]["issue_time"] == "2026-07-21T10:33:26Z"
-    assert hourly["data"][0]["temp"] == 22.25
+    assert hourly["data"][0]["temp"] == 22
     assert hourly["data"][0]["icon_descriptor"] == "rain"
     assert hourly["data"][0]["rain_chance"] == 50
     assert hourly["data"][0]["wind_direction"] == "SW"
@@ -1479,23 +1504,23 @@ def _day0_at(now, **kwargs):
 def test_now_block_daytime_takes_overnight_min_from_tomorrow():
     day = _day0_at("2026-12-10T05:30:00+00:00")  # 13:30 AWST
 
-    assert (day["now_now_label"], day["now_temp_now"]) == ("Max", 24.8)
-    assert (day["now_later_label"], day["now_temp_later"]) == ("Overnight Min", 17.5)
+    assert (day["now_now_label"], day["now_temp_now"]) == ("Max", 25)
+    assert (day["now_later_label"], day["now_temp_later"]) == ("Overnight Min", 17)
 
 
 def test_now_block_after_sunset_moves_on_to_tomorrow():
     day = _day0_at("2026-12-10T12:00:00+00:00")  # 20:00 AWST
 
-    assert (day["now_now_label"], day["now_temp_now"]) == ("Overnight Min", 17.5)
-    assert (day["now_later_label"], day["now_temp_later"]) == ("Tomorrow's Max", 24.4)
+    assert (day["now_now_label"], day["now_temp_now"]) == ("Overnight Min", 17)
+    assert (day["now_later_label"], day["now_temp_later"]) == ("Tomorrow's Max", 24)
 
 
 def test_now_block_before_sunrise_uses_this_mornings_min():
     day = _day0_at("2026-12-09T19:00:00+00:00", today_min=16.2)  # 03:00 AWST
 
-    assert (day["now_now_label"], day["now_temp_now"]) == ("Max", 24.8)
-    assert (day["now_later_label"], day["now_temp_later"]) == ("Overnight Min", 16.2)
-    assert day["temp_min"] == 16.2
+    assert (day["now_now_label"], day["now_temp_now"]) == ("Max", 25)
+    assert (day["now_later_label"], day["now_temp_later"]) == ("Overnight Min", 16)
+    assert day["temp_min"] == 16
 
 
 def test_naive_now_is_taken_as_utc():
@@ -1517,7 +1542,7 @@ def test_single_day_forecast_leaves_overnight_values_empty():
     )
     day = result["daily_forecasts_data"]["data"][0]
 
-    assert (day["now_now_label"], day["now_temp_now"]) == ("Max", 24.8)
+    assert (day["now_now_label"], day["now_temp_now"]) == ("Max", 25)
     assert day["now_temp_later"] is None
     assert day["temp_min"] is None
 
@@ -1525,13 +1550,13 @@ def test_single_day_forecast_leaves_overnight_values_empty():
 def test_missing_day0_minimum_falls_back_to_overnight_min():
     day = _day0_at("2026-12-10T05:30:00+00:00")
 
-    assert day["temp_min"] == 17.5
+    assert day["temp_min"] == 17
 
 
 def test_day0_minimum_from_bom_is_kept():
     day = _day0_at("2026-12-10T05:30:00+00:00", today_min=16.2)
 
-    assert day["temp_min"] == 16.2
+    assert day["temp_min"] == 16
 
 
 class SequenceSession:
