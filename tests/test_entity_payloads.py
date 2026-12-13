@@ -223,7 +223,10 @@ async def test_weather_current_and_daily_conditions_are_independent(
 
 
 @pytest.mark.asyncio
-async def test_weather_hourly_forecast_builds_expected_dicts():
+@pytest.mark.parametrize(
+    ("is_night", "is_daytime"), [(True, False), (False, True), (None, True)]
+)
+async def test_weather_hourly_forecast_builds_expected_dicts(is_night, is_daytime):
     collector = _collector(
         hourly_forecasts_data={
             "metadata": {},
@@ -239,6 +242,7 @@ async def test_weather_hourly_forecast_builds_expected_dicts():
                     "wind_gust_speed_kilometre": 28,
                     "relative_humidity": 55,
                     "uv": 4,
+                    "is_night": is_night,
                 }
             ],
         },
@@ -257,6 +261,7 @@ async def test_weather_hourly_forecast_builds_expected_dicts():
             "native_wind_gust_speed": 28,
             "humidity": 55,
             "uv_index": 4,
+            "is_daytime": is_daytime,
         }
     ]
 
@@ -289,6 +294,7 @@ async def test_weather_forecasts_allow_missing_condition():
                     "wind_gust_speed_kilometre": None,
                     "relative_humidity": None,
                     "uv": None,
+                    "is_night": None,
                 }
             ]
         },
@@ -314,6 +320,7 @@ async def test_weather_hourly_forecast_trims_only_trailing_empty_rows():
         "wind_speed_kilometre": None,
         "wind_gust_speed_kilometre": None,
         "uv": None,
+        "is_night": True,
     }
     collector = _collector(
         hourly_forecasts_data={
