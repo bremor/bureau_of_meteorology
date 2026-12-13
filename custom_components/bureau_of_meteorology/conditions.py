@@ -41,7 +41,7 @@ def resolve_condition(daily, hourly, cache, location_timezone, valid_descriptors
     if fresh("daily_forecasts"):
         for row in rows(daily):
             stamp = _timestamp(row.get("date"))
-            descriptor = row.get("icon_descriptor")
+            descriptor = row.get("current_icon_descriptor", row.get("icon_descriptor"))
             if (
                 stamp is not None
                 and stamp.astimezone(local_zone).date()
