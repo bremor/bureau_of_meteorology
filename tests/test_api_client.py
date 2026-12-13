@@ -947,6 +947,12 @@ def test_forecast_mapper_day_night_compatibility(
 
     day = result["daily_forecasts_data"]["data"][0]
     assert (day["icon_descriptor"], day["mdi_icon"]) == day_icon
+    expected_current = (
+        unknown_icon[0] if code == 2 and not with_astronomy else day_icon[0]
+    )
+    assert (
+        day.get("current_icon_descriptor", day["icon_descriptor"]) == expected_current
+    )
     rows = result["hourly_forecasts_data"]["data"]
     expected_nights = [True, False, False, True] if with_astronomy else [None] * 4
     expected_icons = {True: night_icon, False: day_icon, None: unknown_icon}
@@ -1183,13 +1189,6 @@ def test_forecast_mapper_classifies_hourly_sun_boundaries_across_local_dates_and
     [
         (None, None, {}, "2026-07-22T00:00:00Z", "timezone is missing"),
         ("invalid/zone", None, {}, "2026-07-22T00:00:00Z", "Invalid forecast timezone"),
-        (
-            "Australia/Darwin",
-            "Australia/Perth",
-            {},
-            "2026-07-22T00:00:00Z",
-            "timezones do not match",
-        ),
         (
             "Australia/Darwin",
             None,
@@ -1479,7 +1478,12 @@ def test_only_todays_clear_sky_icon_follows_day_and_night(code, now, icon):
     )
     today, tomorrow = result["daily_forecasts_data"]["data"]
 
-    assert (today["icon_descriptor"], today["mdi_icon"]) == icon
+    assert today.get("current_icon_descriptor", today["icon_descriptor"]) == icon[0]
+    assert (today["icon_descriptor"], today["mdi_icon"]) == (
+        ("rain", "mdi:weather-pouring")
+        if code == 12
+        else ("sunny", "mdi:weather-sunny")
+    )
     assert tomorrow["icon_descriptor"] == ("rain" if code == 12 else "sunny")
 
 
@@ -1510,7 +1514,412 @@ def test_night_icon_follows_the_date_when_day_0_is_not_today(now, icons):
     )
 
     days = result["daily_forecasts_data"]["data"]
-    assert [day["icon_descriptor"] for day in days] == icons
+    assert [
+        day.get("current_icon_descriptor", day["icon_descriptor"]) for day in days
+    ] == icons
+    assert [day["icon_descriptor"] for day in days] == ["sunny", "sunny"]
+
+
+@pytest.mark.parametrize(
+    ("timezone", "expected"),
+    [
+        ("Australia/Brisbane", ["clear", "sunny"]),
+        (None, ["clear", "clear"]),
+        ("Invalid/Timezone", ["clear", "clear"]),
+    ],
+)
+def test_missing_astronomy_preserves_original_icon_when_day_night_unknown(
+    timezone, expected
+):
+    daily = {
+        "fcst": {
+            "daily": [
+                {"date_utc": day, "atm": {"surf_air": {"weather": {"icon_code": 2}}}}
+                for day in ("2026-07-22", "2026-07-23")
+            ]
+        }
+    }
+
+    rows = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        None,
+        None,
+        now=datetime.fromisoformat("2026-07-21T19:00:00+00:00"),
+        forecast_timezone=timezone,
+    )["daily_forecasts_data"]["data"]
+
+    assert [row["current_icon_descriptor"] for row in rows] == expected
+    assert [row["icon_descriptor"] for row in rows] == ["sunny", "sunny"]
+
+
+@pytest.mark.parametrize("astro_date", ["2026-07-21T14:00:00Z", "20260722"])
+def test_daily_icon_matches_astronomy_by_local_date(astro_date):
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {"surf_air": {"weather": {"icon_code": 1}}},
+                }
+            ]
+        }
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": astro_date,
+                    "astro": {
+                        "sunrise_utc": "2026-07-21T21:00:00Z",
+                        "sunset_utc": "2026-07-22T08:00:00Z",
+                    },
+                }
+            ]
+        }
+    }
+
+    day = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-07-21T19:00:00+00:00"),
+        forecast_timezone="Australia/Brisbane",
+    )["daily_forecasts_data"]["data"][0]
+
+    assert day["current_icon_descriptor"] == "clear"
+    assert (day["icon_descriptor"], day["mdi_icon"]) == ("sunny", "mdi:weather-sunny")
+
+
+@pytest.mark.parametrize(
+    "astro",
+    [
+        {"sunrise_utc": None, "sunset_utc": "2026-07-21T21:00:00Z"},
+        {"sunrise_utc": "bad", "sunset_utc": "2026-07-21T21:00:00Z"},
+        {
+            "sunrise_utc": "2026-07-22T08:00:00Z",
+            "sunset_utc": "2026-07-21T21:00:00Z",
+        },
+        {
+            "sunrise_utc": "2026-07-22T21:00:00Z",
+            "sunset_utc": "2026-07-23T08:00:00Z",
+        },
+    ],
+)
+@pytest.mark.parametrize(("code", "expected"), [(1, "sunny"), (2, "clear")])
+def test_daily_icon_preserves_original_for_invalid_astronomy(
+    astro, code, expected, caplog
+):
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {"surf_air": {"weather": {"icon_code": code}}},
+                }
+            ]
+        }
+    }
+    astronomy = {"fcst": {"daily": [{"date_utc": "2026-07-22", "astro": astro}]}}
+
+    day = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-07-22T00:00:00+00:00"),
+        forecast_timezone="Australia/Brisbane",
+    )["daily_forecasts_data"]["data"][0]
+
+    assert day["current_icon_descriptor"] == expected
+    assert (day["icon_descriptor"], day["mdi_icon"]) == ("sunny", "mdi:weather-sunny")
+    assert "Incomplete or invalid astronomy" in caplog.text
+
+
+def test_duplicate_astronomy_for_local_day_preserves_original_icon(caplog):
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {"surf_air": {"weather": {"icon_code": 1}}},
+                }
+            ]
+        }
+    }
+    astro = {
+        "sunrise_utc": "2026-07-21T21:00:00Z",
+        "sunset_utc": "2026-07-22T08:00:00Z",
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {"date_utc": "2026-07-22", "astro": astro},
+                {"date_utc": "2026-07-21T14:00:00Z", "astro": astro},
+            ]
+        }
+    }
+
+    day = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-07-21T19:00:00+00:00"),
+        forecast_timezone="Australia/Brisbane",
+    )["daily_forecasts_data"]["data"][0]
+
+    assert day["current_icon_descriptor"] == "sunny"
+    assert "Duplicate astronomical forecast" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("astro", "expected"),
+    [
+        (
+            {
+                "sunrise_utc": "2026-12-09T21:05:00Z",
+                "sunset_utc": "2026-12-10T11:15:00Z",
+            },
+            "clear",
+        ),
+        (
+            {
+                "sunrise_utc": "2026-12-08T21:05:00Z",
+                "sunset_utc": "2026-12-09T11:15:00Z",
+            },
+            "sunny",
+        ),
+        ({"sunrise_utc": "2026-12-09T21:05:00Z"}, "sunny"),
+    ],
+)
+def test_timestamp_without_timezone_only_uses_solar_times_within_its_window(
+    astro, expected
+):
+    daily, astronomy = _now_block_payloads()
+    daily["fcst"]["daily"][0]["atm"]["surf_air"]["weather"] = {"icon_code": 1}
+    astronomy["fcst"]["daily"][0]["astro"] = astro
+
+    day = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-12-09T19:00:00+00:00"),
+    )["daily_forecasts_data"]["data"][0]
+
+    assert day["current_icon_descriptor"] == expected
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_timestamp_without_timezone_detects_duplicate_equivalent_astronomy(duplicate):
+    daily, astronomy = _now_block_payloads()
+    daily["fcst"]["daily"][0]["atm"]["surf_air"]["weather"] = {"icon_code": 1}
+    entry = astronomy["fcst"]["daily"][0]
+    equivalent = {**entry, "date_utc": "2026-12-10T00:00:00+08:00"}
+    astronomy["fcst"]["daily"] = [entry, equivalent] if duplicate else [equivalent]
+
+    day = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-12-09T19:00:00+00:00"),
+    )["daily_forecasts_data"]["data"][0]
+
+    assert day["current_icon_descriptor"] == ("sunny" if duplicate else "clear")
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        ("2026-07-21", "2026-07-22", "2026-07-23"),
+        ("20260721", "20260722", "20260723"),
+        ("2026-W30-2", "2026-W30-3", "2026-W30-4"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("now", "icons"),
+    [
+        ("2026-07-21T19:00:00+00:00", ["sunny", "clear", "sunny"]),
+        ("2026-07-21T21:00:00+00:00", ["sunny", "sunny", "sunny"]),
+        ("2026-07-22T08:30:00+00:00", ["sunny", "clear", "sunny"]),
+        ("2026-07-22T14:00:00+00:00", ["sunny", "sunny", "clear"]),
+    ],
+)
+def test_date_only_night_icons_follow_local_calendar_day(now, icons, dates):
+    daily = {
+        "fcst": {
+            "daily": [
+                {"date_utc": day, "atm": {"surf_air": {"weather": {"icon_code": 1}}}}
+                for day in dates
+            ]
+        }
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": day,
+                    "astro": {
+                        "sunrise_utc": sunrise,
+                        "sunset_utc": sunset,
+                    },
+                }
+                for day, sunrise, sunset in (
+                    (dates[0], "2026-07-20T21:00:00Z", "2026-07-21T08:00:00Z"),
+                    (dates[1], "2026-07-21T21:00:00Z", "2026-07-22T08:00:00Z"),
+                    (dates[2], "2026-07-22T21:00:00Z", "2026-07-23T08:00:00Z"),
+                )
+            ]
+        }
+    }
+    mapped = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat(now),
+        forecast_timezone="Australia/Brisbane",
+    )["daily_forecasts_data"]["data"]
+
+    assert [day["current_icon_descriptor"] for day in mapped] == icons
+    assert mapped[1]["date"] == "2026-07-22T00:00:00Z"
+    assert [day["mdi_icon"] for day in mapped] == ["mdi:weather-sunny"] * 3
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        ("2026-10-03T14:00:00Z", "2026-10-04T13:00:00Z"),
+        ("2026-10-04T00:00:00+10:00", "2026-10-05T00:00:00+11:00"),
+    ],
+)
+def test_night_icons_use_local_date_across_daylight_saving_transition(dates):
+    daily, astronomy = _now_block_payloads()
+    for item, day in zip(daily["fcst"]["daily"], dates, strict=True):
+        item["date_utc"] = day
+        item["atm"]["surf_air"]["weather"] = {"icon_code": 1}
+    astronomy["fcst"]["daily"] = [
+        {
+            "date_utc": day,
+            "astro": {"sunrise_utc": sunrise, "sunset_utc": sunset},
+        }
+        for day, sunrise, sunset in (
+            (dates[0], "2026-10-03T20:00:00Z", "2026-10-04T08:00:00Z"),
+            (dates[1], "2026-10-04T19:00:00Z", "2026-10-05T08:00:00Z"),
+        )
+    ]
+    days = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-10-04T13:30:00+00:00"),
+        forecast_timezone="Australia/Melbourne",
+    )["daily_forecasts_data"]["data"]
+
+    assert [day["current_icon_descriptor"] for day in days] == ["sunny", "clear"]
+
+
+@pytest.mark.parametrize("timezone", [None, "", "invalid/timezone"])
+def test_date_only_night_icon_without_valid_timezone_is_unchanged(timezone, caplog):
+    daily, astronomy = _now_block_payloads()
+    daily["fcst"]["daily"][0]["date_utc"] = "2026-12-10"
+    daily["fcst"]["daily"][0]["atm"]["surf_air"]["weather"] = {"icon_code": 1}
+    astronomy["fcst"]["daily"][0]["date_utc"] = "2026-12-10"
+    day = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-12-10T12:00:00+00:00"),
+        forecast_timezone=timezone,
+    )["daily_forecasts_data"]["data"][0]
+
+    assert day["icon_descriptor"] == "sunny"
+    assert "timezone" in caplog.text
+
+
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_date_only_night_icon_uses_forecast_timezone_with_astro_timezone_metadata(
+    mismatch, caplog
+):
+    daily, astronomy = _now_block_payloads()
+    daily["fcst"]["daily"][0]["date_utc"] = "2026-12-10"
+    daily["fcst"]["daily"][0]["atm"]["surf_air"]["weather"] = {"icon_code": 1}
+    daily["meta"] = {"local_timezone": "Australia/Brisbane"}
+    astronomy["fcst"]["daily"][0]["date_utc"] = "2026-12-10"
+    astronomy["meta"] = {
+        "local_timezone": "Australia/Darwin" if mismatch else "Australia/Brisbane"
+    }
+
+    day = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-12-09T19:00:00+00:00"),
+        forecast_timezone="Australia/Brisbane",
+    )["daily_forecasts_data"]["data"][0]
+
+    assert day["current_icon_descriptor"] == "clear"
+    if mismatch:
+        assert "timezones do not match" not in caplog.text
+
+
+def test_hourly_night_icon_uses_hourly_timezone_with_astro_timezone_metadata():
+    hourly = {
+        "meta": {"local_timezone": "Australia/Brisbane"},
+        "fcst": [
+            {"1hourly": [{"time_utc": "2026-07-21T20:30:00Z"}]},
+        ],
+    }
+    three_hourly = {
+        "fcst": [
+            {
+                "3hourly": [
+                    {
+                        "start_time_utc": "2026-07-21T20:00:00Z",
+                        "end_time_utc": "2026-07-21T23:00:00Z",
+                        "atm": {"surf_air": {"weather": {"icon_code": 1}}},
+                    }
+                ]
+            }
+        ]
+    }
+    astronomy = {
+        "meta": {"local_timezone": "Australia/Darwin"},
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "astro": {
+                        "sunrise_utc": "2026-07-21T21:00:00Z",
+                        "sunset_utc": "2026-07-22T08:00:00Z",
+                    },
+                }
+            ]
+        },
+    }
+
+    hourly_row = NewApiPayloadMapper.forecasts_to_legacy(
+        None, hourly, three_hourly, astronomy, None
+    )["hourly_forecasts_data"]["data"][0]
+
+    assert hourly_row["is_night"] is True
+    assert hourly_row["icon_descriptor"] == "clear"
 
 
 def test_naive_now_is_taken_as_utc():
