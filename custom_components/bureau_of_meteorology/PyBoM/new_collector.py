@@ -329,8 +329,26 @@ class NewApiCollector:
             if not success or details is None:
                 self.last_update_success = False
                 return self._coordinator_data()
+            if not isinstance(details, dict) or not isinstance(
+                details.get("place"), dict
+            ):
+                self.last_update_success = False
+                _LOGGER.error(
+                    "Invalid BoM place details payload for %s", self.place_id
+                )
+                return self._coordinator_data()
+            try:
+                locations_data = NewApiPayloadMapper.place_to_location(details)
+            except (KeyError, TypeError, AttributeError, ValueError) as err:
+                self.last_update_success = False
+                _LOGGER.error(
+                    "Failed to parse BoM place details for %s: %s",
+                    self.place_id,
+                    err,
+                )
+                return self._coordinator_data()
             self.place_details = details
-            self.locations_data = NewApiPayloadMapper.place_to_location(details)
+            self.locations_data = locations_data
             if self.forecast_location is not None:
                 self.locations_data["data"].update(
                     timezone=self.forecast_location["timezone"],
