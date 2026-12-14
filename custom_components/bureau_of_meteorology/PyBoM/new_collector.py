@@ -294,6 +294,7 @@ class NewApiCollector:
             payloads.get("astronomical_forecasts"),
             payloads.get("forecast_texts"),
             payloads.get("precis_forecast_texts"),
+            forecast_timezone=timezone,
         )
         return (
             mapped["daily_forecasts_data"] or {"metadata": {}, "data": []},

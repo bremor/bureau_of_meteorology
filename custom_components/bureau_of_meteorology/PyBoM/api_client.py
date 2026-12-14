@@ -6,8 +6,8 @@ import logging
 import math
 import time
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
-from decimal import ROUND_DOWN, Decimal
+from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -51,25 +51,40 @@ def _parse_utc_timestamp(value):
     return parsed.astimezone(UTC)
 
 
-def _astronomy_by_local_date(hourly_payload, astro_payload, astro_items):
-    """Index complete astronomical data by local date."""
-    hourly_timezone = (hourly_payload.get("meta") or {}).get("local_timezone")
-    astro_timezone = ((astro_payload or {}).get("meta") or {}).get("local_timezone")
-    if hourly_timezone and astro_timezone and hourly_timezone != astro_timezone:
-        _LOGGER.warning("Hourly and astronomical forecast timezones do not match")
-        return None, {}
-    timezone_name = hourly_timezone or astro_timezone
-    if not isinstance(timezone_name, str) or not timezone_name:
-        _LOGGER.warning("Forecast timezone is missing; hourly day/night is unknown")
-        return None, {}
+def _daily_forecast_timezone(
+    forecast_timezone, daily_payload, hourly_payload, astro_payload
+):
+    """Resolve the timezone used to identify a local daily forecast."""
+    forecast_timezones = [
+        timezone
+        for payload in (daily_payload, hourly_payload)
+        if (timezone := ((payload or {}).get("meta") or {}).get("local_timezone"))
+    ]
+    astronomy_timezone = ((astro_payload or {}).get("meta") or {}).get("local_timezone")
+    timezone_name = (
+        forecast_timezone
+        if forecast_timezone is not None
+        else forecast_timezones[0]
+        if forecast_timezones
+        else astronomy_timezone
+    )
+    if timezone_name is None:
+        return None, True
+    if any(timezone != timezone_name for timezone in forecast_timezones):
+        _LOGGER.warning("Daily forecast timezones do not match; night icon is unknown")
+        return None, False
+    if not isinstance(timezone_name, str):
+        _LOGGER.warning("Invalid daily forecast timezone %r", timezone_name)
+        return None, False
     try:
-        local_timezone = ZoneInfo(timezone_name)
+        return ZoneInfo(timezone_name), True
     except (ValueError, ZoneInfoNotFoundError):
-        _LOGGER.warning(
-            "Invalid forecast timezone %r; hourly day/night is unknown", timezone_name
-        )
-        return None, {}
+        _LOGGER.warning("Invalid daily forecast timezone %r", timezone_name)
+        return None, False
 
+
+def _index_astronomy_by_local_date(astro_items, local_timezone):
+    """Index complete astronomical data by local date."""
     astronomy = {}
     for item in astro_items:
         date_value = item.get("date_utc")
@@ -104,7 +119,26 @@ def _astronomy_by_local_date(hourly_payload, astro_payload, astro_items):
             astronomy[local_date] = None
         else:
             astronomy[local_date] = (sunrise, sunset)
-    return local_timezone, astronomy
+    return astronomy
+
+
+def _astronomy_by_local_date(hourly_payload, astro_payload, astro_items):
+    """Resolve the timezone and index hourly astronomical data."""
+    hourly_timezone = (hourly_payload.get("meta") or {}).get("local_timezone")
+    astro_timezone = ((astro_payload or {}).get("meta") or {}).get("local_timezone")
+    timezone_name = hourly_timezone or astro_timezone
+    if not isinstance(timezone_name, str) or not timezone_name:
+        _LOGGER.warning("Forecast timezone is missing; hourly day/night is unknown")
+        return None, {}
+    try:
+        local_timezone = ZoneInfo(timezone_name)
+    except (ValueError, ZoneInfoNotFoundError):
+        _LOGGER.warning(
+            "Invalid forecast timezone %r; hourly day/night is unknown", timezone_name
+        )
+        return None, {}
+
+    return local_timezone, _index_astronomy_by_local_date(astro_items, local_timezone)
 
 
 class BoMApiError(RuntimeError):
@@ -339,6 +373,18 @@ class NewApiPayloadMapper:
         return None if speed_mps is None else round(speed_mps * 1.943844)
 
     @staticmethod
+    def _round_observation_temperature(temperature):
+        if temperature is None:
+            return None
+        try:
+            rounded = Decimal(str(temperature)).quantize(
+                Decimal("0.1"), rounding=ROUND_HALF_UP
+            )
+        except (InvalidOperation, ValueError):
+            return None
+        return float(rounded)
+
+    @staticmethod
     def _round_forecast_temperature(temperature):
         if temperature is None:
             return None
@@ -401,6 +447,8 @@ class NewApiPayloadMapper:
                 return "partly-cloudy-night"
             if is_night is False:
                 return "partly-cloudy-day"
+        if descriptor in ("sunny", "clear") and is_night is not None:
+            return "clear" if is_night else "sunny"
         return descriptor
 
     @staticmethod
@@ -529,7 +577,9 @@ class NewApiPayloadMapper:
             },
             "data": {
                 "temp": temp.get("dry_bulb_1min_cel"),
-                "temp_feels_like": temp.get("apparent_1min_cel"),
+                "temp_feels_like": cls._round_observation_temperature(
+                    temp.get("apparent_1min_cel")
+                ),
                 "wind": {
                     "speed_kilometre": cls._speed_mps_to_kmh(speed),
                     "speed_knot": cls._speed_mps_to_knots(speed),
@@ -574,6 +624,7 @@ class NewApiPayloadMapper:
         precis_text_payload=None,
         *,
         now=None,
+        forecast_timezone=None,
     ):
         """Convert forecast, astro, and text payloads to PyBoM structures."""
         daily_items = (daily_payload or {}).get("fcst", {}).get("daily", [])
@@ -588,6 +639,9 @@ class NewApiPayloadMapper:
             text_items,
             precis_items,
             now=now,
+            timezone_info=_daily_forecast_timezone(
+                forecast_timezone, daily_payload, hourly_payload, astro_payload
+            ),
         )
         hourly_forecasts_data = cls._hourly_forecasts_to_legacy(
             hourly_payload, three_hourly_payload, astro_payload, astro_items
@@ -607,6 +661,7 @@ class NewApiPayloadMapper:
         precis_items,
         *,
         now=None,
+        timezone_info=(None, True),
     ):
         daily_forecasts_data = None
         if daily_items:
@@ -625,7 +680,7 @@ class NewApiPayloadMapper:
                 precis_item = precis_by_date.get(item.get("date_utc"), {})
                 icon_descriptor = cls._icon_descriptor_from_code(
                     (surf_air.get("weather") or {}).get("icon_code"),
-                    is_night=False,  # Daily forecasts use the daytime icon.
+                    is_night=False,
                 )
                 fire_danger, fire_danger_category = cls._fire_danger_category(text_item)
                 uv_max = radiation.get("uv_clear_sky_max_code")
@@ -675,7 +730,14 @@ class NewApiPayloadMapper:
                 converted_daily.append(converted)
 
             if converted_daily:
-                cls._fill_now_block(converted_daily, astro_by_date, daily_items, now)
+                cls._fill_now_block(
+                    converted_daily,
+                    astro_by_date,
+                    daily_items,
+                    astro_items,
+                    now,
+                    timezone_info,
+                )
 
             metadata = daily_payload.get("meta") or {}
             daily_forecasts_data = {
@@ -688,7 +750,14 @@ class NewApiPayloadMapper:
         return daily_forecasts_data
 
     @staticmethod
-    def _fill_now_block(converted_daily, astro_by_date, daily_items, now=None):
+    def _fill_now_block(
+        converted_daily,
+        astro_by_date,
+        daily_items,
+        astro_items,
+        now=None,
+        timezone_info=(None, True),
+    ):
         """Fill day 0's now/later pair the way the legacy API did.
 
         BOM drops today's minimum once the day is under way, and tonight's
@@ -710,6 +779,85 @@ class NewApiPayloadMapper:
         sunset = _parse_utc_timestamp(astro.get("sunset_utc"))
         before_sunrise = sunrise is not None and now < sunrise
         after_sunset = sunset is not None and now >= sunset
+
+        local_timezone, allow_utc_fallback = timezone_info
+        local_astronomy = (
+            _index_astronomy_by_local_date(astro_items, local_timezone)
+            if local_timezone is not None
+            else {}
+        )
+        warned_missing_timezone = False
+        for day, item in zip(converted_daily, daily_items, strict=True):
+            if day["icon_descriptor"] != "sunny":
+                continue
+            day["current_icon_descriptor"] = day["icon_descriptor"]
+            weather = ((item.get("atm") or {}).get("surf_air") or {}).get(
+                "weather"
+            ) or {}
+            original_icon = NewApiPayloadMapper._icon_descriptor_from_code(
+                weather.get("icon_code")
+            )
+            start = _parse_utc_timestamp(item["date_utc"])
+            if local_timezone is not None:
+                row_date = (
+                    start.astimezone(local_timezone).date()
+                    if start is not None
+                    else date.fromisoformat(item["date_utc"])
+                )
+                is_today = row_date == now.astimezone(local_timezone).date()
+                solar_times = local_astronomy.get(row_date)
+                if is_today and row_date not in local_astronomy:
+                    _LOGGER.warning(
+                        "No astronomical forecast for local date %s", row_date
+                    )
+            elif start is not None and allow_utc_fallback:
+                is_today = start <= now < start + timedelta(days=1)
+                solar_times = None
+                if is_today:
+                    matches = [
+                        entry
+                        for entry in astro_items
+                        if _parse_utc_timestamp(entry.get("date_utc")) == start
+                    ]
+                    if len(matches) > 1:
+                        _LOGGER.warning(
+                            "Duplicate astronomical forecast for date %s",
+                            item["date_utc"],
+                        )
+                    elif matches:
+                        astro = matches[0].get("astro") or {}
+                        rise = _parse_utc_timestamp(astro.get("sunrise_utc"))
+                        fall = _parse_utc_timestamp(astro.get("sunset_utc"))
+                        if (
+                            rise
+                            and fall
+                            and start <= rise < fall < start + timedelta(days=1)
+                        ):
+                            solar_times = (rise, fall)
+                        else:
+                            _LOGGER.warning(
+                                "Incomplete or invalid astronomy for date %s",
+                                item["date_utc"],
+                            )
+                    else:
+                        _LOGGER.warning(
+                            "No astronomical forecast for date %s", item["date_utc"]
+                        )
+            else:
+                if allow_utc_fallback and not warned_missing_timezone:
+                    _LOGGER.warning(
+                        "Daily forecast timezone is missing; night icon is unknown"
+                    )
+                    warned_missing_timezone = True
+                day["current_icon_descriptor"] = original_icon
+                continue
+            if is_today:
+                if solar_times is None:
+                    icon = original_icon
+                else:
+                    rise, fall = solar_times
+                    icon = "clear" if now < rise or now >= fall else "sunny"
+                day["current_icon_descriptor"] = icon
 
         if before_sunrise and today["temp_min"] is not None:
             overnight_min = today["temp_min"]

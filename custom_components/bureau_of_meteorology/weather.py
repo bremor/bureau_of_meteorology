@@ -127,6 +127,7 @@ class WeatherBase(WeatherEntity):
                 native_wind_gust_speed=data["wind_gust_speed_kilometre"],
                 humidity=data["relative_humidity"],
                 uv_index=data["uv"],
+                is_daytime=not data["is_night"],
             )
             for data in hourly_data
         ]

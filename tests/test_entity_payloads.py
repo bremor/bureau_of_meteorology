@@ -14,6 +14,7 @@ if str(ROOT) not in sys.path:
 from homeassistant.components.sensor import SensorEntityDescription
 from homeassistant.util import slugify
 
+from custom_components.bureau_of_meteorology import weather as weather_platform
 from custom_components.bureau_of_meteorology.conditions import resolve_condition
 from custom_components.bureau_of_meteorology.const import OBSERVATION_SENSOR_TYPES
 from custom_components.bureau_of_meteorology.PyBoM.api_client import NewApiPayloadMapper
@@ -142,7 +143,90 @@ async def test_daily_forecast_dates_work_for_weather_and_current_condition(
 
 
 @pytest.mark.asyncio
-async def test_weather_hourly_forecast_builds_expected_dicts():
+@pytest.mark.parametrize(
+    ("time", "code", "astronomy_kind", "expected_condition", "expected_icon"),
+    [
+        ("2026-07-21T19:00:00+00:00", 1, "valid", "clear-night", "mdi:weather-night"),
+        ("2026-07-22T00:00:00+00:00", 1, "valid", "sunny", "mdi:weather-sunny"),
+        ("2026-07-22T09:00:00+00:00", 1, "valid", "clear-night", "mdi:weather-night"),
+        ("2026-07-21T19:00:00+00:00", 2, "missing", "clear-night", "mdi:weather-night"),
+        ("2026-07-21T19:00:00+00:00", 1, "invalid", "sunny", "mdi:weather-sunny"),
+    ],
+)
+async def test_weather_current_and_daily_conditions_are_independent(
+    monkeypatch, time, code, astronomy_kind, expected_condition, expected_icon
+):
+    now = datetime.fromisoformat(time)
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {"surf_air": {"weather": {"icon_code": code}}},
+                }
+            ]
+        }
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-21T14:00:00Z",
+                    "astro": {
+                        "sunrise_utc": "2026-07-21T21:00:00Z",
+                        "sunset_utc": "2026-07-22T08:00:00Z",
+                    },
+                }
+            ]
+        }
+    }
+    if astronomy_kind == "missing":
+        astronomy = None
+    elif astronomy_kind == "invalid":
+        astronomy["fcst"]["daily"][0]["astro"]["sunset_utc"] = "2026-07-21T20:00:00Z"
+    mapped = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=now,
+        forecast_timezone="Australia/Brisbane",
+    )["daily_forecasts_data"]
+    collector = _collector(
+        daily_forecasts_data=mapped,
+        locations_data={"data": {"timezone": "Australia/Brisbane"}},
+        _cache={"daily_forecasts": {"timestamp": now.timestamp()}},
+    )
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(weather_platform, "datetime", FrozenDateTime)
+    weather = WeatherDaily(_hass_data(collector), "Home")
+
+    assert weather.condition == expected_condition
+    assert weather.icon == expected_icon
+    assert weather.extra_state_attributes["condition_source"] == "daily"
+    assert (await weather.async_forecast_daily())[0]["condition"] == "sunny"
+    assert mapped["data"][0]["mdi_icon"] == "mdi:weather-sunny"
+    for key, expected in (
+        ("icon_descriptor", "sunny"),
+        ("mdi_icon", "mdi:weather-sunny"),
+    ):
+        sensor = ForecastSensor(
+            _hass_data(collector), "Home", 0, key, SensorEntityDescription(key=key)
+        )
+        assert sensor.native_value == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("is_night", "is_daytime"), [(True, False), (False, True), (None, True)]
+)
+async def test_weather_hourly_forecast_builds_expected_dicts(is_night, is_daytime):
     collector = _collector(
         hourly_forecasts_data={
             "metadata": {},
@@ -158,6 +242,7 @@ async def test_weather_hourly_forecast_builds_expected_dicts():
                     "wind_gust_speed_kilometre": 28,
                     "relative_humidity": 55,
                     "uv": 4,
+                    "is_night": is_night,
                 }
             ],
         },
@@ -176,6 +261,7 @@ async def test_weather_hourly_forecast_builds_expected_dicts():
             "native_wind_gust_speed": 28,
             "humidity": 55,
             "uv_index": 4,
+            "is_daytime": is_daytime,
         }
     ]
 
@@ -208,6 +294,7 @@ async def test_weather_forecasts_allow_missing_condition():
                     "wind_gust_speed_kilometre": None,
                     "relative_humidity": None,
                     "uv": None,
+                    "is_night": None,
                 }
             ]
         },
@@ -233,6 +320,7 @@ async def test_weather_hourly_forecast_trims_only_trailing_empty_rows():
         "wind_speed_kilometre": None,
         "wind_gust_speed_kilometre": None,
         "uv": None,
+        "is_night": True,
     }
     collector = _collector(
         hourly_forecasts_data={

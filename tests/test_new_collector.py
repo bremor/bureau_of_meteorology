@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from custom_components.bureau_of_meteorology.const import WARNING_SENSOR_TYPES
+from custom_components.bureau_of_meteorology.PyBoM import api_client
 from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     PLACE_AUTOCOMPLETE_FILTER,
     BoMApiError,
@@ -223,7 +224,7 @@ async def test_new_collector_loads_and_maps_all_active_data():
     assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
     assert collector.warnings_data["data"] == [{"id": "warning-1"}]
     assert state["temp"] == 23.6
-    assert state["temp_feels_like"] == 25.25
+    assert state["temp_feels_like"] == 25.3
     assert collector.observations_data["data"]["max_temp"]["value"] == 30.1
     assert collector.observations_data["data"]["min_temp"]["value"] == 21.2
     assert collector.daily_forecasts_data["data"][0]["temp_max"] == 31
@@ -410,17 +411,29 @@ async def test_preferred_station_is_used_without_extra_requests():
 
 
 @pytest.mark.asyncio
-async def test_saved_forecast_grid_and_automatic_station_keep_locations_independent():
+async def test_saved_forecast_grid_and_automatic_station_keep_locations_independent(
+    monkeypatch,
+):
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            now = datetime(2026, 7, 21, 14, 15, tzinfo=UTC)
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(api_client, "datetime", FrozenDateTime)
     client, _ = await _preferred_station_client()
+    hourly = await client.hourly_forecasts(320, 655, "Australia/Brisbane")
+    astronomy = await client.astronomical_forecasts(130.90, -12.40)
+    hourly["meta"]["local_timezone"] = "Australia/Brisbane"
     for method in (
         "daily_forecasts",
-        "hourly_forecasts",
         "three_hourly_forecasts",
-        "astronomical_forecasts",
         "forecast_texts",
         "warnings",
     ):
         setattr(client, method, AsyncMock(wraps=getattr(client, method)))
+    client.hourly_forecasts = AsyncMock(return_value=hourly)
+    client.astronomical_forecasts = AsyncMock(return_value=astronomy)
     forecast = {
         "gridcells": {"forecast": {"x": 320, "y": 655}},
         "timezone": "Australia/Brisbane",
@@ -459,6 +472,9 @@ async def test_saved_forecast_grid_and_automatic_station_keep_locations_independ
     assert collector.locations_data["data"]["latitude"] == -12.40
     assert collector.locations_data["data"]["longitude"] == 130.90
     assert collector.locations_data["data"]["name"] == "Darwin"
+    today = collector.daily_forecasts_data["data"][0]
+    assert today["current_icon_descriptor"] == "clear"
+    assert today["icon_descriptor"] == "sunny"
 
 
 @pytest.mark.asyncio
