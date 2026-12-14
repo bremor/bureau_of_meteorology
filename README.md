@@ -42,6 +42,20 @@ To update an existing location or its sensors, open the integration and click
 `Configure`. Saved options are used as defaults, falling back to the original
 configuration for settings that have not been changed.
 
+### Upgrading from v1 to v2
+
+Create a full Home Assistant backup before upgrading. Keep the existing
+integration entry; Home Assistant migrates its configuration entry when the v2
+integration loads. The migration preserves existing entry data and maps the
+legacy forecast entity name to the v2 weather entity name. After upgrading,
+open `Configure` and verify the saved location, station, forecast and sensor
+choices.
+
+The config-entry migration is forward-only. Do not roll back by installing the
+v1 integration files over a migrated entry. To return to v1, restore a full
+Home Assistant backup made before the upgrade so both the integration files
+and configuration-entry storage are restored together.
+
 ## Troubleshooting
 
 Please set your logging for the custom_component to debug:

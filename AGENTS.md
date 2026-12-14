@@ -80,11 +80,13 @@
   coverage.
 - When changing config-flow fields or user-facing text, check `strings.json`
   and `translations/en.json` alongside both initial and options flows.
-- Release work is branch-aware: `main` is the stable v1 line and `v2` is the
-  prerelease line. Target new features at `v2`; stable bug fixes go to `main`
-  and should be forward-ported to `v2` through a reviewed synchronization PR
-  unless the affected code no longer exists there. Bug fixes affecting only
-  `v2` code (not present on `main`) target `v2` directly and are not back-ported
-  to `main`. The manifest version must match the release tag; v2 GitHub
-  prerelease drafts are published manually. Follow `DEVELOPMENT.md` for the
-  dispatch, validation, recovery and eventual promotion procedure.
+- Release work is branch-aware: before promotion, `main` is the stable v1 line
+  and `v2` is the prerelease line. Target new features at `v2`; stable bug
+  fixes go to `main` and should be forward-ported to `v2` through a reviewed
+  synchronization PR unless the affected code no longer exists there. Bug fixes
+  affecting only `v2` code (not present on `main`) target `v2` directly and are
+  not back-ported to `main`. After the reviewed v2 promotion, `main` produces
+  stable 2.x releases; stable releases require the manifest version to match
+  the tag. Before promotion, v2 GitHub prerelease drafts are published
+  manually. Follow `DEVELOPMENT.md` for dispatch, validation, recovery and
+  promotion procedures.

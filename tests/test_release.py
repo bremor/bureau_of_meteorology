@@ -92,6 +92,8 @@ def test_prepare_workflow_uses_draft_version_for_selected_branch():
     ("branch", "version"),
     [
         ("main", "1.5.1"),
+        ("main", "2.0.0"),
+        ("main", "2.1.3"),
         ("v2", "2.0.0-beta.1"),
         ("v2", "2.0.0-rc.2"),
     ],
@@ -103,9 +105,10 @@ def test_allowed_versions(branch, version):
 @pytest.mark.parametrize(
     ("branch", "version"),
     [
-        ("main", "2.0.0"),
+        ("main", "2.0.0-beta.1"),
         ("main", "1.5.1-beta.1"),
         ("v2", "2.0.0"),
+        ("v2", "2.1.0"),
         ("v2", "2.1.0-beta.1"),
         ("v2", "2.0.0-beta.01"),
         ("v2", "2.0.0-beta.1;echo"),
@@ -200,6 +203,19 @@ def test_main_publishes_only_matching_stable_draft(monkeypatch):
     assert "draft=false" in patch
     assert "prerelease=false" in patch
     assert calls.index(("api", patch)) > 1
+
+
+def test_main_publishes_stable_v2_draft(monkeypatch):
+    calls = setup_remote(
+        monkeypatch,
+        branch="main",
+        releases=[draft("v2.0.0", prerelease=False)],
+    )
+    release.publish("main", "2.0.0", SHA, "owner/repo")
+    patch = next(args for kind, args in calls if kind == "api" and "PATCH" in args)
+    assert patch[0] == "repos/owner/repo/releases/42"
+    assert "draft=false" in patch
+    assert "prerelease=false" in patch
 
 
 def test_v2_retry_keeps_existing_draft(monkeypatch):
@@ -381,6 +397,15 @@ def test_prepare_uses_main_draft_version_among_other_releases(monkeypatch):
     assert release.draft_version("owner/repo", "main") == "1.5.2"
 
 
+def test_prepare_uses_stable_v2_main_draft(monkeypatch):
+    setup_remote(
+        monkeypatch,
+        branch="main",
+        releases=[draft("v2.0.0", prerelease=False)],
+    )
+    assert release.draft_version("owner/repo", "main") == "2.0.0"
+
+
 @pytest.mark.parametrize(
     ("releases", "error"),
     [
@@ -390,7 +415,7 @@ def test_prepare_uses_main_draft_version_among_other_releases(monkeypatch):
         ([draft("v1.5.1", prerelease=True, target="main")], "prerelease flag"),
         ([draft("1.5.1", prerelease=False)], "invalid tag"),
         ([draft("v1.5.01", prerelease=False)], "not allowed"),
-        ([draft("v2.0.0", prerelease=False)], "not allowed"),
+        ([draft("v2.0.0", prerelease=False, target="v2")], "No matching main"),
         ([draft("v1.5.1-beta.1", prerelease=False)], "not allowed"),
         (
             [
