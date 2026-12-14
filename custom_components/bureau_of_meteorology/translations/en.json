@@ -64,7 +64,7 @@
             },
             "warnings_basename": {
                 "title": "Customise Warnings Sensor",
-                "description": "Choose the warnings sensor basename (e.g. Cairns for sensor.cairns_warnings). Warning enrichment makes additional BoM API requests. Enable only if you are authorised to use the warning details API.",
+                "description": "Choose the warnings sensor basename (e.g. Cairns for sensor.cairns_warnings). Warning enrichment makes additional BoM API requests.",
                 "data": {
                     "warnings_basename": "Choose a name for your warnings sensor",
                     "warning_enrichment": "Enable Warning Enrichment (this will poll the BoM for additional information related to the warning)"
