@@ -27,6 +27,7 @@
                 "editor.formatOnSave": true,
                 "editor.formatOnType": false,
                 "files.trimTrailingWhitespace": true,
+                "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv",
                 "python.analysis.typeCheckingMode": "basic",
                 "python.analysis.autoImportCompletions": true,
                 "[python]": {
