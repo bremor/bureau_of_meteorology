@@ -31,6 +31,8 @@ async def search_places(client: NewApiClient, query: str) -> list[dict[str, Any]
     if not query.strip():
         return []
     response = await client.autocomplete_places(query.strip())
+    if not isinstance(response, dict):
+        return []
     candidates = response.get("candidates", [])
     if not isinstance(candidates, list):
         return []
