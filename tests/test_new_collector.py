@@ -1203,7 +1203,11 @@ async def test_warning_duplicate_ids_throttle_invalid_list_and_clear(monkeypatch
     assert collector.warnings_update_success is True
     assert collector.last_update_success is True
     assert collector.warnings_data["data"] == [
-        {**warnings[0], "type": "severe_thunderstorm_warning"},
+        {
+            **warnings[0],
+            "type": "severe_thunderstorm_warning",
+            "short_title": "Severe Thunderstorm Warning",
+        },
         {**warnings[1], "phase": "cancelled"},
     ]
     client.warnings.assert_awaited_once_with(130.84, -12.46)
@@ -1261,13 +1265,45 @@ async def test_observed_warning_types_preserve_list_membership():
     assert collector.warnings_update_success is True
     assert collector.last_update_success is True
     assert collector.warnings_data["data"] == [
-        {**warnings[0], "type": "flood_warning", "phase": "update"},
-        {**warnings[1], "type": "heatwave_warning", "phase": "cancelled"},
-        {**warnings[2], "type": "marine_wind_warning", "phase": "cancelled"},
-        {"id": "synthetic-4", "type": "ocean_wind_warning"},
-        {**warnings[4], "type": "fire_weather_warning"},
-        {**warnings[5], "type": "sheep_graziers_warning", "phase": "cancelled"},
-        {**warnings[6], "type": "severe_thunderstorm_warning"},
+        {
+            **warnings[0],
+            "type": "flood_warning",
+            "short_title": "Flood Warning",
+            "phase": "update",
+        },
+        {
+            **warnings[1],
+            "type": "heatwave_warning",
+            "short_title": "Heatwave Warning",
+            "phase": "cancelled",
+        },
+        {
+            **warnings[2],
+            "type": "marine_wind_warning",
+            "short_title": "Marine Wind Warning",
+            "phase": "cancelled",
+        },
+        {
+            "id": "synthetic-4",
+            "type": "ocean_wind_warning",
+            "short_title": "Ocean Wind Warning",
+        },
+        {
+            **warnings[4],
+            "type": "fire_weather_warning",
+            "short_title": "Fire Weather Warning",
+        },
+        {
+            **warnings[5],
+            "type": "sheep_graziers_warning",
+            "short_title": "Sheep Graziers Warning",
+            "phase": "cancelled",
+        },
+        {
+            **warnings[6],
+            "type": "severe_thunderstorm_warning",
+            "short_title": "Severe Thunderstorm Warning",
+        },
         warnings[7],
     ]
     client.warnings.assert_awaited_once_with(130.84, -12.46)
@@ -1412,6 +1448,7 @@ async def test_enabled_enrichment_refresh_cache_failure_and_recovery(monkeypatch
     assert collector.warnings_data["data"][0] == {
         **warning,
         "type": "flood_warning",
+        "short_title": "Flood Warning",
         "issue_time": warning["issue_datetime_utc"],
         "summary": "Synthetic flood information",
         "enrichment_status": "complete",
@@ -1604,3 +1641,51 @@ async def test_warning_enrichment_cancellation_propagates_from_collector():
     with pytest.raises(asyncio.CancelledError):
         await collector.async_update()
     client.warning_details.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_collector_publishes_extended_warning_fields_from_one_details_call():
+    client = FakeApiClient()
+    warning = _enrichment_warning()
+    details = _enrichment_details(warning)
+    details["ref"]["type"] = "WFL"
+    details["warning"].update(
+        {
+            "advice": "<p>Safety Advice:</p><ul><li>Do not enter floodwater.</li></ul>",
+            "next_issue": "Tomorrow afternoon",
+            "validity_text": "Valid until tomorrow",
+            "instruction": "Visit https://example.invalid/flood.",
+        }
+    )
+    details["warning"]["info"].append(
+        {
+            "type": "WFL",
+            "for_text": "Example River",
+            "flood_status": "Moderate flooding",
+            "area": [{"geocode": [{"type": "aac:river_obs_site", "name": "Gauge"}]}],
+            "river_site_obs": [{"height_m": "4.85"}],
+        }
+    )
+    client.warnings = AsyncMock(return_value={"warnings": [warning]})
+    client.warning_details = AsyncMock(return_value=details)
+    collector = NewApiCollector(
+        client, "p1", -12.46, 130.84, warning_enrichment_enabled=True
+    )
+
+    assert (await collector.async_update())["warnings"] == 1
+    result = collector.warnings_data["data"][0]
+    assert result["short_title"] == "Flood Warning"
+    assert result["details"] == "Example River\nModerate flooding"
+    assert result["safety_advice"] == (
+        "• Do not enter floodwater.\nVisit https://example.invalid/flood."
+    )
+    assert result["next_issue"] == "Tomorrow afternoon"
+    assert result["validity_period"] == "Valid until tomorrow"
+    assert result["reference_links"] == ["https://example.invalid/flood"]
+    assert result["river_heights"] == [
+        {"location": "Gauge", "height": 4.85, "unit": "m"}
+    ]
+    assert result["enrichment_status"] == "complete"
+    assert collector.warnings_update_success is True
+    assert collector.last_update_success is True
+    client.warning_details.assert_awaited_once_with(warning["id"])

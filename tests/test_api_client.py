@@ -587,12 +587,14 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
             {
                 **{key: value for key, value in storm.items() if value is not None},
                 "type": "severe_thunderstorm_warning",
+                "short_title": "Severe Thunderstorm Warning",
                 "issue_time": storm["issue_datetime_utc"],
                 "phase": "cancelled",
             },
             {
                 **{key: value for key, value in flood.items() if value is not None},
                 "type": "flood_warning",
+                "short_title": "Flood Warning",
                 "phase": "update",
             },
             unknown,

@@ -52,16 +52,49 @@ def test_valid_warning_list_existing_rules(payload, expected):
     [
         ({}, {}),
         ({"type": None}, {"type": None}),
-        ({"type": "WST"}, {"type": "severe_thunderstorm_warning"}),
-        ({"type": "STW"}, {"type": "severe_thunderstorm_warning"}),
-        ({"type": "WSW"}, {"type": "severe_weather_warning"}),
-        ({"type": "SWW"}, {"type": "severe_weather_warning"}),
-        ({"type": "WFL"}, {"type": "flood_warning"}),
-        ({"type": "WMS"}, {"type": "marine_wind_warning"}),
-        ({"type": "WHW"}, {"type": "heatwave_warning"}),
-        ({"type": "WOW"}, {"type": "ocean_wind_warning"}),
-        ({"type": "WFW"}, {"type": "fire_weather_warning"}),
-        ({"type": "WSG"}, {"type": "sheep_graziers_warning"}),
+        (
+            {"type": "WST"},
+            {
+                "type": "severe_thunderstorm_warning",
+                "short_title": "Severe Thunderstorm Warning",
+            },
+        ),
+        (
+            {"type": "STW"},
+            {
+                "type": "severe_thunderstorm_warning",
+                "short_title": "Severe Thunderstorm Warning",
+            },
+        ),
+        (
+            {"type": "WSW"},
+            {"type": "severe_weather_warning", "short_title": "Severe Weather Warning"},
+        ),
+        (
+            {"type": "SWW"},
+            {"type": "severe_weather_warning", "short_title": "Severe Weather Warning"},
+        ),
+        ({"type": "WFL"}, {"type": "flood_warning", "short_title": "Flood Warning"}),
+        (
+            {"type": "WMS"},
+            {"type": "marine_wind_warning", "short_title": "Marine Wind Warning"},
+        ),
+        (
+            {"type": "WHW"},
+            {"type": "heatwave_warning", "short_title": "Heatwave Warning"},
+        ),
+        (
+            {"type": "WOW"},
+            {"type": "ocean_wind_warning", "short_title": "Ocean Wind Warning"},
+        ),
+        (
+            {"type": "WFW"},
+            {"type": "fire_weather_warning", "short_title": "Fire Weather Warning"},
+        ),
+        (
+            {"type": "WSG"},
+            {"type": "sheep_graziers_warning", "short_title": "Sheep Graziers Warning"},
+        ),
         ({"type": "UNKNOWN"}, {"type": "UNKNOWN"}),
         ({"type": "flood_watch"}, {"type": "flood_watch"}),
         ({"type": "hazardous_surf_warning"}, {"type": "hazardous_surf_warning"}),
@@ -127,6 +160,10 @@ def test_map_warning_list_normalises_storm_display_fields():
         {
             **source,
             "type": "severe_thunderstorm_warning",
+            "short_title": "Severe Thunderstorm Warning",
+            "warning_url": (
+                "https://www.bom.gov.au/warning/severe-thunderstorm-warning/IDQ21033"
+            ),
             "title": "Severe Thunderstorm Warning for HEAVY RAINFALL",
             "sub_title": plain_area,
             "area_summary": [plain_area],
@@ -200,6 +237,7 @@ def test_map_warning_list_preserves_plain_heatwave_and_unknown_fields():
         {
             **source,
             "type": "heatwave_warning",
+            "short_title": "Heatwave Warning",
             "area_summary": "Peninsula\n- Coast\n    - District",
             "phenomena_summary": "Severe heatwave",
         }
@@ -368,6 +406,7 @@ def test_map_warning_list_omits_only_top_level_nulls():
         {
             "id": "IDQ00000",
             "type": "heatwave_warning",
+            "short_title": "Heatwave Warning",
             "issue_datetime_utc": "2026-01-01T00:00:00Z",
             "issue_time": "2026-01-01T00:00:00Z",
             "severity_code": ["SEV"],
@@ -380,3 +419,45 @@ def test_map_warning_list_omits_only_top_level_nulls():
         }
     ]
     assert warning == before
+
+
+@pytest.mark.parametrize(
+    ("code", "product_id", "slug"),
+    [
+        ("WST", "IDQ00000", "severe-thunderstorm-warning"),
+        ("STW", "IDQ00000", "severe-thunderstorm-warning"),
+        ("WMS", "IDQ00000", "marine-wind-warning"),
+        ("WST", "IDQ00000/other", None),
+        ("WMS", "idq00000", None),
+        ("WHW", "IDQ00000", None),
+        ("WFL", "IDQ00000", None),
+        ("UNKNOWN", "IDQ00000", None),
+    ],
+)
+def test_public_warning_urls_only_use_verified_routes(code, product_id, slug):
+    result = map_warning_list(
+        {"warnings": [{"type": code, "id": product_id}]}, timestamp=lambda: "fixed"
+    )["data"][0]
+    if slug:
+        assert result["warning_url"] == (
+            f"https://www.bom.gov.au/warning/{slug}/{product_id}"
+        )
+    else:
+        assert "warning_url" not in result
+    assert "warning_number" not in result
+
+
+def test_explicit_short_title_is_preserved_and_cleaned():
+    result = map_warning_list(
+        {
+            "warnings": [
+                {
+                    "type": "WFL",
+                    "id": "IDQ00000",
+                    "short_title": "<p>Flood bulletin</p>",
+                }
+            ]
+        },
+        timestamp=lambda: "fixed",
+    )
+    assert result["data"][0]["short_title"] == "Flood bulletin"

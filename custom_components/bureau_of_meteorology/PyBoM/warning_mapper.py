@@ -7,6 +7,22 @@ from typing import Any
 
 from .warning_parser import normalise_warning_text
 
+_SHORT_TITLES = {
+    "severe_thunderstorm_warning": "Severe Thunderstorm Warning",
+    "severe_weather_warning": "Severe Weather Warning",
+    "flood_warning": "Flood Warning",
+    "heatwave_warning": "Heatwave Warning",
+    "marine_wind_warning": "Marine Wind Warning",
+    "ocean_wind_warning": "Ocean Wind Warning",
+    "fire_weather_warning": "Fire Weather Warning",
+    "sheep_graziers_warning": "Sheep Graziers Warning",
+}
+# Only routes verified in the warning type mapping evidence. No probes.
+_PUBLIC_WARNING_SLUGS = {
+    "severe_thunderstorm_warning": "severe-thunderstorm-warning",
+    "marine_wind_warning": "marine-wind-warning",
+}
+
 
 def valid_warning_list(payload: Any) -> bool:
     """Check the existing coordinate warning list shape and identifiers."""
@@ -24,7 +40,13 @@ def valid_warning_list(payload: Any) -> bool:
 
 def _normalise_display_fields(warning: dict[str, Any]) -> None:
     """Clean known human-readable fields without altering identifiers or codes."""
-    for key in ("title", "sub_title", "area_summary", "phenomena_summary"):
+    for key in (
+        "title",
+        "sub_title",
+        "short_title",
+        "area_summary",
+        "phenomena_summary",
+    ):
         if key not in warning:
             continue
         value = warning[key]
@@ -35,7 +57,7 @@ def _normalise_display_fields(warning: dict[str, Any]) -> None:
             cleaned = [text for text in texts if text]
         else:
             cleaned = normalise_warning_text(value)
-            if key in ("title", "sub_title"):
+            if key in ("title", "sub_title", "short_title"):
                 # Titles are display labels; HTML paragraph boundaries are spaces.
                 cleaned = " ".join(cleaned.split())
         if cleaned:
@@ -66,7 +88,20 @@ def map_warning_list(
         _normalise_display_fields(warning)
         warning_type = warning.get("type")
         if isinstance(warning_type, str):
-            warning["type"] = warning_types.get(warning_type, warning_type)
+            mapped_type = warning_types.get(warning_type, warning_type)
+            warning["type"] = mapped_type
+            if title := _SHORT_TITLES.get(mapped_type):
+                warning.setdefault("short_title", title)
+            slug = _PUBLIC_WARNING_SLUGS.get(mapped_type)
+            product_id = warning.get("id")
+            if (
+                slug
+                and isinstance(product_id, str)
+                and re.fullmatch(r"ID[A-Z][0-9]{5}", product_id)
+            ):
+                warning["warning_url"] = (
+                    f"https://www.bom.gov.au/warning/{slug}/{product_id}"
+                )
         if "issue_datetime_utc" in warning:
             warning["issue_time"] = warning["issue_datetime_utc"]
         if "expires_datetime_utc" in warning:
