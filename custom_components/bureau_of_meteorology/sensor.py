@@ -397,16 +397,19 @@ class ForecastSensor(SensorBase):
             if self.collector.locations_data is None:
                 raise RuntimeError("BoM place details are not loaded")
             local = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
-            start_time = (
-                datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ")
-                .replace(tzinfo=UTC)
-                .astimezone(local)
-            )
-            end_time = (
-                datetime.strptime(end, "%Y-%m-%dT%H:%M:%SZ")
-                .replace(tzinfo=UTC)
-                .astimezone(local)
-            )
+            try:
+                start_time = (
+                    datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ")
+                    .replace(tzinfo=UTC)
+                    .astimezone(local)
+                )
+                end_time = (
+                    datetime.strptime(end, "%Y-%m-%dT%H:%M:%SZ")
+                    .replace(tzinfo=UTC)
+                    .astimezone(local)
+                )
+            except (TypeError, ValueError):
+                return None
             return (
                 f"Sun protection recommended from {start_time.strftime('%-I:%M%p').lower()} to "
                 f"{end_time.strftime('%-I:%M%p').lower()}, UV Index predicted to reach "

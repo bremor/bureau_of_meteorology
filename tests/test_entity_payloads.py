@@ -607,6 +607,16 @@ def test_forecast_sensor_uv_state_formats_localized_times():
     assert sensor.state == expected
 
 
+@pytest.mark.parametrize("period_key", ["uv_start_time", "uv_end_time"])
+@pytest.mark.parametrize("invalid_value", ["invalid", "", 123, True, [], {}])
+def test_forecast_sensor_uv_native_value_invalid_period(period_key, invalid_value):
+    sensor = _uv_forecast_sensor("2026-04-05T23:10:00Z", "2026-04-06T04:20:00Z")
+    sensor.collector.daily_forecasts_data["data"][0][period_key] = invalid_value
+
+    assert sensor.native_value is None
+    assert sensor.state is None
+
+
 def test_forecast_sensor_uv_native_value_without_protection_period():
     sensor = _uv_forecast_sensor(None, None)
     expected = "Sun protection not required, UV Index predicted to reach 4 [Moderate]"
