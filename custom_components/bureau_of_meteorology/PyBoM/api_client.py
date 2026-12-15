@@ -381,17 +381,14 @@ class NewApiPayloadMapper:
     def _round_forecast_temperature(temperature):
         if temperature is None:
             return None
-        # BoM rounds temperatures whose first decimal digit is 5 to an odd integer.
-        text = str(temperature)
-
-        text = format(Decimal(text), "f")
-        decimals = text.partition(".")[2]
-        if decimals.startswith("5"):
-            lower, upper = math.floor(temperature), math.ceil(temperature)
-            return lower if lower % 2 else upper
-        if temperature > 0:
-            return math.floor(temperature + 0.5)
-        return math.ceil(temperature - 0.5)
+        try:
+            value = Decimal(str(temperature))
+            lower = math.floor(value)
+            if value - Decimal(lower) == Decimal("0.5"):
+                return lower if lower % 2 else lower + 1
+            return int(value.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        except (InvalidOperation, ValueError):
+            return None
 
     @classmethod
     def _wind_direction_from_degrees(cls, direction):
