@@ -96,13 +96,13 @@ has no matching draft, correct Release Drafter before rerunning.
 
 ## Promoting v2
 
-1. Merge remaining `main` fixes into `v2` and test the upgrade from v1.
-2. Open and merge a reviewed PR from `v2` to `main`.
-3. Update the release policy in `scripts/release.py` to allow stable `2.x` on
-   `main`, with corresponding tests and documentation.
-4. Prepare and validate the stable `2.0.0` release from the final `main` commit,
-   then retire the temporary `v2` branch. Keep the final v1 tag; create a `1.x`
+1. Merge remaining `main` fixes into `v2`, verify the upgrade from v1, and
+   document configuration migration, backups and rollback restrictions.
+2. Update and test `scripts/release.py` so `main` accepts stable `2.x` versions
+   while `v2` remains prerelease-only. Include this change in the promotion PR:
+   release workflows are dispatched from `main` and use its trusted tooling.
+3. Open and merge a reviewed PR from `v2` to `main`.
+4. Prepare and validate the stable `2.0.0` release from the final `main` commit.
+   The manifest version must be updated through the generated release PR.
+5. Retire the temporary `v2` branch. Keep the final v1 tag; create a `1.x`
    maintenance branch only if v1 support remains necessary.
-
-Document configuration migration, backups and rollback restrictions alongside
-the v2 release; this release workflow does not implement those migrations.
