@@ -534,15 +534,19 @@ async def test_preferred_station_falls_back_and_recovers(failure):
         ).isoformat()
     else:
         unavailable["obs"]["temp"]["dry_bulb_1min_cel"] = None
-    client.latest_observations.side_effect = [unavailable, preferred]
+    client.latest_observations.side_effect = [unavailable, preferred, preferred]
     collector = NewApiCollector(client, "p1", -12.46, 130.84, station_id="14016")
 
     await collector.async_update()
 
     assert collector.last_update_success is True
     assert collector.station_id == "14016"
-    assert collector.observations_data["data"]["station"]["bom_id"] == "14015"
-    client.latest_observations_list.assert_awaited_once_with(["14015", "14017"])
+    expected_station = "14016" if failure in ("stale", "invalid") else "14015"
+    assert collector.observations_data["data"]["station"]["bom_id"] == expected_station
+    if failure == "404":
+        client.latest_observations_list.assert_awaited_once_with(["14015", "14017"])
+    else:
+        client.latest_observations_list.assert_not_awaited()
 
     collector._last_update = 0
     await collector.async_update()
@@ -550,8 +554,10 @@ async def test_preferred_station_falls_back_and_recovers(failure):
     assert collector.last_update_success is True
     assert collector.station_id == "14016"
     assert collector.observations_data["data"]["station"]["bom_id"] == "14016"
-    assert client.latest_observations.await_args_list == [call("014016")] * 2
-    assert client.latest_observations_list.await_count == 1
+    assert client.latest_observations.await_args_list == (
+        [call("014016")] * (3 if failure in ("stale", "invalid") else 2)
+    )
+    assert client.latest_observations_list.await_count == (1 if failure == "404" else 0)
 
 
 @pytest.mark.asyncio
@@ -647,6 +653,26 @@ async def test_nearest_observation_requires_recent_numeric_temperature(
     await collector.async_update()
 
     assert collector.last_update_success is eligible
+
+
+@pytest.mark.asyncio
+async def test_malformed_nearest_observation_retries_and_recovers(monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+    client = FakeApiClient()
+    malformed = await client.latest_observations("14015")
+    malformed["obs"]["temp"]["dry_bulb_1min_cel"] = "not a number"
+    valid = await client.latest_observations("14015")
+    client.latest_observations = AsyncMock(side_effect=[malformed, valid])
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["temp"] == 23.6
+    assert client.latest_observations.await_count == 2
 
 
 @pytest.mark.asyncio

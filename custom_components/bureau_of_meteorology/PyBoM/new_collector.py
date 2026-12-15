@@ -163,18 +163,37 @@ class NewApiCollector:
         self, primary: dict[str, Any], nearby: Any
     ) -> dict[str, Any]:
         station_id = str(primary["id"])
-        try:
-            observation = await self.client.latest_observations(station_id)
-        except BoMApiError as err:
-            if err.status != 404:
-                raise
-            _LOGGER.debug("BoM observations for station %s returned 404", station_id)
-        else:
-            if eligible_observations(observation, now=time.time()):
-                return {"observation": observation, "station": primary}
-            _LOGGER.debug(
-                "BoM observations for station %s are unusable or stale", station_id
-            )
+        for attempt in range(MAX_RETRIES):
+            try:
+                observation = await self.client.latest_observations(station_id)
+            except BoMApiError as err:
+                if err.status != 404:
+                    raise
+                _LOGGER.debug(
+                    "BoM observations for station %s returned 404", station_id
+                )
+                break
+            else:
+                if eligible_observations(observation, now=time.time()):
+                    return {"observation": observation, "station": primary}
+                if attempt < MAX_RETRIES - 1:
+                    delay = RETRY_DELAY_BASE**attempt
+                    _LOGGER.warning(
+                        "BoM observations for station %s are unusable or stale "
+                        "(%s/%s); retrying in %s seconds",
+                        station_id,
+                        attempt + 1,
+                        MAX_RETRIES,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                _LOGGER.warning(
+                    "BoM observations for station %s are unusable or stale "
+                    "after %s attempts",
+                    station_id,
+                    MAX_RETRIES,
+                )
 
         candidates: dict[str, dict[str, Any]] = {}
         if isinstance(nearby, list):
