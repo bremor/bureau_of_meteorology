@@ -676,6 +676,109 @@ async def test_malformed_nearest_observation_retries_and_recovers(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value", "reason", "age"),
+    [
+        ("obs", None, "obs is missing or not an object", "unknown"),
+        ("wind", [], "obs.wind is not an object or null", "60.0 seconds"),
+        (
+            "temperature",
+            "private-payload-value",
+            "obs.temp.dry_bulb_1min_cel is not a finite number or null",
+            "60.0 seconds",
+        ),
+        (
+            "temperature",
+            None,
+            "obs.temp.dry_bulb_1min_cel is missing or null",
+            "60.0 seconds",
+        ),
+        (
+            "datetime_utc",
+            "invalid",
+            "obs.datetime_utc is missing or invalid",
+            "unknown",
+        ),
+        (
+            "datetime_utc",
+            "2026-12-09T23:29:59+00:00",
+            "observation is older than 1800 seconds",
+            "1801.0 seconds",
+        ),
+        (
+            "datetime_utc",
+            "2026-12-10T00:00:01+00:00",
+            "observation timestamp is in the future",
+            "-1.0 seconds",
+        ),
+        (
+            "station",
+            {"identity": []},
+            "stn.identity is not an object or null",
+            "60.0 seconds",
+        ),
+    ],
+)
+async def test_observation_rejection_logs_reason_and_age(
+    field, value, reason, age, monkeypatch, caplog
+):
+    now = datetime(2026, 12, 10, tzinfo=UTC)
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.time.time",
+        lambda: now.timestamp(),
+    )
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+    client = FakeApiClient()
+    payload = await client.latest_observations("14015")
+    payload["obs"]["datetime_utc"] = "2026-12-09T23:59:00+00:00"
+    if field == "obs":
+        payload["obs"] = value
+    elif field == "station":
+        payload["stn"] = value
+    elif field == "temperature":
+        payload["obs"]["temp"]["dry_bulb_1min_cel"] = value
+    else:
+        payload["obs"][field] = value
+    client.latest_observations = AsyncMock(return_value=payload)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert f"rejected: {reason} (age: {age};" in caplog.text
+    assert "private-payload-value" not in caplog.text
+    assert "no usable observation was selected" in caplog.text
+    assert "observations_14015 response is malformed or incomplete" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("nearby", "details"),
+    [
+        (None, "candidate list missing"),
+        ("invalid", "candidate list is not a list"),
+        ([], "0 entries, 0 invalid, 0 matching the primary station"),
+        (
+            [None, {}, {"id": "014015"}],
+            "3 entries, 2 invalid, 1 matching the primary station",
+        ),
+    ],
+)
+async def test_no_alternative_station_logs_candidate_summary(nearby, details, caplog):
+    client = FakeApiClient()
+    client.latest_observations = AsyncMock(side_effect=BoMApiError(404, "observations"))
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    assert await collector._request_observations({"id": "14015"}, nearby) == {}
+
+    assert "observations for station 14015 returned 404" in caplog.text
+    assert f"has no alternative stations ({details})" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_stale_nearest_uses_fresh_fallback():
     client = FakeApiClient()
     details = await client.place_details("p1")
@@ -936,7 +1039,8 @@ async def test_invalid_observation_section_preserves_cache_and_reports_failure(
 
     assert collector.last_update_success is False
     assert collector.observations_data == cached_observations
-    assert "observations_14015 response is malformed or incomplete" in caplog.text
+    assert "observations_14015 no usable observation was selected" in caplog.text
+    assert "obs.wind is not an object or null" in caplog.text
 
 
 @pytest.mark.asyncio

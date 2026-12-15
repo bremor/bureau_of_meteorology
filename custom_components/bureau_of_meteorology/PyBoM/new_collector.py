@@ -15,6 +15,7 @@ from .api_client import BoMApiError, NewApiClient, NewApiPayloadMapper
 from .observation_stations import (
     eligible_observations,
     normalize_station_id,
+    observation_rejection,
     observation_stations,
 )
 from .payload_validation import (
@@ -87,6 +88,8 @@ class NewApiCollector:
         key: str,
         request: Callable[[], Awaitable[dict[str, Any]]],
         validator: Callable[[Any], bool] | None = None,
+        *,
+        invalid_message: str = "response is malformed or incomplete",
     ) -> tuple[dict[str, Any] | None, bool, bool]:
         for attempt in range(MAX_RETRIES):
             try:
@@ -113,7 +116,7 @@ class NewApiCollector:
                 )
 
             if validator is not None and not validator(data):
-                _LOGGER.error("BoM %s response is malformed or incomplete", key)
+                _LOGGER.error("BoM %s %s", key, invalid_message)
                 cached = self._cache.get(key)
                 return (
                     (copy.deepcopy(cached["data"]), False, True)
@@ -169,19 +172,23 @@ class NewApiCollector:
             except BoMApiError as err:
                 if err.status != 404:
                     raise
-                _LOGGER.debug(
+                _LOGGER.warning(
                     "BoM observations for station %s returned 404", station_id
                 )
                 break
             else:
-                if eligible_observations(observation, now=time.time()):
+                reason, age = observation_rejection(observation, now=time.time())
+                if reason is None:
                     return {"observation": observation, "station": primary}
+                age_description = f"{age:.1f} seconds" if age is not None else "unknown"
                 if attempt < MAX_RETRIES - 1:
                     delay = RETRY_DELAY_BASE**attempt
                     _LOGGER.warning(
-                        "BoM observations for station %s are unusable or stale "
-                        "(%s/%s); retrying in %s seconds",
+                        "BoM observations for station %s rejected: %s "
+                        "(age: %s; attempt %s/%s); retrying in %s seconds",
                         station_id,
+                        reason,
+                        age_description,
                         attempt + 1,
                         MAX_RETRIES,
                         delay,
@@ -189,23 +196,45 @@ class NewApiCollector:
                     await asyncio.sleep(delay)
                     continue
                 _LOGGER.warning(
-                    "BoM observations for station %s are unusable or stale "
-                    "after %s attempts",
+                    "BoM observations for station %s rejected: %s "
+                    "(age: %s; after %s attempts)",
                     station_id,
+                    reason,
+                    age_description,
                     MAX_RETRIES,
                 )
 
         candidates: dict[str, dict[str, Any]] = {}
+        invalid_candidates = 0
+        primary_candidates = 0
         if isinstance(nearby, list):
             primary_id = normalize_station_id(station_id)
             for candidate in nearby:
                 if not isinstance(candidate, dict):
+                    invalid_candidates += 1
                     continue
                 candidate_id = normalize_station_id(candidate.get("id"))
-                if candidate_id is not None and candidate_id != primary_id:
+                if candidate_id is None:
+                    invalid_candidates += 1
+                elif candidate_id == primary_id:
+                    primary_candidates += 1
+                else:
                     candidates.setdefault(candidate_id, candidate)
         if not candidates:
-            _LOGGER.error("BoM place %s has no alternative stations", self.place_id)
+            if nearby is None:
+                candidate_details = "candidate list missing"
+            elif not isinstance(nearby, list):
+                candidate_details = "candidate list is not a list"
+            else:
+                candidate_details = (
+                    f"{len(nearby)} entries, {invalid_candidates} invalid, "
+                    f"{primary_candidates} matching the primary station"
+                )
+            _LOGGER.error(
+                "BoM place %s has no alternative stations (%s)",
+                self.place_id,
+                candidate_details,
+            )
             return {}
 
         batch = await self.client.latest_observations_list(
@@ -393,6 +422,7 @@ class NewApiCollector:
                     and isinstance(data.get("observation"), dict)
                     and isinstance(data.get("station"), dict)
                 ),
+                invalid_message="no usable observation was selected",
             ),
             self._fetch(
                 "warnings",
