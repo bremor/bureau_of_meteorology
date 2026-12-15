@@ -224,7 +224,7 @@ async def test_weather_current_and_daily_conditions_are_independent(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("is_night", "is_daytime"), [(True, False), (False, True), (None, True)]
+    ("is_night", "is_daytime"), [(True, False), (False, True), (None, None)]
 )
 async def test_weather_hourly_forecast_builds_expected_dicts(is_night, is_daytime):
     collector = _collector(
@@ -264,6 +264,55 @@ async def test_weather_hourly_forecast_builds_expected_dicts(is_night, is_daytim
             "is_daytime": is_daytime,
         }
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing_data", ["astronomy", "timezone"])
+async def test_weather_hourly_forecast_preserves_unknown_daytime(missing_data):
+    hourly = {
+        "fcst": [
+            {
+                "1hourly": [
+                    {
+                        "time_utc": "2026-07-22T00:00:00Z",
+                        "atm": {"surf_air": {"temp_cel": 29}},
+                    }
+                ]
+            }
+        ]
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "astro": {
+                        "sunrise_utc": "2026-07-21T21:00:00Z",
+                        "sunset_utc": "2026-07-22T08:00:00Z",
+                    },
+                }
+            ]
+        }
+    }
+    if missing_data == "astronomy":
+        hourly["meta"] = {"local_timezone": "Australia/Darwin"}
+        astronomy = None
+
+    mapped = NewApiPayloadMapper.forecasts_to_legacy(
+        None, hourly, None, astronomy, None
+    )["hourly_forecasts_data"]
+    assert mapped["data"][0]["is_night"] is None
+
+    # The place timezone remains available for formatting forecast timestamps.
+    collector = _collector(hourly_forecasts_data=mapped)
+    forecasts = await WeatherHourly(
+        _hass_data(collector), "Home"
+    ).async_forecast_hourly()
+
+    assert len(forecasts) == 1
+    assert forecasts[0]["datetime"] == "2026-07-22T09:30:00"
+    assert forecasts[0]["native_temperature"] == 29
+    assert forecasts[0]["is_daytime"] is None
 
 
 @pytest.mark.asyncio
