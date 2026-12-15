@@ -71,6 +71,10 @@ Reload Home Assistant.
 
 Go to Settings → System → Logs, select the 'Home Assistant Core' log provider, and either open 'Filters' and select the 'Bureau of Meteorology' integration or enter 'custom_components.bureau_of_meteorology' (without the quotes) in the search box to check the logs for messages from the custom component.
 
+Observation rejection logs include the reason and observation age where available,
+without the full API response. Logs may contain place and station identifiers;
+review and redact them before sharing.
+
 ## Notes
 
 1. This integration will not refresh data faster than once every 5 minutes.
