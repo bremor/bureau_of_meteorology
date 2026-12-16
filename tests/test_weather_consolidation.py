@@ -116,7 +116,7 @@ def env(monkeypatch):
         return add.call_args.args[0]
 
     def fire(entity_id):
-        for listener in list(listeners):
+        for listener in listeners:
             listener(SimpleNamespace(data={"entity_id": entity_id}))
 
     return SimpleNamespace(
@@ -172,7 +172,13 @@ async def test_upgrade_preserves_registered_hourly_and_custom_ids(env, disabled_
     assert combined.coordinator is hourly.coordinator
     assert combined._attr_device_info == hourly._attr_device_info
     assert hourly.supported_features == WeatherEntityFeature.FORECAST_HOURLY
-    assert await combined.async_forecast_hourly() == await hourly.async_forecast_hourly()
+    assert (
+        await combined.async_forecast_hourly() == await hourly.async_forecast_hourly()
+    )
+    # Both entities must preserve unknown day/night data from the shared mapper.
+    combined.collector.hourly_forecasts_data["data"][0]["is_night"] = None
+    assert (await combined.async_forecast_hourly())[0]["is_daytime"] is None
+    assert (await hourly.async_forecast_hourly())[0]["is_daytime"] is None
     with pytest.raises(NotImplementedError):
         await hourly.async_forecast_daily()
     notice = _notice(env, entry)

@@ -1,4 +1,5 @@
 """Platform for sensor integration."""
+
 from __future__ import annotations
 
 import logging
@@ -83,7 +84,10 @@ class WeatherBase(WeatherEntity):
         tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
         return [
             Forecast(
-                datetime=iso8601.parse_date(data["date"]).astimezone(tzinfo).replace(tzinfo=None).isoformat(),
+                datetime=iso8601.parse_date(data["date"])
+                .astimezone(tzinfo)
+                .replace(tzinfo=None)
+                .isoformat(),
                 native_temperature=data["temp_max"],
                 condition=MAP_CONDITION.get(data["icon_descriptor"]),
                 native_templow=data["temp_min"],
@@ -116,7 +120,10 @@ class WeatherBase(WeatherEntity):
             hourly_data.pop()
         return [
             Forecast(
-                datetime=iso8601.parse_date(data["time"]).astimezone(tzinfo).replace(tzinfo=None).isoformat(),
+                datetime=iso8601.parse_date(data["time"])
+                .astimezone(tzinfo)
+                .replace(tzinfo=None)
+                .isoformat(),
                 native_temperature=data["temp"],
                 condition=MAP_CONDITION.get(data["icon_descriptor"]),
                 native_precipitation=data["rain_amount_max"],
@@ -126,7 +133,7 @@ class WeatherBase(WeatherEntity):
                 native_wind_gust_speed=data["wind_gust_speed_kilometre"],
                 humidity=data["relative_humidity"],
                 uv_index=data["uv"],
-                is_daytime=not data["is_night"],
+                is_daytime=None if data["is_night"] is None else not data["is_night"],
             )
             for data in hourly_data
         ]
@@ -134,7 +141,9 @@ class WeatherBase(WeatherEntity):
     @property
     def supported_features(self) -> WeatherEntityFeature:
         """Support both daily and hourly forecasts."""
-        return WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
+        return (
+            WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
+        )
 
     @callback
     def _update_callback(self) -> None:
@@ -149,7 +158,9 @@ class WeatherBase(WeatherEntity):
     @property
     def available(self) -> bool:
         """Do not publish retained observations after a failed refresh."""
-        return self.coordinator.last_update_success and self.collector.last_update_success
+        return (
+            self.coordinator.last_update_success and self.collector.last_update_success
+        )
 
     @property
     def native_temperature(self):
