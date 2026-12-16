@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from custom_components.bureau_of_meteorology.const import WARNING_SENSOR_TYPES
+from custom_components.bureau_of_meteorology.PyBoM import api_client
 from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     PLACE_AUTOCOMPLETE_FILTER,
     BoMApiError,
@@ -408,17 +409,29 @@ async def test_preferred_station_is_used_without_extra_requests():
 
 
 @pytest.mark.asyncio
-async def test_saved_forecast_grid_and_automatic_station_keep_locations_independent():
+async def test_saved_forecast_grid_and_automatic_station_keep_locations_independent(
+    monkeypatch,
+):
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            now = datetime(2026, 7, 21, 14, 15, tzinfo=UTC)
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(api_client, "datetime", FrozenDateTime)
     client, _ = await _preferred_station_client()
+    hourly = await client.hourly_forecasts(320, 655, "Australia/Brisbane")
+    astronomy = await client.astronomical_forecasts(130.90, -12.40)
+    hourly["meta"]["local_timezone"] = "Australia/Brisbane"
     for method in (
         "daily_forecasts",
-        "hourly_forecasts",
         "three_hourly_forecasts",
-        "astronomical_forecasts",
         "forecast_texts",
         "warnings",
     ):
         setattr(client, method, AsyncMock(wraps=getattr(client, method)))
+    client.hourly_forecasts = AsyncMock(return_value=hourly)
+    client.astronomical_forecasts = AsyncMock(return_value=astronomy)
     forecast = {
         "gridcells": {"forecast": {"x": 320, "y": 655}},
         "timezone": "Australia/Brisbane",
@@ -457,6 +470,9 @@ async def test_saved_forecast_grid_and_automatic_station_keep_locations_independ
     assert collector.locations_data["data"]["latitude"] == -12.40
     assert collector.locations_data["data"]["longitude"] == 130.90
     assert collector.locations_data["data"]["name"] == "Darwin"
+    today = collector.daily_forecasts_data["data"][0]
+    assert today["current_icon_descriptor"] == "clear"
+    assert today["icon_descriptor"] == "sunny"
 
 
 @pytest.mark.asyncio
@@ -518,15 +534,19 @@ async def test_preferred_station_falls_back_and_recovers(failure):
         ).isoformat()
     else:
         unavailable["obs"]["temp"]["dry_bulb_1min_cel"] = None
-    client.latest_observations.side_effect = [unavailable, preferred]
+    client.latest_observations.side_effect = [unavailable, preferred, preferred]
     collector = NewApiCollector(client, "p1", -12.46, 130.84, station_id="14016")
 
     await collector.async_update()
 
     assert collector.last_update_success is True
     assert collector.station_id == "14016"
-    assert collector.observations_data["data"]["station"]["bom_id"] == "14015"
-    client.latest_observations_list.assert_awaited_once_with(["14015", "14017"])
+    expected_station = "14016" if failure in ("stale", "invalid") else "14015"
+    assert collector.observations_data["data"]["station"]["bom_id"] == expected_station
+    if failure == "404":
+        client.latest_observations_list.assert_awaited_once_with(["14015", "14017"])
+    else:
+        client.latest_observations_list.assert_not_awaited()
 
     collector._last_update = 0
     await collector.async_update()
@@ -534,8 +554,10 @@ async def test_preferred_station_falls_back_and_recovers(failure):
     assert collector.last_update_success is True
     assert collector.station_id == "14016"
     assert collector.observations_data["data"]["station"]["bom_id"] == "14016"
-    assert client.latest_observations.await_args_list == [call("014016")] * 2
-    assert client.latest_observations_list.await_count == 1
+    assert client.latest_observations.await_args_list == (
+        [call("014016")] * (3 if failure in ("stale", "invalid") else 2)
+    )
+    assert client.latest_observations_list.await_count == (1 if failure == "404" else 0)
 
 
 @pytest.mark.asyncio
@@ -631,6 +653,129 @@ async def test_nearest_observation_requires_recent_numeric_temperature(
     await collector.async_update()
 
     assert collector.last_update_success is eligible
+
+
+@pytest.mark.asyncio
+async def test_malformed_nearest_observation_retries_and_recovers(monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+    client = FakeApiClient()
+    malformed = await client.latest_observations("14015")
+    malformed["obs"]["temp"]["dry_bulb_1min_cel"] = "not a number"
+    valid = await client.latest_observations("14015")
+    client.latest_observations = AsyncMock(side_effect=[malformed, valid])
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.observations_data["data"]["temp"] == 23.6
+    assert client.latest_observations.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value", "reason", "age"),
+    [
+        ("obs", None, "obs is missing or not an object", "unknown"),
+        ("wind", [], "obs.wind is not an object or null", "60.0 seconds"),
+        (
+            "temperature",
+            "private-payload-value",
+            "obs.temp.dry_bulb_1min_cel is not a finite number or null",
+            "60.0 seconds",
+        ),
+        (
+            "temperature",
+            None,
+            "obs.temp.dry_bulb_1min_cel is missing or null",
+            "60.0 seconds",
+        ),
+        (
+            "datetime_utc",
+            "invalid",
+            "obs.datetime_utc is missing or invalid",
+            "unknown",
+        ),
+        (
+            "datetime_utc",
+            "2026-12-09T23:29:59+00:00",
+            "observation is older than 1800 seconds",
+            "1801.0 seconds",
+        ),
+        (
+            "datetime_utc",
+            "2026-12-10T00:00:01+00:00",
+            "observation timestamp is in the future",
+            "-1.0 seconds",
+        ),
+        (
+            "station",
+            {"identity": []},
+            "stn.identity is not an object or null",
+            "60.0 seconds",
+        ),
+    ],
+)
+async def test_observation_rejection_logs_reason_and_age(
+    field, value, reason, age, monkeypatch, caplog
+):
+    now = datetime(2026, 12, 10, tzinfo=UTC)
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.time.time",
+        lambda: now.timestamp(),
+    )
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+    client = FakeApiClient()
+    payload = await client.latest_observations("14015")
+    payload["obs"]["datetime_utc"] = "2026-12-09T23:59:00+00:00"
+    if field == "obs":
+        payload["obs"] = value
+    elif field == "station":
+        payload["stn"] = value
+    elif field == "temperature":
+        payload["obs"]["temp"]["dry_bulb_1min_cel"] = value
+    else:
+        payload["obs"][field] = value
+    client.latest_observations = AsyncMock(return_value=payload)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert f"rejected: {reason} (age: {age};" in caplog.text
+    assert "private-payload-value" not in caplog.text
+    assert "no usable observation was selected" in caplog.text
+    assert "observations_14015 response is malformed or incomplete" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("nearby", "details"),
+    [
+        (None, "candidate list missing"),
+        ("invalid", "candidate list is not a list"),
+        ([], "0 entries, 0 invalid, 0 matching the primary station"),
+        (
+            [None, {}, {"id": "014015"}],
+            "3 entries, 2 invalid, 1 matching the primary station",
+        ),
+    ],
+)
+async def test_no_alternative_station_logs_candidate_summary(nearby, details, caplog):
+    client = FakeApiClient()
+    client.latest_observations = AsyncMock(side_effect=BoMApiError(404, "observations"))
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    assert await collector._request_observations({"id": "14015"}, nearby) == {}
+
+    assert "observations for station 14015 returned 404" in caplog.text
+    assert f"has no alternative stations ({details})" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -894,7 +1039,8 @@ async def test_invalid_observation_section_preserves_cache_and_reports_failure(
 
     assert collector.last_update_success is False
     assert collector.observations_data == cached_observations
-    assert "observations_14015 response is malformed or incomplete" in caplog.text
+    assert "observations_14015 no usable observation was selected" in caplog.text
+    assert "obs.wind is not an object or null" in caplog.text
 
 
 @pytest.mark.asyncio

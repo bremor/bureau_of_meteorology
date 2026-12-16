@@ -42,6 +42,20 @@ To update an existing location or its sensors, open the integration and click
 `Configure`. Saved options are used as defaults, falling back to the original
 configuration for settings that have not been changed.
 
+### Upgrading from v1 to v2
+
+Create a full Home Assistant backup before upgrading. Keep the existing
+integration entry; Home Assistant migrates its configuration entry when the v2
+integration loads. The migration preserves existing entry data and maps the
+legacy forecast entity name to the v2 weather entity name. After upgrading,
+open `Configure` and verify the saved location, station, forecast and sensor
+choices.
+
+The config-entry migration is forward-only. Do not roll back by installing the
+v1 integration files over a migrated entry. To return to v1, restore a full
+Home Assistant backup made before the upgrade so both the integration files
+and configuration-entry storage are restored together.
+
 ## Troubleshooting
 
 Please set your logging for the custom_component to debug:
@@ -56,6 +70,10 @@ logger:
 Reload Home Assistant.
 
 Go to Settings → System → Logs, select the 'Home Assistant Core' log provider, and either open 'Filters' and select the 'Bureau of Meteorology' integration or enter 'custom_components.bureau_of_meteorology' (without the quotes) in the search box to check the logs for messages from the custom component.
+
+Observation rejection logs include the reason and observation age where available,
+without the full API response. Logs may contain place and station identifiers;
+review and redact them before sharing.
 
 ## Notes
 

@@ -4,8 +4,15 @@
 
 - Use Conventional Commits for commit messages, such as `feat: add forecasts`,
   `fix: handle missing data`, or `chore: update release tooling`.
+- When a commit relates to an issue, include a [GitHub closing keyword](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/using-keywords-in-issues-and-pull-requests#linking-a-pull-request-to-an-issue)
+  and issue reference in the commit message, such as `Fixes #123`. These keywords can close the issue when the commit
+  reaches the default branch.
 - Include `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`
   in commit messages created with Copilot.
+- For commits created with other AI agents, include a `Co-authored-by` trailer
+  using the agent's documented name and email address. Do not invent an identity;
+  ask for one if it is unavailable.
+
 - The locked development environment uses Python 3.11 and Home Assistant
   2023.9.0; `uv sync --locked --group dev` installs it. `./scripts/setup`
   bootstraps `uv` if needed and syncs dependencies.
@@ -13,8 +20,10 @@
   `uv run --locked pytest -q tests/test_setup_entry.py::test_setup_entry_raises_not_ready_when_bom_unreachable`.
   Tests use pytest, pytest-asyncio, and mocked Home Assistant objects and HTTP
   responses; they do not require a live BoM service.
-- Prefer targeted pytest invocations for the files being changed, then run
-  `./scripts/test` for cross-cutting changes.
+- Prefer targeted pytest invocations for the files being changed. Also run
+  `./scripts/test` when a change touches `const.py`, `__init__.py`, anything
+  under `PyBoM/`, the coordinator, or more than one platform file; otherwise
+  targeted pytest invocations are sufficient.
 - `./scripts/lint` runs Ruff formatting and lint fixes across the repository and
   **modifies files**. Do not run it during routine changes because it can
   reformat unrelated files. Run `uv run --locked ruff format --check <paths>`
@@ -24,8 +33,9 @@
   The whole-tree Ruff baseline is not clean; do not fix unrelated pre-existing
   failures. Exception: Release CI runs `uv run --locked ruff format --check`
   and `uv run --locked ruff check` on `scripts/release.py` and
-  `tests/test_release.py`, and runs `tests/test_release.py`; these two files
-  must be fully Ruff-clean and passing, including pre-existing failures.
+  `tests/test_release.py`, and runs `tests/test_release.py`. If a change touches
+  either file, both must be fully Ruff-clean and passing, including any
+  pre-existing failures. Do not modify them solely to fix pre-existing failures.
 - `./scripts/develop` starts Home Assistant with the local `config` directory
   and custom component. CI also runs HACS and Hassfest validation, plus an
   experimental newer Home Assistant/Python compatibility test.
@@ -80,11 +90,6 @@
   coverage.
 - When changing config-flow fields or user-facing text, check `strings.json`
   and `translations/en.json` alongside both initial and options flows.
-- Release work is branch-aware: `main` is the stable v1 line and `v2` is the
-  prerelease line. Target new features at `v2`; stable bug fixes go to `main`
-  and should be forward-ported to `v2` through a reviewed synchronization PR
-  unless the affected code no longer exists there. Bug fixes affecting only
-  `v2` code (not present on `main`) target `v2` directly and are not back-ported
-  to `main`. The manifest version must match the release tag; v2 GitHub
-  prerelease drafts are published manually. Follow `DEVELOPMENT.md` for the
-  dispatch, validation, recovery and eventual promotion procedure.
+- Target new features and bug fixes at `main`, which produces stable 2.x
+  releases. Stable releases require the manifest version to match the tag.
+  Follow `DEVELOPMENT.md` for dispatch, validation and recovery procedures.
