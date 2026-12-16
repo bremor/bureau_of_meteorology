@@ -19,6 +19,7 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     NewApiClient,
     NewApiPayloadMapper,
 )
+from custom_components.bureau_of_meteorology.conditions import resolve_condition
 
 
 class Response:
@@ -2001,3 +2002,266 @@ async def test_latest_observations_list_returns_malformed_batch_unmerged():
     result = await NewApiClient(session).latest_observations_list(station_ids)
 
     assert result == {"errors": []}
+
+
+@pytest.mark.parametrize(
+    ("day_date", "now", "timezone", "daily_code", "hourly_code", "hours", "expected"),
+    [
+        # 23:58 AWST: skip an earlier hour and a future hour.
+        pytest.param(
+            "2026-12-14T16:00:00Z",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            (12, 15, 16),
+            "clear",
+            id="late-night-utc-date",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            (16, 15, 12),
+            "clear",
+            id="date-only-unordered-hours",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:00",
+            "Australia/Perth",
+            None,
+            1,
+            (14, 15, 16),
+            "clear",
+            id="hour-start-inclusive",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            12,
+            1,
+            (15,),
+            "rain",
+            id="preserve-daily-icon",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            None,
+            (15, 16),
+            None,
+            id="missing-hourly-icon",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            9999,
+            (15,),
+            None,
+            id="unknown-hourly-icon",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            9999,
+            1,
+            (15,),
+            "clear",
+            id="unknown-daily-icon",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            (14, 16),
+            None,
+            id="no-current-hour",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            (),
+            None,
+            id="empty-hourly-forecast",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "16:00",
+            "Australia/Perth",
+            None,
+            1,
+            (15, 16),
+            None,
+            id="yesterday-at-midnight",
+        ),
+        pytest.param(
+            "2026-12-16",
+            "16:00",
+            "Australia/Perth",
+            None,
+            1,
+            (15, 16),
+            "cloudy",
+            id="new-day-at-midnight",
+        ),
+        pytest.param(
+            "2026-12-16",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            (15,),
+            None,
+            id="future-day",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            None,
+            None,
+            1,
+            (15,),
+            None,
+            id="missing-timezone",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Invalid/Timezone",
+            None,
+            1,
+            (15,),
+            None,
+            id="invalid-timezone",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            ("invalid", "2026-12-15T15:00:00"),
+            None,
+            id="invalid-hourly-timestamps",
+        ),
+    ],
+)
+def test_day_zero_icon_fallback(
+    day_date, now, timezone, daily_code, hourly_code, hours, expected
+):
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": day_date,
+                    "atm": {"surf_air": {"weather": {"icon_code": daily_code}}},
+                },
+                {"date_utc": "2026-12-17"},
+            ]
+        }
+    }
+    hourly = {
+        "meta": {"local_timezone": timezone},
+        "fcst": [
+            {
+                "1hourly": [
+                    {
+                        "time_utc": f"2026-12-15T{hour:02d}:00:00Z"
+                        if isinstance(hour, int)
+                        else hour
+                    }
+                    for hour in hours
+                ]
+            }
+        ],
+    }
+    three_hourly = {
+        "fcst": [
+            {
+                "3hourly": [
+                    {
+                        "start_time_utc": f"2026-12-15T{start:02d}:00:00Z",
+                        "end_time_utc": f"2026-12-15T{end:02d}:00:00Z",
+                        "atm": {"surf_air": {"weather": {"icon_code": code}}},
+                    }
+                    for start, end, code in (
+                        (10, 13, 12),
+                        (13, 16, hourly_code),
+                        (16, 19, 4),
+                    )
+                ]
+            }
+        ]
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-12-15",
+                    "astro": {
+                        "sunrise_utc": "2026-12-14T21:05:00Z",
+                        "sunset_utc": "2026-12-15T11:15:00Z",
+                    },
+                }
+            ]
+        }
+    }
+    mapped = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        hourly,
+        three_hourly,
+        astronomy,
+        None,
+        now=datetime.fromisoformat(f"2026-12-15T{now}:00Z"),
+        forecast_timezone=timezone,
+    )
+    today, future = mapped["daily_forecasts_data"]["data"]
+    expected_mdi = {
+        None: None,
+        "clear": "mdi:weather-night",
+        "cloudy": "mdi:weather-cloudy",
+        "rain": "mdi:weather-pouring",
+    }
+    assert (today["icon_descriptor"], today["mdi_icon"]) == (
+        expected,
+        expected_mdi[expected],
+    )
+    assert (future["icon_descriptor"], future["mdi_icon"]) == (None, None)
+    if expected is not None and daily_code in (None, 9999):
+        instant = datetime.fromisoformat(f"2026-12-15T{now}:00Z")
+        cache = {
+            key: {"timestamp": instant.timestamp()}
+            for key in ("daily_forecasts", "hourly_forecasts")
+        }
+        assert resolve_condition(
+            mapped["daily_forecasts_data"],
+            mapped["hourly_forecasts_data"],
+            cache,
+            timezone,
+            expected_mdi,
+            instant,
+        ) == (expected, "hourly")
+        # A daily fallback must never mask an expired hourly cache.
+        cache.pop("hourly_forecasts")
+        assert resolve_condition(
+            mapped["daily_forecasts_data"],
+            mapped["hourly_forecasts_data"],
+            cache,
+            timezone,
+            expected_mdi,
+            instant,
+        ) == (None, "unavailable")
