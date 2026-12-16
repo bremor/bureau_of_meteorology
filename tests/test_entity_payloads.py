@@ -16,7 +16,10 @@ from homeassistant.util import slugify
 
 from custom_components.bureau_of_meteorology import weather as weather_platform
 from custom_components.bureau_of_meteorology.conditions import resolve_condition
-from custom_components.bureau_of_meteorology.const import OBSERVATION_SENSOR_TYPES
+from custom_components.bureau_of_meteorology.const import (
+    FORECAST_SENSOR_TYPES,
+    OBSERVATION_SENSOR_TYPES,
+)
 from custom_components.bureau_of_meteorology.PyBoM.api_client import NewApiPayloadMapper
 from custom_components.bureau_of_meteorology.PyBoM.payload_validation import valid_date
 from custom_components.bureau_of_meteorology.sensor import (
@@ -224,7 +227,7 @@ async def test_weather_current_and_daily_conditions_are_independent(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("is_night", "is_daytime"), [(True, False), (False, True), (None, True)]
+    ("is_night", "is_daytime"), [(True, False), (False, True), (None, None)]
 )
 async def test_weather_hourly_forecast_builds_expected_dicts(is_night, is_daytime):
     collector = _collector(
@@ -264,6 +267,55 @@ async def test_weather_hourly_forecast_builds_expected_dicts(is_night, is_daytim
             "is_daytime": is_daytime,
         }
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing_data", ["astronomy", "timezone"])
+async def test_weather_hourly_forecast_preserves_unknown_daytime(missing_data):
+    hourly = {
+        "fcst": [
+            {
+                "1hourly": [
+                    {
+                        "time_utc": "2026-07-22T00:00:00Z",
+                        "atm": {"surf_air": {"temp_cel": 29}},
+                    }
+                ]
+            }
+        ]
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "astro": {
+                        "sunrise_utc": "2026-07-21T21:00:00Z",
+                        "sunset_utc": "2026-07-22T08:00:00Z",
+                    },
+                }
+            ]
+        }
+    }
+    if missing_data == "astronomy":
+        hourly["meta"] = {"local_timezone": "Australia/Darwin"}
+        astronomy = None
+
+    mapped = NewApiPayloadMapper.forecasts_to_legacy(
+        None, hourly, None, astronomy, None
+    )["hourly_forecasts_data"]
+    assert mapped["data"][0]["is_night"] is None
+
+    # The place timezone remains available for formatting forecast timestamps.
+    collector = _collector(hourly_forecasts_data=mapped)
+    forecasts = await WeatherHourly(
+        _hass_data(collector), "Home"
+    ).async_forecast_hourly()
+
+    assert len(forecasts) == 1
+    assert forecasts[0]["datetime"] == "2026-07-22T09:30:00"
+    assert forecasts[0]["native_temperature"] == 29
+    assert forecasts[0]["is_daytime"] is None
 
 
 @pytest.mark.asyncio
@@ -542,11 +594,107 @@ def _uv_forecast_sensor(uv_start_time, uv_end_time):
 def test_forecast_sensor_uv_state_is_unavailable_without_end_time():
     sensor = _uv_forecast_sensor("2026-04-05T23:10:00Z", None)
     assert sensor.state is None
+    assert sensor.native_value is None
 
 
 def test_forecast_sensor_uv_state_formats_localized_times():
     sensor = _uv_forecast_sensor("2026-04-05T23:10:00Z", "2026-04-06T04:20:00Z")
-    assert sensor.state == (
+    expected = (
         "Sun protection recommended from 9:10am to 2:20pm, "
         "UV Index predicted to reach 4 [Moderate]"
     )
+    assert sensor.native_value == expected
+    assert sensor.state == expected
+
+
+@pytest.mark.parametrize("period_key", ["uv_start_time", "uv_end_time"])
+@pytest.mark.parametrize("invalid_value", ["invalid", "", 123, True, [], {}])
+def test_forecast_sensor_uv_native_value_invalid_period(period_key, invalid_value):
+    sensor = _uv_forecast_sensor("2026-04-05T23:10:00Z", "2026-04-06T04:20:00Z")
+    sensor.collector.daily_forecasts_data["data"][0][period_key] = invalid_value
+
+    assert sensor.native_value is None
+    assert sensor.state is None
+
+
+def test_forecast_sensor_uv_native_value_without_protection_period():
+    sensor = _uv_forecast_sensor(None, None)
+    expected = "Sun protection not required, UV Index predicted to reach 4 [Moderate]"
+    assert sensor.native_value == expected
+    assert sensor.state == expected
+
+
+@pytest.mark.parametrize("missing_key", ["uv_category", "uv_start_time"])
+def test_forecast_sensor_uv_native_value_without_required_field(missing_key):
+    sensor = _uv_forecast_sensor(None, None)
+    del sensor.collector.daily_forecasts_data["data"][0][missing_key]
+    assert sensor.native_value is None
+    assert sensor.state is None
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "uv_start_time",
+        "uv_end_time",
+        "astronomical_sunrise_time",
+        "astronomical_sunset_time",
+    ],
+)
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("2026-01-05T23:10:00Z", "2026-01-06T10:10:00+11:00"),
+        ("2026-04-05T23:10:00Z", "2026-04-06T09:10:00+10:00"),
+    ],
+)
+def test_forecast_sensor_timestamp_native_value_is_localized_datetime(
+    key, source, expected
+):
+    collector = _collector(
+        locations_data={"data": {"timezone": "Australia/Melbourne"}},
+        daily_forecasts_data={"metadata": {}, "data": [{}, {key: source}]},
+    )
+    description = next(item for item in FORECAST_SENSOR_TYPES if item.key == key)
+    sensor = ForecastSensor(_hass_data(collector), "Home", 1, key, description)
+
+    value = sensor.native_value
+    assert isinstance(value, datetime)
+    assert value.tzinfo is not None
+    assert value.isoformat() == expected
+    assert sensor.state == expected
+
+
+@pytest.mark.parametrize(
+    "row", [{}, {"uv_start_time": None}, {"uv_start_time": "invalid"}]
+)
+def test_forecast_sensor_timestamp_native_value_unknown(row):
+    collector = _collector(daily_forecasts_data={"metadata": {}, "data": [row]})
+    description = next(
+        item for item in FORECAST_SENSOR_TYPES if item.key == "uv_start_time"
+    )
+    sensor = ForecastSensor(
+        _hass_data(collector), "Home", 0, description.key, description
+    )
+
+    assert sensor.native_value is None
+    assert sensor.state is None
+
+
+@pytest.mark.parametrize(
+    ("key", "source", "expected"),
+    [
+        ("uv_category", "veryhigh", "Very High"),
+        ("extended_text", "x" * 260, "x" * 251 + "..."),
+    ],
+)
+def test_forecast_sensor_native_value_preserves_state_formatting(key, source, expected):
+    collector = _collector(
+        daily_forecasts_data={"metadata": {}, "data": [{key: source}]}
+    )
+    sensor = ForecastSensor(
+        _hass_data(collector), "Home", 0, key, SensorEntityDescription(key=key)
+    )
+
+    assert sensor.native_value == expected
+    assert sensor.state == expected

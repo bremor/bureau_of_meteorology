@@ -388,17 +388,14 @@ class NewApiPayloadMapper:
     def _round_forecast_temperature(temperature):
         if temperature is None:
             return None
-        # BoM rounds temperatures whose first decimal digit is 5 to an odd integer.
-        text = str(temperature)
-
-        text = format(Decimal(text), "f")
-        decimals = text.partition(".")[2]
-        if decimals.startswith("5"):
-            lower, upper = math.floor(temperature), math.ceil(temperature)
-            return lower if lower % 2 else upper
-        if temperature > 0:
-            return math.floor(temperature + 0.5)
-        return math.ceil(temperature - 0.5)
+        try:
+            value = Decimal(str(temperature))
+            lower = math.floor(value)
+            if value - Decimal(lower) == Decimal("0.5"):
+                return lower if lower % 2 else lower + 1
+            return int(value.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        except (InvalidOperation, ValueError):
+            return None
 
     @classmethod
     def _wind_direction_from_degrees(cls, direction):
@@ -632,6 +629,13 @@ class NewApiPayloadMapper:
         text_items = (text_payload or {}).get("fcst", {}).get("daily", [])
         precis_items = (precis_text_payload or {}).get("fcst", {}).get("daily", [])
 
+        if now is None:
+            now = datetime.now(UTC)
+        elif now.tzinfo is None:
+            now = now.replace(tzinfo=UTC)
+        timezone_info = _daily_forecast_timezone(
+            forecast_timezone, daily_payload, hourly_payload, astro_payload
+        )
         daily_forecasts_data = cls._daily_forecasts_to_legacy(
             daily_payload,
             daily_items,
@@ -639,17 +643,64 @@ class NewApiPayloadMapper:
             text_items,
             precis_items,
             now=now,
-            timezone_info=_daily_forecast_timezone(
-                forecast_timezone, daily_payload, hourly_payload, astro_payload
-            ),
+            timezone_info=timezone_info,
         )
         hourly_forecasts_data = cls._hourly_forecasts_to_legacy(
             hourly_payload, three_hourly_payload, astro_payload, astro_items
+        )
+        cls._fill_day_zero_icon(
+            daily_forecasts_data,
+            hourly_forecasts_data,
+            daily_items,
+            now,
+            timezone_info[0],
         )
         return {
             "daily_forecasts_data": daily_forecasts_data,
             "hourly_forecasts_data": hourly_forecasts_data,
         }
+
+    @staticmethod
+    def _fill_day_zero_icon(
+        daily_forecasts_data, hourly_forecasts_data, daily_items, now, local_timezone
+    ):
+        """Fill today's missing daily icon from the matching hourly forecast."""
+        if (
+            not daily_forecasts_data
+            or not hourly_forecasts_data
+            or local_timezone is None
+        ):
+            return
+        day = daily_forecasts_data["data"][0]
+        if day["icon_descriptor"] is not None:
+            return
+
+        # Date-only API values represent local dates, not UTC midnight.
+        date_value = daily_items[0]["date_utc"]
+        start = _parse_utc_timestamp(date_value)
+        local_date = (
+            start.astimezone(local_timezone).date()
+            if start is not None
+            else date.fromisoformat(date_value)
+        )
+        if local_date != now.astimezone(local_timezone).date():
+            return
+
+        for hour in hourly_forecasts_data["data"]:
+            stamp = _parse_utc_timestamp(hour.get("time"))
+            descriptor = hour.get("icon_descriptor")
+            if (
+                stamp is not None
+                and stamp <= now < stamp + timedelta(hours=1)
+                and descriptor is not None
+                and descriptor in MAP_MDI_ICON
+            ):
+                day["icon_descriptor"] = descriptor
+                day["mdi_icon"] = MAP_MDI_ICON[descriptor]
+                # The daily icon is derived, not a genuine daily current condition.
+                # Keep resolve_condition on its freshness-checked hourly path.
+                day["current_icon_descriptor"] = None
+                return
 
     @classmethod
     def _daily_forecasts_to_legacy(
