@@ -1,5 +1,4 @@
 """Platform for sensor integration."""
-
 from __future__ import annotations
 
 import logging
@@ -33,6 +32,7 @@ from .const import (
 )
 from .PyBoM.const import MAP_MDI_ICON
 from .PyBoM.new_collector import NewApiCollector
+from .weather_deprecation import async_setup_hourly_deprecation
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,20 +42,18 @@ async def async_setup_entry(
     config_entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Add sensors for passed config_entry in HA."""
+    """Add combined weather and existing compatibility entities."""
     hass_data = hass.data[DOMAIN][config_entry.entry_id]
-
-    new_entities = []
 
     location_name = config_entry.options.get(
         CONF_WEATHER_NAME, config_entry.data.get(CONF_WEATHER_NAME, "Home")
     )
 
-    new_entities.append(WeatherDaily(hass_data, location_name))
-    new_entities.append(WeatherHourly(hass_data, location_name))
+    new_entities: list[WeatherBase] = [WeatherDaily(hass_data, location_name)]
+    if async_setup_hourly_deprecation(hass, config_entry, location_name):
+        new_entities.append(WeatherHourly(hass_data, location_name))
 
-    if new_entities:
-        async_add_entities(new_entities, update_before_add=False)
+    async_add_entities(new_entities, update_before_add=False)
 
 
 class WeatherBase(WeatherEntity):
@@ -85,10 +83,7 @@ class WeatherBase(WeatherEntity):
         tzinfo = zoneinfo.ZoneInfo(self.collector.locations_data["data"]["timezone"])
         return [
             Forecast(
-                datetime=iso8601.parse_date(data["date"])
-                .astimezone(tzinfo)
-                .replace(tzinfo=None)
-                .isoformat(),
+                datetime=iso8601.parse_date(data["date"]).astimezone(tzinfo).replace(tzinfo=None).isoformat(),
                 native_temperature=data["temp_max"],
                 condition=MAP_CONDITION.get(data["icon_descriptor"]),
                 native_templow=data["temp_min"],
@@ -121,10 +116,7 @@ class WeatherBase(WeatherEntity):
             hourly_data.pop()
         return [
             Forecast(
-                datetime=iso8601.parse_date(data["time"])
-                .astimezone(tzinfo)
-                .replace(tzinfo=None)
-                .isoformat(),
+                datetime=iso8601.parse_date(data["time"]).astimezone(tzinfo).replace(tzinfo=None).isoformat(),
                 native_temperature=data["temp"],
                 condition=MAP_CONDITION.get(data["icon_descriptor"]),
                 native_precipitation=data["rain_amount_max"],
@@ -134,17 +126,15 @@ class WeatherBase(WeatherEntity):
                 native_wind_gust_speed=data["wind_gust_speed_kilometre"],
                 humidity=data["relative_humidity"],
                 uv_index=data["uv"],
-                is_daytime=None if data["is_night"] is None else not data["is_night"],
+                is_daytime=not data["is_night"],
             )
             for data in hourly_data
         ]
 
     @property
     def supported_features(self) -> WeatherEntityFeature:
-        """Determine supported features based on available data sets reported by WeatherKit."""
-        return (
-            WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
-        )
+        """Support both daily and hourly forecasts."""
+        return WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
 
     @callback
     def _update_callback(self) -> None:
@@ -159,9 +149,7 @@ class WeatherBase(WeatherEntity):
     @property
     def available(self) -> bool:
         """Do not publish retained observations after a failed refresh."""
-        return (
-            self.coordinator.last_update_success and self.collector.last_update_success
-        )
+        return self.coordinator.last_update_success and self.collector.last_update_success
 
     @property
     def native_temperature(self):
@@ -232,19 +220,7 @@ class WeatherBase(WeatherEntity):
 
 
 class WeatherDaily(WeatherBase):
-    """Representation of a BOM weather entity."""
-
-    def __init__(self, hass_data, location_name):
-        """Initialize the sensor."""
-        super().__init__(hass_data, location_name)
-
-    async def async_forecast_hourly(self) -> list[Forecast]:
-        # Don't implement this feature for this entity
-        raise NotImplementedError
-
-    @property
-    def supported_features(self):
-        return WeatherEntityFeature.FORECAST_DAILY
+    """Combined weather entity retaining the original daily identity."""
 
     @property
     def name(self):
@@ -258,7 +234,7 @@ class WeatherDaily(WeatherBase):
 
 
 class WeatherHourly(WeatherBase):
-    """Representation of a BOM hourly weather entity."""
+    """Deprecated hourly-only entity retained for existing installations."""
 
     def __init__(self, hass_data, location_name):
         """Initialize the sensor."""

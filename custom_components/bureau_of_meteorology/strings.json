@@ -187,5 +187,11 @@
       "no_zones": "No zones with valid coordinates are available. Create a zone or restart configuration and choose another location method.",
       "bad_station": "Choose a listed observation station or Automatic."
     }
+  },
+  "issues": {
+    "hourly_weather_deprecated": {
+      "title": "BOM hourly weather entity deprecated",
+      "description": "The weather entity `{hourly_entity_id}` has been superseded by `{replacement_entity_id}`, which now supports daily and hourly forecasts.\n\nUpdate dashboards, automations, scripts, templates, and external integrations that reference the deprecated entity. For `weather.get_forecasts`, use the replacement entity and select the hourly forecast type. Enable the replacement entity if it is disabled.\n\nThe hourly entity will remain operational until a future release, no earlier than six calendar months after the first stable release with the combined entity and this notice. Check the integration release notes for the removal schedule."
+    }
   }
 }
