@@ -10,6 +10,8 @@ from .api_client import BoMApiError, NewApiClient, _parse_utc_timestamp
 from .payload_validation import mapping_or_none, valid_numbers
 
 MAX_OBSERVATION_AGE = 30 * 60
+# BoM may stamp observations at the next ten-minute boundary, ahead of the clock.
+MAX_FUTURE_OBSERVATION_SKEW = 10 * 60
 MAX_CONFIRMATION_REQUESTS = 3
 StationAvailability = Literal["available", "unusable", "unconfirmed"]
 
@@ -47,7 +49,7 @@ def observation_rejection(
         return "obs.temp.dry_bulb_1min_cel is missing or null", age
     if age is None:
         return "obs.datetime_utc is missing or invalid", None
-    if age < 0:
+    if age < -MAX_FUTURE_OBSERVATION_SKEW:
         return "observation timestamp is in the future", age
     if age > MAX_OBSERVATION_AGE:
         return f"observation is older than {MAX_OBSERVATION_AGE} seconds", age
