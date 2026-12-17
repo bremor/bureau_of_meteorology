@@ -558,6 +558,35 @@ def test_observation_sensor_state_and_attributes_for_temperature_and_dew_point()
     assert max_sensor.extra_state_attributes["id"] == "abc"
 
 
+@pytest.mark.parametrize("entity_class", [WeatherDaily, WeatherHourly])
+def test_weather_dew_point_does_not_override_observation_sensor(entity_class):
+    mapped = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {
+                    "dry_bulb_1min_cel": 25,
+                    "rel_hum_percent": 75,
+                    "dew_pnt_1min_cel": 17.5,
+                },
+            }
+        },
+    )
+    NewApiCollector._flatten_observations(mapped["data"])
+    collector = _collector(observations_data=mapped)
+    coordinator_data = NewApiCollector._coordinator_data(collector)
+    hass_data = _hass_data(collector, coordinator_data)
+    weather = entity_class(hass_data, "Darwin")
+    sensor = ObservationSensor(
+        hass_data, "Darwin", "dew_point", SensorEntityDescription(key="dew_point")
+    )
+
+    assert weather.native_dew_point == 17.5
+    assert sensor.state == 20.3
+    assert sensor.native_value is None
+    assert "dew_point" not in coordinator_data
+
+
 def _observation_sensor(sensor_name):
     return ObservationSensor(
         _hass_data(_collector()),

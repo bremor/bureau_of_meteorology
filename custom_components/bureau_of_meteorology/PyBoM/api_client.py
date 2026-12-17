@@ -587,7 +587,9 @@ class NewApiPayloadMapper:
                 "temp_feels_like": cls._round_observation_temperature(
                     temp.get("apparent_1min_cel")
                 ),
-                "dew_point": cls._optional_measurement(temp, "dew_pnt_1min_cel"),
+                "weather_dew_point": cls._optional_measurement(
+                    temp, "dew_pnt_1min_cel"
+                ),
                 "pressure_msl": cls._optional_measurement(
                     observation.get("pres"), "msl_hpa", minimum=0
                 ),

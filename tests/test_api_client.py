@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from custom_components.bureau_of_meteorology.conditions import resolve_condition
 from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     API_BASE,
     PICKER_STATION_FILTER,
@@ -20,7 +21,6 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     NewApiClient,
     NewApiPayloadMapper,
 )
-from custom_components.bureau_of_meteorology.conditions import resolve_condition
 
 
 class Response:
@@ -417,7 +417,8 @@ def test_observation_mapper_maps_native_weather_measurements():
         },
     )["data"]
 
-    assert data["dew_point"] == -2.5
+    assert data["weather_dew_point"] == -2.5
+    assert "dew_point" not in data
     assert data["pressure_msl"] == 1013.25
     assert data["visibility_kilometre"] == 0.75
     assert data["current_gust_speed_kilometre"] == 18
@@ -439,7 +440,7 @@ def test_observation_mapper_ignores_invalid_optional_measurements(value):
     )["data"]
 
     assert data["temp"] == 23.6
-    assert data["dew_point"] is None
+    assert data["weather_dew_point"] is None
     assert data["pressure_msl"] is None
     assert data["visibility_kilometre"] is None
     assert data["current_gust_speed_kilometre"] is None
@@ -458,7 +459,7 @@ def test_observation_mapper_preserves_zero_optional_measurements():
         },
     )["data"]
 
-    assert data["dew_point"] == 0
+    assert data["weather_dew_point"] == 0
     assert data["visibility_kilometre"] == 0
     assert data["current_gust_speed_kilometre"] == 0
     assert data["gust"]["speed_kilometre"] == 0

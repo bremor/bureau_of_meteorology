@@ -181,7 +181,7 @@ class WeatherBase(WeatherEntity):
     @property
     def native_dew_point(self):
         """Return the BOM-supplied dew point in Celsius."""
-        return self.collector.observations_data["data"].get("dew_point")
+        return self.collector.observations_data["data"].get("weather_dew_point")
 
     @property
     def native_pressure(self):
