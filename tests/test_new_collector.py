@@ -625,7 +625,10 @@ async def test_preferred_station_failure_preserves_cache():
     [
         (timedelta(minutes=30), 0.0, True),
         (timedelta(minutes=30, seconds=1), 20.0, False),
-        (timedelta(seconds=-1), 20.0, False),
+        (timedelta(seconds=-1), 20.0, True),
+        (timedelta(minutes=-5), 20.0, True),
+        (timedelta(minutes=-12), 20.0, True),
+        (timedelta(minutes=-12, seconds=-1), 20.0, False),
         (None, 20.0, False),
         (timedelta(), None, False),
         (timedelta(), "20", False),
@@ -707,9 +710,9 @@ async def test_malformed_nearest_observation_retries_and_recovers(monkeypatch):
         ),
         (
             "datetime_utc",
-            "2026-12-10T00:00:01+00:00",
+            "2026-12-10T00:12:01+00:00",
             "observation timestamp is in the future",
-            "-1.0 seconds",
+            "-721.0 seconds",
         ),
         (
             "station",
