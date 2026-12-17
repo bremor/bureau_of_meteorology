@@ -1488,3 +1488,40 @@ async def test_optional_failure_clears_only_affected_values_and_recovers(
         collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Darwin"
     )
     assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
+
+
+@pytest.mark.parametrize(
+    "malformed_payload",
+    [
+        {},
+        {"place": None},
+        {"place": "invalid"},
+        [],
+        {"place": {"coordinate": "invalid"}},
+    ],
+)
+@pytest.mark.asyncio
+async def test_malformed_place_details_leaves_setup_unready_and_recovers(
+    malformed_payload,
+):
+    client = FakeApiClient()
+    original_place_details = client.place_details
+    client.place_details = AsyncMock(return_value=malformed_payload)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    data = await collector.async_update()
+
+    assert data["warnings"] == 0
+    assert data["temp"] is None
+    assert collector.last_update_success is False
+    assert collector.place_details is None
+    assert collector.locations_data is None
+
+    # A subsequent valid response recovers cleanly without stale place_details.
+    client.place_details = original_place_details
+    collector._last_update = 0
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.locations_data is not None
+    assert collector.locations_data["data"]["name"] == "Darwin"
