@@ -11,7 +11,8 @@ from .payload_validation import mapping_or_none, valid_numbers
 
 MAX_OBSERVATION_AGE = 30 * 60
 # BoM may stamp observations at the next ten-minute boundary, ahead of the clock.
-MAX_FUTURE_OBSERVATION_SKEW = 10 * 60
+# A 12-minute allowance leaves headroom for publish latency and host clock drift.
+MAX_FUTURE_OBSERVATION_SKEW = 12 * 60
 MAX_CONFIRMATION_REQUESTS = 3
 StationAvailability = Literal["available", "unusable", "unconfirmed"]
 
