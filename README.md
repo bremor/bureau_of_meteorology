@@ -20,7 +20,11 @@ If you are running Home Assistant version 2026.11 or newer, use the [Marketplace
 If your Home Assistant is older than version 2026.11, you can install the component via the Marketplace's predecessor, [HACS](https://hacs.xyz/) (Home Assistant Community Store). If you do not have HACS installed, it will be necessary to install it first.
 
 ### Manual Installation
-Download the [latest stable release](https://github.com/bremor/bureau_of_meteorology/releases/latest) in either 'zip' or 'tar.gz' format, extract the archive, and copy the files in a new 'custom_components/bureau_of_meteorology' directory in your Home Assistant installation.
+Download and extract the [latest stable release](https://github.com/bremor/bureau_of_meteorology/releases/latest).
+Copy the entire [`bureau_of_meteorology`](custom_components/bureau_of_meteorology)
+folder from the archive's `custom_components` directory into the
+`custom_components` directory alongside your Home Assistant `configuration.yaml`.
+Restart Home Assistant.
 
 ## Configuration
 After installation (which puts the files in place), the integration needs to be added to your Home Assistant instance to make it active, and then configured for your needs.
@@ -31,12 +35,15 @@ This link will open your Home Assistant instance (if you are on the same network
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=bureau_of_meteorology)
 
 ### Manual
-After you have installed the custom component (see above):
 
-1. Goto the `Configuration` -> `Integrations` page.
-2. On the bottom right of the page, click on the `+ Add Integration` sign to add an integration.
-3. Search for `Bureau of Meteorology`. (If you don't see it, try refreshing your browser page to reload the cache.)
-4. Click `Submit` to add the integration.
+1. Go to **Settings → Devices & services → Add integration**.
+2. Search for **Bureau of Meteorology** and select it.
+3. Choose an Australian location. Search for a place or suburb, enter coordinates
+   (initially set to your Home Assistant location), or select a Home Assistant zone.
+4. Name the weather entity and choose an observation station. Leave the station
+   on **Automatic** to use the station selected by BoM.
+5. Choose which observation, forecast and warning sensors to create and follow
+   the prompts for the sensor groups you enable.
 
 To update an existing location or its sensors, open the integration and click
 `Configure`. Saved options are used as defaults, falling back to the original
