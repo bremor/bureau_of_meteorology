@@ -49,8 +49,8 @@ def test_storm_partial_cancellation_and_parent_section():
     )
     original = deepcopy(payload)
     assert parse_warning_details(payload) == {
-        "summary": "Storms near Example Town.\n\n"
-        "Storms have eased near Other Town.\n\nMonitor conditions.",
+        "summary": "Storms near Example Town.\n"
+        "Storms have eased near Other Town.\nMonitor conditions.",
         "weather_situation": "A trough is present.",
     }
     assert payload == original
@@ -70,10 +70,10 @@ def test_marine_repeated_indices_and_non_hazard_summary():
         warning_type="WMS",
     )
     assert parse_warning_details(payload) == {
-        "summary": "Marine outlook.\n\nCheck local forecasts.\n\n"
-        "Conditions may change.\n\nUse caution.\n\n"
-        "Gales today in Example Coast.\n\nStrong winds today near Example Bay.\n\n"
-        "Gales tomorrow in Example Coast.\n\nStrong winds tomorrow near Example Bay."
+        "summary": "Marine outlook.\nCheck local forecasts.\n"
+        "Conditions may change.\nUse caution.\n"
+        "Gales today in Example Coast.\nStrong winds today near Example Bay.\n"
+        "Gales tomorrow in Example Coast.\nStrong winds tomorrow near Example Bay."
     }
 
 
@@ -108,7 +108,7 @@ def test_heatwave_non_hazard_narrative_and_mixed_cancellation():
         expires_datetime_utc="2026-01-02T00:00:00Z",
     )
     assert parse_warning_details(payload) == {
-        "summary": "Heat continues in Example District.\n\n"
+        "summary": "Heat continues in Example District.\n"
         "Heat has eased in Other District.",
         "weather_situation": "A hot air mass persists.",
     }
@@ -124,22 +124,27 @@ def test_other_types_are_not_filtered(warning_type):
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        (" First  line.\r\n\r\n Second line. ", "First line.\n\nSecond line."),
+        (" First  line.\r\n\r\n Second line. ", "First line.\nSecond line."),
         ("A &amp; B&nbsp;C &#176;", "A & B C °"),
         ("5 < 10 and 10 > 5", "5 < 10 and 10 > 5"),
         (
             "<p>First <b>bold</b> line.</p>\n<p>Second.</p>",
-            "First bold line.\n\nSecond.",
+            "First bold line.\nSecond.",
         ),
         ("<p>First<br>Second<br/>Third</p>", "First\nSecond\nThird"),
-        ("<p>First<p>Second", "First\n\nSecond"),
-        ("<div>First\n  line.</div><div>Second.</div>", "First line.\n\nSecond."),
-        ("<ul><li>First</li><li>Second</li></ul>", "First\nSecond"),
-        ("First\n\n<b>Second</b>", "First\n\nSecond"),
+        ("<p>First<p>Second", "First\nSecond"),
+        ("<div>First\n  line.</div><div>Second.</div>", "First line.\nSecond."),
+        ("<ul><li>First</li><li>Second</li></ul>", "• First\n• Second"),
+        ("First\n\n<b>Second</b>", "First\nSecond"),
+        ("\n First\n\n\n \t\nSecond\r\n\r\nThird \n", "First\nSecond\nThird"),
+        ("First\r\rSecond\u2028\u2029Third", "First\nSecond\nThird"),
+        ("First\n&nbsp;\nSecond", "First\nSecond"),
+        ("<p>First</p><p> </p><br><br><p>Second</p>", "First\nSecond"),
+        ("<p>First\n\n\nSecond</p>", "First\nSecond"),
         ("<p>A <a href='https://example.invalid'>link</a>.</p>", "A link."),
         ("<p>A<!-- hidden --> B</p>", "A B"),
         ("<?hidden secret?><p>Visible</p>", "Visible"),
-        ("<p>A</p><script>alert(1)</script><style>x{}</style><p>B</p>", "A\n\nB"),
+        ("<p>A</p><script>alert(1)</script><style>x{}</style><p>B</p>", "A\nB"),
         ("<template><template>hidden</template>hidden</template>Visible", "Visible"),
         ("<svg><text>hidden</text></svg><p>Visible</p>", "Visible"),
         ("<p>Visible</p><script>hidden", "Visible"),
@@ -150,6 +155,146 @@ def test_normalisation(source, expected):
     assert parse_warning_details(details({"summary": source})) == {"summary": expected}
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            (
+                "<h3>Safety advice</h3><ul><li>Stay indoors.</li>"
+                "<li>Drink water.</li></ul><p>Check conditions.</p>"
+            ),
+            "Safety advice\n• Stay indoors.\n• Drink water.\nCheck conditions.",
+        ),
+        (
+            "<ol><li>First</li><li>Second</li></ol><ol><li>Again</li></ol>",
+            "1. First\n2. Second\n1. Again",
+        ),
+        (
+            ("<ol start='4'><li>Four</li><li value='7'>Seven</li><li>Eight</li></ol>"),
+            "4. Four\n7. Seven\n8. Eight",
+        ),
+        (
+            (
+                "<ol reversed><li>Three<ul><li>Nested</li></ul></li>"
+                "<li>Two</li><li>One</li></ol>"
+            ),
+            "3. Three\n    • Nested\n2. Two\n1. One",
+        ),
+        (
+            (
+                "<ol reversed start='5'><li>Five</li><li value='2'>Two</li>"
+                "<li>One</li></ol>"
+            ),
+            "5. Five\n2. Two\n1. One",
+        ),
+        (
+            ("<ol reversed><li>Three</li><li value='8'>Eight</li><li>Seven</li></ol>"),
+            "3. Three\n8. Eight\n7. Seven",
+        ),
+        (
+            (
+                "<ul><li>Parent<ol><li>Child<ul><li>Grandchild</li></ul></li>"
+                "<li>Second child</li></ol>Parent continuation.</li>"
+                "<li>Next parent</li></ul>"
+            ),
+            (
+                "• Parent\n    1. Child\n        • Grandchild\n"
+                "    2. Second child\n  Parent continuation.\n• Next parent"
+            ),
+        ),
+        (
+            (
+                "<ol><li><p>First paragraph</p><p>Second paragraph</p>"
+                "<br><br>Last line</li><li><b>Next</b> item</li></ol>"
+            ),
+            "1. First paragraph\n   Second paragraph\n   Last line\n2. Next item",
+        ),
+        (
+            (
+                "<ul>\n  <li><p>A</p>\n    <ul><li>B</li></ul>\n  </li>"
+                "\n  <li>C</li>\n</ul>"
+            ),
+            "• A\n    • B\n• C",
+        ),
+        (
+            "<ul><li>One<li>Two</ul><ol reversed><li>Two<li>One",
+            "• One\n• Two\n2. Two\n1. One",
+        ),
+        (
+            (
+                "<ol start='invalid'><li></li><li value='invalid'>Visible</li>"
+                "<li> </li><li>Next</li></ol>"
+            ),
+            "2. Visible\n4. Next",
+        ),
+        (
+            (
+                "<ul><li>A<script>hidden</script><template><ol><li>Hidden</li>"
+                "</ol></template></li><li>B</li></ul>"
+            ),
+            "• A\n• B",
+        ),
+        (
+            "<ol><li><p>First</p><style>hidden</style><p>Second</p></li></ol>",
+            "1. First\n   Second",
+        ),
+        (
+            (
+                "Heading\n\n- First\n\n    - Child\n\n"
+                "        1. Grandchild\n      Child continuation\n"
+                "  Parent continuation\n\n- Second\n\n  Ordinary text\n"
+                "Conclusion"
+            ),
+            (
+                "Heading\n- First\n    - Child\n        1. Grandchild\n"
+                "      Child continuation\n  Parent continuation\n- Second\n"
+                "  Ordinary text\nConclusion"
+            ),
+        ),
+        (
+            "1)   First\r\n\r\n\t•   Nested\r\n\r\n2) Second",
+            "1) First\n    • Nested\n2) Second",
+        ),
+        (
+            "<b>Heading</b>\n- First\n\n    - <i>Nested</i>\n- Second",
+            "Heading\n- First\n    - Nested\n- Second",
+        ),
+        (
+            "<p>Heading</p><p>- First<br>    - Nested<br><br>- Second</p>",
+            "Heading\n- First\n    - Nested\n- Second",
+        ),
+        (
+            "<ol start='99999999999999999999'><li>First</li></ol>",
+            "1. First",
+        ),
+    ],
+)
+def test_list_structure_and_single_line_spacing(source, expected):
+    payload = details({"summary": source, "situation": source})
+    original = deepcopy(payload)
+    assert parse_warning_details(payload) == {
+        "summary": expected,
+        "weather_situation": expected,
+    }
+    assert payload == original
+
+
+def test_list_structure_preserved_across_distinct_sections():
+    payload = details(
+        {"summary": "<ol><li>First<ul><li>Nested</li></ul></li></ol>"},
+        {"summary": "1. First\n\n    • Nested"},
+        {"summary": "1. First\n• Nested"},
+    )
+    assert parse_warning_details(payload) == {
+        "summary": "1. First\n    • Nested\n1. First\n• Nested"
+    }
+
+
+def test_empty_html_list_does_not_create_content():
+    payload = details({"summary": "<ul><li> </li><li><br></li></ul>"})
+    assert parse_warning_details(payload) == {}
+
+
 def test_normalised_duplicates_removed_per_field_only():
     payload = details(
         {"summary": "<p>A &amp; B</p>", "situation": "A & B"},
@@ -158,15 +303,29 @@ def test_normalised_duplicates_removed_per_field_only():
         {"summary": "A & B"},
     )
     assert parse_warning_details(payload) == {
-        "summary": "A & B\n\nA & B tomorrow.",
-        "weather_situation": "A & B\n\nDifferent situation.",
+        "summary": "A & B\nA & B tomorrow.",
+        "weather_situation": "A & B\nDifferent situation.",
     }
+
+
+def test_blank_line_variants_deduplicated_across_sections():
+    payload = details(
+        {"summary": "First\n\nSecond", "situation": "A\r\n\r\nB"},
+        {"summary": "<p>First</p><p>Second</p>", "situation": "A\nB"},
+        {"summary": "Third", "situation": "C\n\nD"},
+    )
+    original = deepcopy(payload)
+    assert parse_warning_details(payload) == {
+        "summary": "First\nSecond\nThird",
+        "weather_situation": "A\nB\nC\nD",
+    }
+    assert payload == original
 
 
 def test_repeat_within_distinct_text_is_not_removed():
     assert parse_warning_details(
         details({"summary": "A\n\nA"}, {"summary": "A\n\nB"})
-    ) == {"summary": "A\n\nA\n\nA\n\nB"}
+    ) == {"summary": "A\nA\nA\nB"}
 
 
 @pytest.mark.parametrize(
@@ -179,6 +338,7 @@ def test_repeat_within_distinct_text_is_not_removed():
         {},
         "",
         " \n ",
+        "\n\n \t\r\n",
         "<p></p>",
         "<script>hidden</script>",
         '<img src="data:image/png;base64,EXAMPLE',
