@@ -83,6 +83,15 @@ async def test_place_search_filters_invalid_candidates_and_preserves_order():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("response", [None, [], "candidates", 0])
+async def test_place_search_returns_empty_for_non_mapping_response(response):
+    """A malformed autocomplete payload is a recoverable empty result, not AttributeError."""
+    client = SimpleNamespace(autocomplete_places=AsyncMock(return_value=response))
+
+    assert await search_places(client, "Darwin") == []
+
+
+@pytest.mark.asyncio
 async def test_blank_place_search_does_not_call_api():
     client = SimpleNamespace(autocomplete_places=AsyncMock())
 
