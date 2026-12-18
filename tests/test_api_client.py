@@ -12,8 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from custom_components.bureau_of_meteorology.conditions import resolve_condition
 from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     API_BASE,
+    PICKER_STATION_FILTER,
     PLACE_AUTOCOMPLETE_FILTER,
     BoMApiError,
     NewApiClient,
@@ -86,6 +88,18 @@ class Session:
             "/locations/places/details/place/o6051889726",
             {
                 "filter": PLACE_AUTOCOMPLETE_FILTER,
+                "radius": "100000",
+                "nearby_limit": "10",
+            },
+            None,
+        ),
+        (
+            "place_details",
+            ("o6051889726",),
+            {"filter": PICKER_STATION_FILTER},
+            "/locations/places/details/place/o6051889726",
+            {
+                "filter": "nearby_type:bom_stn,capability:SENSOR_TEMPERATURE_DB",
                 "radius": "100000",
                 "nearby_limit": "10",
             },
@@ -390,6 +404,77 @@ def test_observation_mapper_converts_units_and_uses_station_fallbacks():
     assert result["data"]["rain_since_9am"] == 1.2
 
 
+def test_observation_mapper_maps_native_weather_measurements():
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {"dry_bulb_1min_cel": 23.6, "dew_pnt_1min_cel": -2.5},
+                "pres": {"msl_hpa": 1013.25, "qnh_hpa": 999.5},
+                "visibility": {"horiz_m": 750},
+                "wind": {"gust_speed_10m_mps": 5, "gust_speed_10m_max_mps": 10},
+            }
+        },
+    )["data"]
+
+    assert data["weather_dew_point"] == -2.5
+    assert "dew_point" not in data
+    assert data["pressure_msl"] == 1013.25
+    assert data["visibility_kilometre"] == 0.75
+    assert data["current_gust_speed_kilometre"] == 18
+    assert data["gust"]["speed_kilometre"] == 18
+
+
+@pytest.mark.parametrize("value", [None, True, "12", {}, float("nan"), float("inf")])
+def test_observation_mapper_ignores_invalid_optional_measurements(value):
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {"dry_bulb_1min_cel": 23.6, "dew_pnt_1min_cel": value},
+                "pres": {"msl_hpa": value},
+                "visibility": {"horiz_m": value},
+                "wind": {"gust_speed_10m_mps": value, "gust_speed_10m_max_mps": 4},
+            }
+        },
+    )["data"]
+
+    assert data["temp"] == 23.6
+    assert data["weather_dew_point"] is None
+    assert data["pressure_msl"] is None
+    assert data["visibility_kilometre"] is None
+    assert data["current_gust_speed_kilometre"] is None
+    assert data["gust"]["speed_kilometre"] == 14
+
+
+def test_observation_mapper_preserves_zero_optional_measurements():
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {"dew_pnt_1min_cel": 0},
+                "visibility": {"horiz_m": 0},
+                "wind": {"gust_speed_10m_mps": 0, "gust_speed_10m_max_mps": 4},
+            }
+        },
+    )["data"]
+
+    assert data["weather_dew_point"] == 0
+    assert data["visibility_kilometre"] == 0
+    assert data["current_gust_speed_kilometre"] == 0
+    assert data["gust"]["speed_kilometre"] == 0
+
+
+@pytest.mark.parametrize("group", [None, [], "invalid", 42])
+def test_observation_mapper_handles_malformed_optional_groups(group):
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {}, {"obs": {"pres": group, "visibility": group}}
+    )["data"]
+
+    assert data["pressure_msl"] is None
+    assert data["visibility_kilometre"] is None
+
+
 def test_observation_mapper_uses_selected_station_metadata():
     result = NewApiPayloadMapper.observations_to_legacy(
         {
@@ -453,11 +538,13 @@ def test_observation_mapper_preserves_missing_temperatures():
         (17.5, 17),
         (32.5, 33),
         (34.5, 35),
-        (1.59, 1),
+        (1.59, 2),
         (1.6, 2),
         (-2.45, -2),
         (-2.5, -3),
-        (-1.59, -1),
+        (-1.59, -2),
+        (1.5, 1),
+        (-1.5, -1),
         (-1.6, -2),
         (0.5, 1),
         (-0.5, -1),
@@ -2004,3 +2091,266 @@ async def test_latest_observations_list_returns_malformed_batch_unmerged():
     result = await NewApiClient(session).latest_observations_list(station_ids)
 
     assert result == {"errors": []}
+
+
+@pytest.mark.parametrize(
+    ("day_date", "now", "timezone", "daily_code", "hourly_code", "hours", "expected"),
+    [
+        # 23:58 AWST: skip an earlier hour and a future hour.
+        pytest.param(
+            "2026-12-14T16:00:00Z",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            (12, 15, 16),
+            "clear",
+            id="late-night-utc-date",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            (16, 15, 12),
+            "clear",
+            id="date-only-unordered-hours",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:00",
+            "Australia/Perth",
+            None,
+            1,
+            (14, 15, 16),
+            "clear",
+            id="hour-start-inclusive",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            12,
+            1,
+            (15,),
+            "rain",
+            id="preserve-daily-icon",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            None,
+            (15, 16),
+            None,
+            id="missing-hourly-icon",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            9999,
+            (15,),
+            None,
+            id="unknown-hourly-icon",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            9999,
+            1,
+            (15,),
+            "clear",
+            id="unknown-daily-icon",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            (14, 16),
+            None,
+            id="no-current-hour",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            (),
+            None,
+            id="empty-hourly-forecast",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "16:00",
+            "Australia/Perth",
+            None,
+            1,
+            (15, 16),
+            None,
+            id="yesterday-at-midnight",
+        ),
+        pytest.param(
+            "2026-12-16",
+            "16:00",
+            "Australia/Perth",
+            None,
+            1,
+            (15, 16),
+            "cloudy",
+            id="new-day-at-midnight",
+        ),
+        pytest.param(
+            "2026-12-16",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            (15,),
+            None,
+            id="future-day",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            None,
+            None,
+            1,
+            (15,),
+            None,
+            id="missing-timezone",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Invalid/Timezone",
+            None,
+            1,
+            (15,),
+            None,
+            id="invalid-timezone",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            1,
+            ("invalid", "2026-12-15T15:00:00"),
+            None,
+            id="invalid-hourly-timestamps",
+        ),
+    ],
+)
+def test_day_zero_icon_fallback(
+    day_date, now, timezone, daily_code, hourly_code, hours, expected
+):
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": day_date,
+                    "atm": {"surf_air": {"weather": {"icon_code": daily_code}}},
+                },
+                {"date_utc": "2026-12-17"},
+            ]
+        }
+    }
+    hourly = {
+        "meta": {"local_timezone": timezone},
+        "fcst": [
+            {
+                "1hourly": [
+                    {
+                        "time_utc": f"2026-12-15T{hour:02d}:00:00Z"
+                        if isinstance(hour, int)
+                        else hour
+                    }
+                    for hour in hours
+                ]
+            }
+        ],
+    }
+    three_hourly = {
+        "fcst": [
+            {
+                "3hourly": [
+                    {
+                        "start_time_utc": f"2026-12-15T{start:02d}:00:00Z",
+                        "end_time_utc": f"2026-12-15T{end:02d}:00:00Z",
+                        "atm": {"surf_air": {"weather": {"icon_code": code}}},
+                    }
+                    for start, end, code in (
+                        (10, 13, 12),
+                        (13, 16, hourly_code),
+                        (16, 19, 4),
+                    )
+                ]
+            }
+        ]
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-12-15",
+                    "astro": {
+                        "sunrise_utc": "2026-12-14T21:05:00Z",
+                        "sunset_utc": "2026-12-15T11:15:00Z",
+                    },
+                }
+            ]
+        }
+    }
+    mapped = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        hourly,
+        three_hourly,
+        astronomy,
+        None,
+        now=datetime.fromisoformat(f"2026-12-15T{now}:00Z"),
+        forecast_timezone=timezone,
+    )
+    today, future = mapped["daily_forecasts_data"]["data"]
+    expected_mdi = {
+        None: None,
+        "clear": "mdi:weather-night",
+        "cloudy": "mdi:weather-cloudy",
+        "rain": "mdi:weather-pouring",
+    }
+    assert (today["icon_descriptor"], today["mdi_icon"]) == (
+        expected,
+        expected_mdi[expected],
+    )
+    assert (future["icon_descriptor"], future["mdi_icon"]) == (None, None)
+    if expected is not None and daily_code in (None, 9999):
+        instant = datetime.fromisoformat(f"2026-12-15T{now}:00Z")
+        cache = {
+            key: {"timestamp": instant.timestamp()}
+            for key in ("daily_forecasts", "hourly_forecasts")
+        }
+        assert resolve_condition(
+            mapped["daily_forecasts_data"],
+            mapped["hourly_forecasts_data"],
+            cache,
+            timezone,
+            expected_mdi,
+            instant,
+        ) == (expected, "hourly")
+        # A daily fallback must never mask an expired hourly cache.
+        cache.pop("hourly_forecasts")
+        assert resolve_condition(
+            mapped["daily_forecasts_data"],
+            mapped["hourly_forecasts_data"],
+            cache,
+            timezone,
+            expected_mdi,
+            instant,
+        ) == (None, "unavailable")

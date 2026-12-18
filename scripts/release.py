@@ -9,7 +9,7 @@ import sys
 
 NUMBER = r"(?:0|[1-9][0-9]*)"
 IDENTIFIER = r"(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
-STABLE = re.compile(rf"1\.{NUMBER}\.{NUMBER}")
+STABLE = re.compile(rf"(?:1|2)\.{NUMBER}\.{NUMBER}")
 PRERELEASE = re.compile(rf"2\.0\.0-{IDENTIFIER}(?:\.{IDENTIFIER})*")
 NUMBERED_PRERELEASE = re.compile(rf"v2\.0\.0-([A-Za-z][A-Za-z0-9-]*)\.({NUMBER})")
 IDENTIFIER_SETTING = re.compile(

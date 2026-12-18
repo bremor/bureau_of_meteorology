@@ -107,6 +107,21 @@ async def test_migrate_entry_advances_version_without_changing_user_settings(set
     assert entry.data["forecasts_monitored"] == ["temp_max"]
 
 
+@pytest.mark.asyncio
+async def test_migrate_entry_from_v1_preserves_data_and_maps_weather_name(setup_env):
+    hass, entry = setup_env
+    entry.version = 1
+    entry.data["forecasts_basename"] = "Home"
+    entry.data["observations_basename"] = "Station"
+    entry.data["forecasts_monitored"] = ["temp_max"]
+    original_data = entry.data.copy()
+
+    assert await integration.async_migrate_entry(hass, entry) is True
+
+    assert entry.version == 3
+    assert entry.data == {**original_data, "weather_name": "Home"}
+
+
 class ModernConfigEntry(SimpleNamespace):
     """Entry that, like current Home Assistant, refuses direct version writes."""
 

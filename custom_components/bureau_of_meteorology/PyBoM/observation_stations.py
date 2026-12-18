@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import time
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -11,45 +10,57 @@ from .api_client import BoMApiError, NewApiClient, _parse_utc_timestamp
 from .payload_validation import mapping_or_none, valid_numbers
 
 MAX_OBSERVATION_AGE = 30 * 60
+# BoM may stamp observations at the next ten-minute boundary, ahead of the clock.
+# A 12-minute allowance leaves headroom for publish latency and host clock drift.
+MAX_FUTURE_OBSERVATION_SKEW = 12 * 60
 MAX_CONFIRMATION_REQUESTS = 3
 StationAvailability = Literal["available", "unusable", "unconfirmed"]
 
 
-def _valid_observations(payload: Any) -> bool:
-    if not isinstance(payload, dict) or not isinstance(payload.get("obs"), dict):
-        return False
+def observation_rejection(
+    payload: Any, *, now: float
+) -> tuple[str | None, float | None]:
+    """Return a safe rejection reason and observation age without payload values."""
+    if not isinstance(payload, dict):
+        return "response is not an object", None
+    if not isinstance(payload.get("obs"), dict):
+        return "obs is missing or not an object", None
     observation = payload["obs"]
-    station = payload.get("stn")
-    return (
-        all(mapping_or_none(observation.get(key)) for key in ("wind", "temp", "precip"))
-        and valid_numbers(
-            observation.get("temp") or {},
-            (
-                "dry_bulb_1min_cel",
-                "apparent_1min_cel",
-                "dry_bulb_max_cel",
-                "dry_bulb_min_cel",
-            ),
-        )
-        and mapping_or_none(station)
-        and (station is None or mapping_or_none(station.get("identity")))
+    timestamp = _parse_utc_timestamp(observation.get("datetime_utc"))
+    age = now - timestamp.timestamp() if timestamp is not None else None
+    for key in ("wind", "temp", "precip"):
+        if not mapping_or_none(observation.get(key)):
+            return f"obs.{key} is not an object or null", age
+    temperature_fields = (
+        "dry_bulb_1min_cel",
+        "apparent_1min_cel",
+        "dry_bulb_max_cel",
+        "dry_bulb_min_cel",
     )
+    temperatures = observation.get("temp") or {}
+    for key in temperature_fields:
+        if not valid_numbers(temperatures, (key,)):
+            return f"obs.temp.{key} is not a finite number or null", age
+    station = payload.get("stn")
+    if not mapping_or_none(station):
+        return "stn is not an object or null", age
+    if station is not None and not mapping_or_none(station.get("identity")):
+        return "stn.identity is not an object or null", age
+    if temperatures.get("dry_bulb_1min_cel") is None:
+        return "obs.temp.dry_bulb_1min_cel is missing or null", age
+    if age is None:
+        return "obs.datetime_utc is missing or invalid", None
+    if age < -MAX_FUTURE_OBSERVATION_SKEW:
+        return "observation timestamp is in the future", age
+    if age > MAX_OBSERVATION_AGE:
+        return f"observation is older than {MAX_OBSERVATION_AGE} seconds", age
+    return None, age
 
 
 def eligible_observations(payload: Any, *, now: float) -> bool:
     """Check whether observations meet the current collector freshness policy."""
-    if not _valid_observations(payload):
-        return False
-    observation = payload["obs"]
-    temperature = (observation.get("temp") or {}).get("dry_bulb_1min_cel")
-    timestamp = _parse_utc_timestamp(observation.get("datetime_utc"))
-    return (
-        isinstance(temperature, (int, float))
-        and not isinstance(temperature, bool)
-        and math.isfinite(temperature)
-        and timestamp is not None
-        and 0 <= now - timestamp.timestamp() <= MAX_OBSERVATION_AGE
-    )
+    reason, _age = observation_rejection(payload, now=now)
+    return reason is None
 
 
 def normalize_station_id(value: Any) -> str | None:

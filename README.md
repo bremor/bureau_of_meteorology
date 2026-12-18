@@ -20,17 +20,21 @@ If you are running Home Assistant version 2026.11 or newer, use the [Marketplace
 If your Home Assistant is older than version 2026.11, you can install the component via the Marketplace's predecessor, [HACS](https://hacs.xyz/) (Home Assistant Community Store). If you do not have HACS installed, it will be necessary to install it first.
 
 ### Manual Installation
+
 Download the [latest stable release](https://github.com/bremor/bureau_of_meteorology/releases/latest) in either 'zip' or 'tar.gz' format, extract the archive, and copy the files in a new 'custom_components/bureau_of_meteorology' directory in your Home Assistant installation.
 
 ## Configuration
+
 After installation (which puts the files in place), the integration needs to be added to your Home Assistant instance to make it active, and then configured for your needs.
 
 ### Assisted
+
 This link will open your Home Assistant instance (if you are on the same network) and begin the process of setting up the Bureau of Meteorology integration.
 
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=bureau_of_meteorology)
 
 ### Manual
+
 After you have installed the custom component (see above):
 
 1. Goto the `Configuration` -> `Integrations` page.
@@ -42,15 +46,19 @@ To update an existing location or its sensors, open the integration and click
 `Configure`. Saved options are used as defaults, falling back to the original
 configuration for settings that have not been changed.
 
-When creating or configuring a warnings sensor, select **Enable Warning
-Enrichment** to retrieve the warning summary and weather situation, when
-available. This option is off by default and makes additional BoM API requests.
+### Upgrading from v1 to v2
 
-When enabled, each warning reports `enrichment_status`: `complete` (additional
-content available), `unavailable` (no usable content, a failed request or
-awaiting retrieval), or `not_applicable` (expired or no valid revision). The
-status is omitted when enrichment is disabled. Null top-level warning fields
-are omitted regardless of the enrichment setting.
+Create a full Home Assistant backup before upgrading. Keep the existing
+integration entry; Home Assistant migrates its configuration entry when the v2
+integration loads. The migration preserves existing entry data and maps the
+legacy forecast entity name to the v2 weather entity name. After upgrading,
+open `Configure` and verify the saved location, station, forecast and sensor
+choices.
+
+The config-entry migration is forward-only. Do not roll back by installing the
+v1 integration files over a migrated entry. To return to v1, restore a full
+Home Assistant backup made before the upgrade so both the integration files
+and configuration-entry storage are restored together.
 
 ## Troubleshooting
 
@@ -66,6 +74,10 @@ logger:
 Reload Home Assistant.
 
 Go to Settings → System → Logs, select the 'Home Assistant Core' log provider, and either open 'Filters' and select the 'Bureau of Meteorology' integration or enter 'custom_components.bureau_of_meteorology' (without the quotes) in the search box to check the logs for messages from the custom component.
+
+Observation rejection logs include the reason and observation age where available,
+without the full API response. Logs may contain place and station identifiers;
+review and redact them before sharing.
 
 ## Notes
 
