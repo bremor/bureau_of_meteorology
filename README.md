@@ -1,33 +1,67 @@
 # Bureau of Meteorology Custom Component
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge)](https://github.com/custom-components/hacs)
+[![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg?style=for-the-badge)](https://github.com/hacs/integration)
 ![GitHub Release](https://img.shields.io/github/v/release/bremor/bureau_of_meteorology?style=for-the-badge)
 ![GitHub License](https://img.shields.io/github/license/bremor/bureau_of_meteorology?style=for-the-badge)
 ![Maintenance](https://img.shields.io/maintenance/yes/2026?style=for-the-badge)
 
-## **This integration only supports locations within Australia.**
+This Home Assistant custom component uses Australia's [Bureau of Meteorology (BOM)](http://www.bom.gov.au) as a source for weather information.
 
-This Home Assistant custom component uses the [Bureau of Meteorology (BOM)](http://www.bom.gov.au) as a source for weather information.
+**NOTE:** This integration only supports locations within Australia.
 
-## Installation (There are two methods, with HACS or manual)
+## Installation
 
-In HACS, search for **Bureau of Meteorology** and download the integration.
-For a manual installation, copy the complete
-[`custom_components/bureau_of_meteorology`](custom_components/bureau_of_meteorology)
-folder into the `custom_components` directory alongside your Home Assistant
-`configuration.yaml`. Restart Home Assistant after either installation method.
+This component can be installed via the Home Assistant Marketplace, or manually.
+
+### Marketplace
+
+If you are running Home Assistant version 2026.11 or newer, use the [Marketplace](https://www.home-assistant.io/integrations/marketplace/) in Home Assistant's "Settings" to search for 'bureau_of_meteorology' and install it.
+
+If your Home Assistant is older than version 2026.11, you can install the component via the Marketplace's predecessor, [HACS](https://hacs.xyz/) (Home Assistant Community Store). If you do not have HACS installed, it will be necessary to install it first.
+
+### Manual Installation
+Download and extract the [latest stable release](https://github.com/bremor/bureau_of_meteorology/releases/latest).
+Copy the entire [`bureau_of_meteorology`](custom_components/bureau_of_meteorology)
+folder from the archive's `custom_components` directory into the
+`custom_components` directory alongside your Home Assistant `configuration.yaml`.
+Restart Home Assistant.
 
 ## Configuration
+After installation (which puts the files in place), the integration needs to be added to your Home Assistant instance to make it active, and then configured for your needs.
+
+### Assisted
+This link will open your Home Assistant instance (if you are on the same network) and begin the process of setting up the Bureau of Meteorology integration.
+
+[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=bureau_of_meteorology)
+
+### Manual
 
 1. Go to **Settings → Devices & services → Add integration**.
-2. Search for **Bureau of Meteorology**.
-3. Check the latitude and longitude for the Australian location you want forecasts for.
-   The form starts with your Home Assistant coordinates.
-4. Choose a name and select the observations, forecasts and warnings you want to enable.
+2. Search for **Bureau of Meteorology** and select it.
+3. Choose an Australian location. Search for a place or suburb, enter coordinates
+   (initially set to your Home Assistant location), or select a Home Assistant zone.
+4. Name the weather entity and choose an observation station. Leave the station
+   on **Automatic** to use the station selected by BoM.
+5. Choose which observation, forecast and warning sensors to create and follow
+   the prompts for the sensor groups you enable.
 
 To update an existing location or its sensors, open the integration and click
 `Configure`. Saved options are used as defaults, falling back to the original
 configuration for settings that have not been changed.
+
+### Upgrading from v1 to v2
+
+Create a full Home Assistant backup before upgrading. Keep the existing
+integration entry; Home Assistant migrates its configuration entry when the v2
+integration loads. The migration preserves existing entry data and maps the
+legacy forecast entity name to the v2 weather entity name. After upgrading,
+open `Configure` and verify the saved location, station, forecast and sensor
+choices.
+
+The config-entry migration is forward-only. Do not roll back by installing the
+v1 integration files over a migrated entry. To return to v1, restore a full
+Home Assistant backup made before the upgrade so both the integration files
+and configuration-entry storage are restored together.
 
 ## Troubleshooting
 
@@ -40,11 +74,19 @@ logger:
     custom_components.bureau_of_meteorology: debug
 ```
 
-### Notes
+Reload Home Assistant.
+
+Go to Settings → System → Logs, select the 'Home Assistant Core' log provider, and either open 'Filters' and select the 'Bureau of Meteorology' integration or enter 'custom_components.bureau_of_meteorology' (without the quotes) in the search box to check the logs for messages from the custom component.
+
+Observation rejection logs include the reason and observation age where available,
+without the full API response. Logs may contain place and station identifiers;
+review and redact them before sharing.
+
+## Notes
 
 1. This integration will not refresh data faster than once every 5 minutes.
-2. All feature requests, issues and questions are welcome.
+2. All feature requests, issues and questions are welcome via the project repository on GitHub.
 
 ## Release Notes
 
-See [Releases](releases)
+See the project's [Releases](https://github.com/bremor/bureau_of_meteorology/releases) page on GitHub for release notes of each version.

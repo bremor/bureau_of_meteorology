@@ -2,6 +2,9 @@
 
 This folder contains example output of the BoM's non-documented API's. The API's are used by the BoM's mobile app as well as https://weather.bom.gov.au
 
+> Historical reference only: the integration no longer calls these legacy
+> geohash endpoints. See [NewAPI.md](NewAPI.md) for the active API.
+
 The are a number of different API's that all return data as json. To select the location the url's include a 7 character geohash.
 
 ## Location Search

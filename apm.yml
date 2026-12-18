@@ -1,0 +1,18 @@
+name: bureau_of_meteorology
+version: 1.0.0
+description: APM project for bureau_of_meteorology
+author: David Gardiner
+# Which agent platforms to deploy to.
+# Resolution order: --target flag > this field > 'apm config set target'
+# > auto-detect from filesystem.
+# Accepted values: agent-skills, antigravity, claude, codex, copilot, cursor, gemini, grok-bot, grok-build, hermes, kiro, opencode, pi, windsurf
+targets:
+- claude
+- codex
+- copilot
+- cursor
+dependencies:
+  apm: []
+  mcp: []
+includes: auto
+scripts: {}

@@ -11,3 +11,8 @@ config/*
 !config/configuration.yaml
 
 *.har
+
+# APM dependencies
+apm_modules/
+
+.codegraph

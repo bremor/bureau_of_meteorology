@@ -7,13 +7,11 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-
 from homeassistant.const import (
     PERCENTAGE,
-    DEGREE,
-    UnitOfTemperature,
     UnitOfLength,
     UnitOfSpeed,
+    UnitOfTemperature,
 )
 
 ATTRIBUTION: Final = "Data provided by the Australian Bureau of Meteorology"
@@ -32,6 +30,12 @@ CONF_OBSERVATIONS_CREATE: Final = "observations_create"
 CONF_OBSERVATIONS_MONITORED: Final = "observations_monitored"
 CONF_WARNINGS_CREATE: Final = "warnings_create"
 CONF_WARNINGS_BASENAME: Final = "warnings_basename"
+CONF_PLACE_ID: Final = "place_id"
+CONF_PLACE_NAME: Final = "place_name"
+CONF_PLACE_SEARCH: Final = "place_search"
+CONF_FORECAST_LOCATION: Final = "forecast_location"
+CONF_OBSERVATION_STATION: Final = "observation_station"
+CONF_AUTOMATIC_STATION: Final = "automatic_station"
 
 COORDINATOR: Final = "coordinator"
 DOMAIN: Final = "bureau_of_meteorology"
@@ -40,18 +44,20 @@ MAP_CONDITION: Final = {
     "clear": "clear-night",
     "cloudy": "cloudy",
     "cyclone": "exceptional",
-    "dust": "fog",
-    "dusty": "fog",
+    "dust": "cloudy",
+    "dusty": "cloudy",
     "fog": "fog",
     "frost": "snowy",
-    "haze": "fog",
-    "hazy": "fog",
+    "haze": "cloudy",
+    "hazy": "cloudy",
     "heavy_shower": "rainy",
     "heavy_showers": "rainy",
     "light_rain": "rainy",
     "light_shower": "rainy",
     "light_showers": "rainy",
     "mostly_sunny": "sunny",
+    "partly-cloudy-day": "partlycloudy",
+    "partly-cloudy-night": "partlycloudy",
     "partly_cloudy": "partlycloudy",
     "rain": "rainy",
     "shower": "rainy",

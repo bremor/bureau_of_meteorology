@@ -5,6 +5,7 @@ frontend:
 api:
 config:
 my:
+recorder:
 sun:
 system_health:
 

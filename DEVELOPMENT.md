@@ -1,8 +1,23 @@
 # Development
 
-## Releasing
+## Agent skills and instructions
 
-1. Make sure the release changes are merged into `main`.
+To aid with agent development, instructions and skills are provided in the repository.
+
+Skills are maintained using [apm](https://microsoft.github.io/apm/). Custom skills are added/edited in `.apm/skills`. You use `apm install` to propagate changes to `.agents` and `.claude`
+
+`apm` can also be used to add and update other external plugins as required.
+
+## Branches
+
+`main` receives new features and bug fixes and produces stable `2.x` releases.
+
+Create feature branches from `main`, push them to your fork, and open a PR
+targeting `main`.
+
+## Preparing a release
+
+1. Merge the changes into `main`.
 2. Run the local checks:
 
    ```bash
@@ -10,12 +25,46 @@
    ./scripts/lint
    ```
 
-3. Open the **Actions** tab and run **Prepare Release**.
-4. Enter the integration version without the `v` prefix, for example `1.3.6`.
-5. Review the generated `release/v1.3.6` pull request. It updates the `version` property in `custom_components/bureau_of_meteorology/manifest.json`.
-6. Merge the release pull request.
-7. After the merge, Release Drafter creates or updates the release draft. Check that its version is `v1.3.6`.
-8. Publish the release draft. Publishing creates the `v1.3.6` tag.
-9. Confirm that the **Validate Release** workflow passes. It checks that the release tag matches the version in `manifest.json`.
+3. In the upstream repository's **Actions** tab, run **Prepare Release** from
+   `main` and select `main` as the release branch. The workflow uses its current
+   Release Drafter draft version.
+4. Review and merge the generated `release/v<version>` PR into `main`. The
+   manifest version must match the intended tag exactly.
 
-Do not publish a release if the tag and manifest versions differ. Prepare a corrective release pull request first.
+GitHub may suppress or require approval for workflows triggered by the
+`GITHUB_TOKEN` that creates the release PR. Check the PR's status before
+merging; do not assume the presence of the PR means CI ran.
+
+## Validating and releasing
+
+Run **Publish Release** from `main` in the upstream repository's Actions tab.
+Select `main` as the release branch and the same version as the merged manifest.
+The workflow resolves the branch head and runs the blocking test, HACS,
+Hassfest and release-tool lint checks against that commit. The newer Home
+Assistant test remains experimental. Ruff checks only `scripts/release.py`
+and `tests/test_release.py`: the existing repository does not yet pass
+whole-tree Ruff checks. The workflow refuses to proceed if the version,
+manifest, branch head, tag or release state conflicts.
+
+For release validation, HACS runs from an image pinned by digest. Its
+source-supported `REPOSITORY_REF` setting selects the resolved SHA, and the
+workflow fails if validation falls back or does not confirm that SHA. Review
+the validator's ref handling and log checks together when updating the image.
+
+Release Drafter maintains the stable draft on `main`. The workflow requires a
+matching stable draft and publishes it after validation. An unrelated draft is
+not changed.
+
+The tag is created only after the checks pass. The separate **Validate Release**
+workflow is defense in depth, not the publication gate: events generated with
+`GITHUB_TOKEN` may not trigger other workflows. Users with release permissions
+can bypass this process manually; avoid creating or moving release tags outside
+the workflow.
+
+If publication fails after creating the tag, fix the problem and rerun the
+same dispatch. A tag at the validated commit and a matching draft are safe to
+retry; a tag at another commit, an ambiguous or wrongly targeted draft, or a
+draft with the wrong prerelease flag is rejected. A tagless draft is expected
+before validation. Investigate conflicts before making changes. Never overwrite
+an unrelated draft or move a release tag to force a retry. If `main` has no
+matching draft, correct Release Drafter before rerunning.

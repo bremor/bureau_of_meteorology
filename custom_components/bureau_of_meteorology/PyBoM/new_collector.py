@@ -1,0 +1,459 @@
+"""Collect and adapt data from BoM's place/grid/station API."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import aiohttp
+
+from .api_client import BoMApiError, NewApiClient, NewApiPayloadMapper
+from .observation_stations import (
+    eligible_observations,
+    normalize_station_id,
+    observation_rejection,
+    observation_stations,
+)
+from .payload_validation import (
+    valid_daily,
+    valid_hourly,
+    valid_optional_daily,
+    valid_three_hourly,
+)
+from .places import forecast_location as validate_forecast_location
+from .warning_mapper import valid_warning_list
+
+_LOGGER = logging.getLogger(__name__)
+
+MAX_RETRIES = 3
+RETRY_DELAY_BASE = 2
+MIN_UPDATE_INTERVAL = 5 * 60
+
+
+class NewApiCollector:
+    """Fetch BoM data for a selected canonical place."""
+
+    def __init__(
+        self,
+        client: NewApiClient,
+        place_id: str,
+        latitude: float,
+        longitude: float,
+        *,
+        station_id: str = "auto",
+        automatic_station_id: str = "auto",
+        forecast_location: dict[str, Any] | None = None,
+    ) -> None:
+        self.client = client
+        self.place_id = place_id
+        self.latitude = latitude
+        self.longitude = longitude
+        self.station_id = station_id
+        self.automatic_station_id = automatic_station_id
+        self.forecast_location = (
+            validate_forecast_location(forecast_location)
+            if forecast_location is not None
+            else None
+        )
+        self.place_details: dict[str, Any] | None = None
+        self.locations_data: dict[str, Any] | None = None
+        self.observations_data: dict[str, Any] = {
+            "metadata": {},
+            "data": {
+                "temp": None,
+                "temp_feels_like": None,
+                "max_temp": None,
+                "min_temp": None,
+                "rain_since_9am": None,
+                "humidity": None,
+                "station": {},
+                "wind": {},
+                "gust": {},
+            },
+        }
+        self.daily_forecasts_data: dict[str, Any] = {"metadata": {}, "data": []}
+        self.hourly_forecasts_data: dict[str, Any] = {"metadata": {}, "data": []}
+        self.warnings_data: dict[str, Any] = {"metadata": {}, "data": []}
+        self.last_update_success = False
+        self.warnings_update_success = False
+        self._cache: dict[str, dict[str, Any]] = {}
+        self._last_update = 0.0
+
+    async def _fetch(
+        self,
+        key: str,
+        request: Callable[[], Awaitable[dict[str, Any]]],
+        validator: Callable[[Any], bool] | None = None,
+        *,
+        invalid_message: str = "response is malformed or incomplete",
+    ) -> tuple[dict[str, Any] | None, bool, bool]:
+        for attempt in range(MAX_RETRIES):
+            try:
+                data = await request()
+            except (aiohttp.ClientError, TimeoutError, BoMApiError) as err:
+                if attempt < MAX_RETRIES - 1:
+                    delay = RETRY_DELAY_BASE**attempt
+                    _LOGGER.warning(
+                        "BoM %s request failed (%s/%s): %s; retrying in %s seconds",
+                        key,
+                        attempt + 1,
+                        MAX_RETRIES,
+                        err,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                _LOGGER.error("BoM %s request failed: %s", key, err)
+                cached = self._cache.get(key)
+                return (
+                    (copy.deepcopy(cached["data"]), False, False)
+                    if cached is not None
+                    else (None, False, False)
+                )
+
+            if validator is not None and not validator(data):
+                _LOGGER.error("BoM %s %s", key, invalid_message)
+                cached = self._cache.get(key)
+                return (
+                    (copy.deepcopy(cached["data"]), False, True)
+                    if cached is not None
+                    else (None, False, True)
+                )
+            self._cache[key] = {"data": copy.deepcopy(data), "timestamp": time.time()}
+            return data, True, False
+
+        return None, False, False
+
+    @staticmethod
+    def _area_codes(place: dict[str, Any]) -> tuple[list[str], str | None]:
+        hierarchy = place.get("location_hierarchy") or {}
+        area_codes: list[str] = []
+        for field in (
+            "region",
+            "public_district",
+            "coast",
+            "marine_coast",
+            "fire_district",
+            "metropolitan",
+            "locality_fcst",
+            "precis_fcst",
+        ):
+            areas = hierarchy.get(field)
+            if isinstance(areas, dict):
+                areas = [areas]
+            if not isinstance(areas, list):
+                continue
+            for area in areas:
+                code = area.get("aac") if isinstance(area, dict) else None
+                if isinstance(code, str):
+                    code = code.strip()
+                    if code and code not in area_codes:
+                        area_codes.append(code)
+
+        precis_area = hierarchy.get("precis_fcst")
+        precis_code = precis_area.get("aac") if isinstance(precis_area, dict) else None
+        if isinstance(precis_code, str):
+            precis_code = precis_code.strip() or None
+        else:
+            precis_code = None
+        return area_codes, precis_code
+
+    async def _request_observations(
+        self, primary: dict[str, Any], nearby: Any
+    ) -> dict[str, Any]:
+        station_id = str(primary["id"])
+        for attempt in range(MAX_RETRIES):
+            try:
+                observation = await self.client.latest_observations(station_id)
+            except BoMApiError as err:
+                if err.status != 404:
+                    raise
+                _LOGGER.warning(
+                    "BoM observations for station %s returned 404", station_id
+                )
+                break
+            else:
+                reason, age = observation_rejection(observation, now=time.time())
+                if reason is None:
+                    return {"observation": observation, "station": primary}
+                age_description = f"{age:.1f} seconds" if age is not None else "unknown"
+                if attempt < MAX_RETRIES - 1:
+                    delay = RETRY_DELAY_BASE**attempt
+                    _LOGGER.warning(
+                        "BoM observations for station %s rejected: %s "
+                        "(age: %s; attempt %s/%s); retrying in %s seconds",
+                        station_id,
+                        reason,
+                        age_description,
+                        attempt + 1,
+                        MAX_RETRIES,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                _LOGGER.warning(
+                    "BoM observations for station %s rejected: %s "
+                    "(age: %s; after %s attempts)",
+                    station_id,
+                    reason,
+                    age_description,
+                    MAX_RETRIES,
+                )
+
+        candidates: dict[str, dict[str, Any]] = {}
+        invalid_candidates = 0
+        primary_candidates = 0
+        if isinstance(nearby, list):
+            primary_id = normalize_station_id(station_id)
+            for candidate in nearby:
+                if not isinstance(candidate, dict):
+                    invalid_candidates += 1
+                    continue
+                candidate_id = normalize_station_id(candidate.get("id"))
+                if candidate_id is None:
+                    invalid_candidates += 1
+                elif candidate_id == primary_id:
+                    primary_candidates += 1
+                else:
+                    candidates.setdefault(candidate_id, candidate)
+        if not candidates:
+            if nearby is None:
+                candidate_details = "candidate list missing"
+            elif not isinstance(nearby, list):
+                candidate_details = "candidate list is not a list"
+            else:
+                candidate_details = (
+                    f"{len(nearby)} entries, {invalid_candidates} invalid, "
+                    f"{primary_candidates} matching the primary station"
+                )
+            _LOGGER.error(
+                "BoM place %s has no alternative stations (%s)",
+                self.place_id,
+                candidate_details,
+            )
+            return {}
+
+        batch = await self.client.latest_observations_list(
+            [str(candidate["id"]).strip() for candidate in candidates.values()]
+        )
+        rows = batch.get("obs_list") if isinstance(batch, dict) else None
+        if not isinstance(rows, list):
+            _LOGGER.error("BoM nearby observations response is malformed")
+            return {}
+
+        observations = {}
+        for row in rows:
+            if not eligible_observations(row, now=time.time()):
+                continue
+            station = row.get("stn") or {}
+            identity = station.get("identity") or {}
+            candidate_id = normalize_station_id(identity.get("bom_stn_num"))
+            if candidate_id in candidates:
+                observations.setdefault(candidate_id, row)
+        for candidate_id, candidate in candidates.items():
+            if candidate_id in observations:
+                _LOGGER.info(
+                    "Using BoM station %s instead of station %s",
+                    candidate["id"],
+                    station_id,
+                )
+                return {"observation": observations[candidate_id], "station": candidate}
+
+        _LOGGER.error("No nearby station has usable current BoM observations")
+        return {}
+
+    async def _request_forecasts(
+        self, place: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, bool]:
+        location = self.forecast_location or place
+        grid = (location.get("gridcells") or {}).get("forecast") or {}
+        grid_x = grid.get("x")
+        grid_y = grid.get("y")
+        timezone = location.get("timezone")
+        if grid_x is None or grid_y is None or not timezone:
+            _LOGGER.error(
+                "BoM place %s has no forecast grid or timezone", self.place_id
+            )
+            return None, None, False
+
+        area_codes, precis_code = self._area_codes(place)
+        requests: dict[str, Callable[[], Awaitable[dict[str, Any]]]] = {
+            "daily_forecasts": lambda: self.client.daily_forecasts(
+                grid_x, grid_y, timezone
+            ),
+            "hourly_forecasts": lambda: self.client.hourly_forecasts(
+                grid_x, grid_y, timezone
+            ),
+            "three_hourly_forecasts": lambda: self.client.three_hourly_forecasts(
+                grid_x, grid_y, timezone
+            ),
+            "astronomical_forecasts": lambda: self.client.astronomical_forecasts(
+                self.longitude, self.latitude
+            ),
+        }
+        if area_codes:
+            requests["forecast_texts"] = lambda: self.client.forecast_texts(
+                area_codes, timezone
+            )
+        if precis_code and precis_code not in area_codes:
+            requests["precis_forecast_texts"] = lambda: self.client.forecast_texts(
+                precis_code, timezone
+            )
+
+        validators = {
+            "daily_forecasts": valid_daily,
+            "hourly_forecasts": valid_hourly,
+            "three_hourly_forecasts": valid_three_hourly,
+            "astronomical_forecasts": valid_optional_daily,
+            "forecast_texts": valid_optional_daily,
+            "precis_forecast_texts": valid_optional_daily,
+        }
+        results = await asyncio.gather(
+            *(
+                self._fetch(key, request, validators.get(key))
+                for key, request in requests.items()
+            )
+        )
+        results_by_key = dict(zip(requests, results, strict=True))
+        success = all(
+            results_by_key[key][1] for key in ("daily_forecasts", "hourly_forecasts")
+        )
+        if not success:
+            return None, None, False
+        payloads = {
+            key: data if ok else None
+            for key, (data, ok, _invalid) in results_by_key.items()
+        }
+        mapped = NewApiPayloadMapper.forecasts_to_legacy(
+            payloads.get("daily_forecasts"),
+            payloads.get("hourly_forecasts"),
+            payloads.get("three_hourly_forecasts"),
+            payloads.get("astronomical_forecasts"),
+            payloads.get("forecast_texts"),
+            payloads.get("precis_forecast_texts"),
+            forecast_timezone=timezone,
+        )
+        return (
+            mapped["daily_forecasts_data"] or {"metadata": {}, "data": []},
+            mapped["hourly_forecasts_data"] or {"metadata": {}, "data": []},
+            success,
+        )
+
+    @staticmethod
+    def _flatten_observations(data: dict[str, Any]) -> None:
+        wind = data.pop("wind", None)
+        gust = data.pop("gust", None)
+        data["wind_direction"] = (wind or {}).get("direction")
+        data["wind_speed_kilometre"] = (wind or {}).get("speed_kilometre")
+        data["wind_speed_knot"] = (wind or {}).get("speed_knot")
+        data["gust_speed_kilometre"] = (gust or {}).get("speed_kilometre")
+        data["gust_speed_knot"] = (gust or {}).get("speed_knot")
+
+    def _coordinator_data(self) -> dict[str, Any]:
+        data: dict[str, Any] = {}
+        observation = (self.observations_data or {}).get("data") or {}
+        data.update(observation)
+        first_day = (self.daily_forecasts_data or {}).get("data") or []
+        if first_day:
+            data.update(first_day[0])
+        data["warnings"] = len(self.warnings_data["data"])
+        return data
+
+    async def async_update(self) -> dict[str, Any]:
+        """Refresh all API data while retaining cached values after failures."""
+        now = time.monotonic()
+        if self._last_update and now - self._last_update < MIN_UPDATE_INTERVAL:
+            return self._coordinator_data()
+        self._last_update = now
+        self.last_update_success = True
+        if self.place_details is None:
+            details, success, _invalid = await self._fetch(
+                "place_details", lambda: self.client.place_details(self.place_id)
+            )
+            if not success or details is None:
+                self.last_update_success = False
+                return self._coordinator_data()
+            self.place_details = details
+            self.locations_data = NewApiPayloadMapper.place_to_location(details)
+            if self.forecast_location is not None:
+                self.locations_data["data"].update(
+                    timezone=self.forecast_location["timezone"],
+                    latitude=self.latitude,
+                    longitude=self.longitude,
+                )
+
+        place = self.place_details.get("place", {})
+        hierarchy = place.get("location_hierarchy") or {}
+        nearest = hierarchy.get("nearest") or {}
+        primary = nearest
+        nearby = hierarchy.get("nearby")
+        preferred_station = self.station_id
+        preferred_id = normalize_station_id(preferred_station)
+        if preferred_id is None:
+            preferred_station = self.automatic_station_id
+            preferred_id = normalize_station_id(preferred_station)
+        if preferred_id is not None:
+            candidates = observation_stations(place)
+            # A saved station may be absent from a later place response. Keep
+            # trying it, with the current nearest-first candidates as fallback.
+            primary = candidates.get(
+                preferred_id, {"id": str(preferred_station).strip()}
+            )
+            nearby = list(candidates.values())
+
+        station_id = primary.get("id")
+        if normalize_station_id(station_id) is None:
+            self.last_update_success = False
+            _LOGGER.error(
+                "BoM place %s has no nearby observation station", self.place_id
+            )
+            return self._coordinator_data()
+
+        observations_result, warnings_result, forecasts_result = await asyncio.gather(
+            self._fetch(
+                f"observations_{station_id}",
+                lambda: self._request_observations(primary, nearby),
+                lambda data: (
+                    isinstance(data, dict)
+                    and isinstance(data.get("observation"), dict)
+                    and isinstance(data.get("station"), dict)
+                ),
+                invalid_message="no usable observation was selected",
+            ),
+            self._fetch(
+                "warnings",
+                lambda: self.client.warnings(self.longitude, self.latitude),
+                valid_warning_list,
+            ),
+            self._request_forecasts(place),
+        )
+
+        selected_observation, observations_ok, _ = observations_result
+        warnings_payload, warnings_ok, warnings_invalid = warnings_result
+        self.warnings_update_success = warnings_ok
+        daily_forecasts, hourly_forecasts, forecasts_ok = forecasts_result
+        if daily_forecasts is not None:
+            self.daily_forecasts_data = daily_forecasts
+        if hourly_forecasts is not None:
+            self.hourly_forecasts_data = hourly_forecasts
+
+        if selected_observation is not None and observations_ok:
+            self.observations_data = NewApiPayloadMapper.observations_to_legacy(
+                self.place_details,
+                selected_observation["observation"],
+                selected_station=selected_observation["station"],
+            )
+            self._flatten_observations(self.observations_data["data"])
+        if warnings_payload is not None and warnings_ok:
+            self.warnings_data = NewApiPayloadMapper.warnings_to_legacy(
+                warnings_payload
+            )
+
+        self.last_update_success = (
+            observations_ok and (warnings_ok or warnings_invalid) and forecasts_ok
+        )
+        return self._coordinator_data()
