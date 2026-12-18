@@ -151,7 +151,8 @@ class WeatherWiringTests(unittest.TestCase):
 
     def test_legacy_and_v2_icon_descriptors_flow_through_weather_condition(self):
         cases = (
-            (("hazy", "haze", "dusty", "dust"), "fog", "mdi:weather-hazy"),
+            (("hazy", "haze", "dusty", "dust"), "cloudy", "mdi:weather-hazy"),
+            (("fog",), "fog", "mdi:weather-fog"),
             (("light_shower", "light_showers"), "rainy", "mdi:weather-light-showers"),
             (("shower", "showers"), "rainy", "mdi:weather-rainy"),
             (("storm", "storms"), "lightning-rainy", "mdi:weather-lightning-rainy"),
