@@ -56,6 +56,37 @@ v1 integration files over a migrated entry. To return to v1, restore a full
 Home Assistant backup made before the upgrade so both the integration files
 and configuration-entry storage are restored together.
 
+### Combined weather entity and hourly entity deprecation
+
+The main weather entity now provides both daily and hourly forecasts. New
+locations create only this entity. Existing daily entity IDs and unique IDs
+are preserved, and existing registered hourly entities continue to work during
+the transition, including entities with customised IDs. Individual forecast
+sensors are unchanged.
+
+Affected locations receive a notice in **Settings → System → Repairs** with
+the actual entity IDs. Update dashboards, custom cards, automations, scripts,
+templates and external integrations to reference the combined weather entity.
+For hourly forecasts, select the hourly forecast type on the card or use the
+`weather.get_forecasts` action with `type: hourly`. Enable the replacement
+entity if it was previously disabled. For example (substitute your own entity ID):
+
+```yaml
+action: weather.get_forecasts
+target:
+  entity_id: weather.brisbane
+data:
+  type: hourly
+response_variable: bom_forecast
+```
+
+The legacy hourly weather entity is deprecated, not removed in this release.
+Removal will be considered no earlier than six calendar months after the first
+stable release containing both the consolidated entity and the Repairs notice,
+and only after reviewing outstanding compatibility issues. See the release
+notes for the eventual removal schedule. No automatic rewriting of user
+configurations is performed.
+
 ## Troubleshooting
 
 Please set your logging for the custom_component to debug:
