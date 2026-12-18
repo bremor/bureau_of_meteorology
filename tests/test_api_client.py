@@ -1345,6 +1345,44 @@ def test_forecast_mapper_leaves_day_night_unknown_when_data_is_unusable(
     assert log_message in caplog.text
 
 
+def test_forecast_mapper_does_not_warn_for_pre_window_local_date_after_midnight(caplog):
+    hourly = {
+        "meta": {"local_timezone": "Australia/Sydney"},
+        "fcst": [
+            {
+                "1hourly": [
+                    {"time_utc": "2026-12-12T12:00:00Z"},  # 23:00+11:00 on 2026-12-12
+                    {"time_utc": "2026-12-12T13:00:00Z"},  # 00:00+11:00 on 2026-12-13
+                ]
+            }
+        ],
+    }
+    astronomy = {
+        "meta": {"local_timezone": "Australia/Sydney"},
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-12-12T13:00:00Z",  # 2026-12-13 local
+                    "astro": {
+                        "sunrise_utc": "2026-12-12T18:37:00Z",
+                        "sunset_utc": "2026-12-13T09:02:00Z",
+                    },
+                }
+            ]
+        },
+    }
+
+    with caplog.at_level("WARNING"):
+        result = NewApiPayloadMapper.forecasts_to_legacy(
+            None, hourly, None, astronomy, None
+        )
+
+    rows = result["hourly_forecasts_data"]["data"]
+    assert rows[0]["is_night"] is None
+    assert rows[1]["is_night"] is True
+    assert "No astronomical forecast" not in caplog.text
+
+
 def test_forecast_mapper_uses_astronomy_timezone_when_hourly_timezone_is_absent():
     hourly = {"fcst": [{"1hourly": [{"time_utc": "2026-07-22T00:00:00Z"}]}]}
     astronomy = {
