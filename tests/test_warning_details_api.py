@@ -17,6 +17,7 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     API_BASE,
     DEFAULT_HEADERS,
     BoMApiError,
+    NewApiClient,
 )
 from custom_components.bureau_of_meteorology.PyBoM.warning_details_api import (
     WarningDetailsApiError,
@@ -94,6 +95,7 @@ async def test_warning_details_returns_raw_json_with_bounded_request(product_id)
                 "headers": {**DEFAULT_HEADERS, "Accept-Encoding": "identity"},
                 "timeout": aiohttp.ClientTimeout(total=15),
                 "allow_redirects": False,
+                "auto_decompress": False,
                 "raise_for_status": False,
             },
         )
@@ -291,4 +293,18 @@ async def test_cancellation_propagates_and_releases_response():
     with pytest.raises(asyncio.CancelledError):
         await fetch_warning_details(session, "IDQ00000")
     assert len(session.calls) == 1
+    assert response.exited
+
+
+@pytest.mark.asyncio
+async def test_client_delegates_to_details_transport_with_existing_session():
+    response = Response([b'{"warning": {}}'])
+    session = Session(response)
+    client = NewApiClient(session)
+
+    assert await client.warning_details("IDQ00000") == {"warning": {}}
+    assert len(session.calls) == 1
+    url, options = session.calls[0]
+    assert url == f"{API_BASE}/warnings/warning/IDQ00000"
+    assert options["auto_decompress"] is False
     assert response.exited

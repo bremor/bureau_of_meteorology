@@ -33,6 +33,7 @@ from .const import (
     CONF_OBSERVATIONS_MONITORED,
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
+    CONF_WARNING_ENRICHMENT,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -146,6 +147,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if latitude is None or longitude is None:
         raise ConfigEntryNotReady("The selected BoM place has no coordinates")
 
+    create_warnings = entry.options.get(
+        CONF_WARNINGS_CREATE, entry.data.get(CONF_WARNINGS_CREATE)
+    )
+    warning_enrichment = entry.options.get(
+        CONF_WARNING_ENRICHMENT, entry.data.get(CONF_WARNING_ENRICHMENT, False)
+    )
     client = NewApiClient(async_get_clientsession(hass))
     try:
         collector = NewApiCollector(
@@ -156,6 +163,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             station_id=place_config.get(CONF_OBSERVATION_STATION, "auto"),
             automatic_station_id=place_config.get(CONF_AUTOMATIC_STATION, "auto"),
             forecast_location=place_config.get(CONF_FORECAST_LOCATION),
+            warning_enrichment_enabled=(
+                create_warnings is True and warning_enrichment is True
+            ),
         )
     except ValueError as err:
         raise ConfigEntryNotReady(
