@@ -590,7 +590,7 @@ def test_warning_mapper_preserves_warnings_and_handles_empty_list():
     warnings = [{"id": "warning-1"}]
 
     assert NewApiPayloadMapper.warnings_to_legacy({"warnings": warnings})["data"] == [
-        {"id": "warning-1"}
+        {"id": "warning-1", "mdi_icon": "mdi:alert"}
     ]
     assert NewApiPayloadMapper.warnings_to_legacy({"warnings": []})["data"] == []
 
@@ -675,6 +675,7 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
                 **{key: value for key, value in storm.items() if value is not None},
                 "type": "severe_thunderstorm_warning",
                 "short_title": "Severe Thunderstorm Warning",
+                "mdi_icon": "mdi:weather-lightning",
                 "issue_time": storm["issue_datetime_utc"],
                 "phase": "cancelled",
             },
@@ -682,9 +683,10 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
                 **{key: value for key, value in flood.items() if value is not None},
                 "type": "flood_warning",
                 "short_title": "Flood Warning",
+                "mdi_icon": "mdi:home-flood",
                 "phase": "update",
             },
-            unknown,
+            {**unknown, "mdi_icon": "mdi:alert"},
         ]
     assert result == {
         "metadata": {"response_timestamp": timestamp},

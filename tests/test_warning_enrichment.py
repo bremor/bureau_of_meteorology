@@ -652,3 +652,34 @@ async def test_extended_fields_do_not_survive_changed_revision_failure(
     result = await enrichment.enrich(updated, fresh=True)
     assert result == with_status(updated, "unavailable")
     assert result["data"][0]["warning_url"] == first["warning_url"]
+
+
+@pytest.mark.asyncio
+async def test_flood_observations_are_optional_enrichment(enrichment, fetcher):
+    payload = details()
+    payload["ref"]["type"] = "WFL"
+    payload["warning"]["info"] = [
+        {
+            "type": "WFL",
+            "area": [{"geocode": [{"type": "aac:river_obs_site", "name": "Gauge"}]}],
+            "river_site_obs": [{"height_m": "4.85"}],
+        }
+    ]
+    fetcher.side_effect = None
+    fetcher.return_value = payload
+    base = snapshot(warning(type="WFL"))
+    disabled = WarningEnrichment(fetcher)
+    assert await disabled.enrich(base, fresh=True) == base
+    assert "river_heights" not in base["data"][0]
+    assert base["data"][0]["mdi_icon"] == "mdi:home-flood"
+    fetcher.assert_not_awaited()
+
+    expected = {
+        **base["data"][0],
+        "river_heights": [{"location": "Gauge", "height": 4.85, "unit": "m"}],
+        "enrichment_status": "complete",
+    }
+    for _ in range(2):
+        result = await enrichment.enrich(base, fresh=True)
+        assert result["data"] == [expected]
+    fetcher.assert_awaited_once_with(PRODUCT)

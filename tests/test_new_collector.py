@@ -222,7 +222,9 @@ async def test_new_collector_loads_and_maps_all_active_data():
     assert collector.daily_forecasts_data["data"][0]["short_text"] == "Fine"
     assert collector.daily_forecasts_data["data"][0]["fire_danger"] == "High"
     assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
-    assert collector.warnings_data["data"] == [{"id": "warning-1"}]
+    assert collector.warnings_data["data"] == [
+        {"id": "warning-1", "mdi_icon": "mdi:alert"}
+    ]
     assert state["temp"] == 23.6
     assert state["temp_feels_like"] == 25.3
     assert collector.observations_data["data"]["max_temp"]["value"] == 30.1
@@ -1340,8 +1342,9 @@ async def test_warning_duplicate_ids_throttle_invalid_list_and_clear(monkeypatch
             **warnings[0],
             "type": "severe_thunderstorm_warning",
             "short_title": "Severe Thunderstorm Warning",
+            "mdi_icon": "mdi:weather-lightning",
         },
-        {**warnings[1], "phase": "cancelled"},
+        {**warnings[1], "phase": "cancelled", "mdi_icon": "mdi:alert"},
     ]
     client.warnings.assert_awaited_once_with(130.84, -12.46)
     previous = copy.deepcopy(collector.warnings_data)
@@ -1402,42 +1405,49 @@ async def test_observed_warning_types_preserve_list_membership():
             **warnings[0],
             "type": "flood_warning",
             "short_title": "Flood Warning",
+            "mdi_icon": "mdi:home-flood",
             "phase": "update",
         },
         {
             **warnings[1],
             "type": "heatwave_warning",
             "short_title": "Heatwave Warning",
+            "mdi_icon": "mdi:thermometer-high",
             "phase": "cancelled",
         },
         {
             **warnings[2],
             "type": "marine_wind_warning",
             "short_title": "Marine Wind Warning",
+            "mdi_icon": "mdi:weather-windy",
             "phase": "cancelled",
         },
         {
             "id": "synthetic-4",
             "type": "ocean_wind_warning",
             "short_title": "Ocean Wind Warning",
+            "mdi_icon": "mdi:weather-windy",
         },
         {
             **warnings[4],
             "type": "fire_weather_warning",
             "short_title": "Fire Weather Warning",
+            "mdi_icon": "mdi:fire-alert",
         },
         {
             **warnings[5],
             "type": "sheep_graziers_warning",
             "short_title": "Sheep Graziers Warning",
+            "mdi_icon": "mdi:sheep",
             "phase": "cancelled",
         },
         {
             **warnings[6],
             "type": "severe_thunderstorm_warning",
             "short_title": "Severe Thunderstorm Warning",
+            "mdi_icon": "mdi:weather-lightning",
         },
-        warnings[7],
+        {**warnings[7], "mdi_icon": "mdi:alert"},
     ]
     client.warnings.assert_awaited_once_with(130.84, -12.46)
 
@@ -1582,6 +1592,7 @@ async def test_enabled_enrichment_refresh_cache_failure_and_recovery(monkeypatch
         **warning,
         "type": "flood_warning",
         "short_title": "Flood Warning",
+        "mdi_icon": "mdi:home-flood",
         "issue_time": warning["issue_datetime_utc"],
         "summary": "Synthetic flood information",
         "enrichment_status": "complete",
@@ -1777,7 +1788,10 @@ async def test_warning_enrichment_cancellation_propagates_from_collector():
 
 
 @pytest.mark.asyncio
-async def test_collector_publishes_extended_warning_fields_from_one_details_call():
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_collector_publishes_extended_warning_fields_from_one_details_call(
+    enabled,
+):
     client = FakeApiClient()
     warning = _enrichment_warning()
     details = _enrichment_details(warning)
@@ -1802,12 +1816,29 @@ async def test_collector_publishes_extended_warning_fields_from_one_details_call
     client.warnings = AsyncMock(return_value={"warnings": [warning]})
     client.warning_details = AsyncMock(return_value=details)
     collector = NewApiCollector(
-        client, "p1", -12.46, 130.84, warning_enrichment_enabled=True
+        client, "p1", -12.46, 130.84, warning_enrichment_enabled=enabled
     )
 
     assert (await collector.async_update())["warnings"] == 1
     result = collector.warnings_data["data"][0]
     assert result["short_title"] == "Flood Warning"
+    assert result["mdi_icon"] == "mdi:home-flood"
+    assert collector.warnings_update_success is True
+    assert collector.last_update_success is True
+    if not enabled:
+        for field in (
+            "summary",
+            "details",
+            "safety_advice",
+            "next_issue",
+            "validity_period",
+            "reference_links",
+            "river_heights",
+            "enrichment_status",
+        ):
+            assert field not in result
+        client.warning_details.assert_not_awaited()
+        return
     assert result["details"] == "Example River\nModerate flooding"
     assert result["safety_advice"] == (
         "• Do not enter floodwater.\nVisit https://example.invalid/flood."
@@ -1819,6 +1850,4 @@ async def test_collector_publishes_extended_warning_fields_from_one_details_call
         {"location": "Gauge", "height": 4.85, "unit": "m"}
     ]
     assert result["enrichment_status"] == "complete"
-    assert collector.warnings_update_success is True
-    assert collector.last_update_success is True
     client.warning_details.assert_awaited_once_with(warning["id"])

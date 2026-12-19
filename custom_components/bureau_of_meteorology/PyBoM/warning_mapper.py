@@ -17,6 +17,16 @@ _SHORT_TITLES = {
     "fire_weather_warning": "Fire Weather Warning",
     "sheep_graziers_warning": "Sheep Graziers Warning",
 }
+_WARNING_ICONS = {
+    "severe_thunderstorm_warning": "mdi:weather-lightning",
+    "severe_weather_warning": "mdi:weather-cloudy-alert",
+    "flood_warning": "mdi:home-flood",
+    "heatwave_warning": "mdi:thermometer-high",
+    "marine_wind_warning": "mdi:weather-windy",
+    "ocean_wind_warning": "mdi:weather-windy",
+    "fire_weather_warning": "mdi:fire-alert",
+    "sheep_graziers_warning": "mdi:sheep",
+}
 # Only routes verified in the warning type mapping evidence. No probes.
 _PUBLIC_WARNING_SLUGS = {
     "severe_thunderstorm_warning": "severe-thunderstorm-warning",
@@ -85,11 +95,13 @@ def map_warning_list(
     warnings = []
     for item in warnings_payload["warnings"]:
         warning = dict(item)
+        warning["mdi_icon"] = "mdi:alert"
         _normalise_display_fields(warning)
         warning_type = warning.get("type")
         if isinstance(warning_type, str):
             mapped_type = warning_types.get(warning_type, warning_type)
             warning["type"] = mapped_type
+            warning["mdi_icon"] = _WARNING_ICONS.get(mapped_type, "mdi:alert")
             if title := _SHORT_TITLES.get(mapped_type):
                 warning.setdefault("short_title", title)
             slug = _PUBLIC_WARNING_SLUGS.get(mapped_type)
