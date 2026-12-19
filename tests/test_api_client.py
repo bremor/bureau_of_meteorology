@@ -590,7 +590,7 @@ def test_warning_mapper_preserves_warnings_and_handles_empty_list():
     warnings = [{"id": "warning-1"}]
 
     assert NewApiPayloadMapper.warnings_to_legacy({"warnings": warnings})["data"] == [
-        {"id": "warning-1"}
+        {"id": "warning-1", "icon": "mdi:alert"}
     ]
     assert NewApiPayloadMapper.warnings_to_legacy({"warnings": []})["data"] == []
 
@@ -603,8 +603,8 @@ def test_warning_mapper_preserves_warnings_and_handles_empty_list():
         ("WSW", "Cancellation", [], "severe_weather_warning", "cancelled"),
         ("SWW", "Update", ["CAN"], "severe_weather_warning", "cancelled"),
         ("WFL", "Update", ["BLWMIN"], "flood_warning", "update"),
-        ("WHW", "Alert", ["CAN", "SEV"], "heatwave_warning", "cancelled"),
-        ("WMS", "Update", ["STR", "CAN", "GALE"], "marine_wind_warning", "cancelled"),
+        ("WHW", "Alert", ["CAN", "SEV"], "heatwave_warning", "alert"),
+        ("WMS", "Update", ["STR", "CAN", "GALE"], "marine_wind_warning", "update"),
         ("WOW", "Alert", ["SECURITE"], "ocean_wind_warning", "alert"),
         ("WFW", "Alert", ["EXT"], "fire_weather_warning", "alert"),
         ("WSG", "Cancel", ["CAN"], "sheep_graziers_warning", "cancelled"),
@@ -674,15 +674,19 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
             {
                 **{key: value for key, value in storm.items() if value is not None},
                 "type": "severe_thunderstorm_warning",
+                "short_title": "Severe Thunderstorm Warning",
+                "icon": "mdi:weather-lightning",
                 "issue_time": storm["issue_datetime_utc"],
-                "phase": "cancelled",
+                "phase": "update",
             },
             {
                 **{key: value for key, value in flood.items() if value is not None},
                 "type": "flood_warning",
+                "short_title": "Flood Warning",
+                "icon": "mdi:home-flood",
                 "phase": "update",
             },
-            unknown,
+            {**unknown, "icon": "mdi:alert"},
         ]
     assert result == {
         "metadata": {"response_timestamp": timestamp},

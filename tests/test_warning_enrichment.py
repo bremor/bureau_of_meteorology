@@ -526,7 +526,8 @@ async def test_real_transport_mapper_parser_enrichment_wiring(clock):
     base = snapshot(warning())
     result = await enrichment.enrich(base, fresh=True)
     assert result["data"][0]["summary"] == "Example & text."
-    assert result["data"][0]["phase"] == base["data"][0]["phase"]
+    assert "phase" not in base["data"][0]
+    assert "phase" not in result["data"][0]
     assert len(session.calls) == 1
     assert session.calls[0][0].endswith(f"/warnings/warning/{PRODUCT}")
     assert session.calls[0][1]["allow_redirects"] is False
@@ -586,4 +587,100 @@ async def test_summary_only_warning_enrichment_is_complete(enrichment, fetcher):
     assert "summary" not in base["data"][0]
     assert "area_summary" not in base["data"][0]
     assert "weather_situation" not in expected
+    fetcher.assert_awaited_once_with(PRODUCT)
+
+
+@pytest.mark.asyncio
+async def test_extended_structured_fields_are_cached_and_copied(enrichment, fetcher):
+    payload = details()
+    payload["ref"]["type"] = "WFL"
+    payload["warning"]["instruction"] = "Read https://example.invalid/flood."
+    payload["warning"]["info"].append(
+        {
+            "type": "WFL",
+            "area": [{"geocode": [{"type": "aac:river_obs_site", "name": "Gauge"}]}],
+            "river_site_obs": [
+                {"height_m": "4.85", "height_change_tendency": "rising"}
+            ],
+        }
+    )
+    fetcher.side_effect = None
+    fetcher.return_value = payload
+    base = snapshot(warning(type="WFL"))
+    first = (await enrichment.enrich(base, fresh=True))["data"][0]
+    assert first["river_heights"] == [
+        {"location": "Gauge", "height": 4.85, "unit": "m", "tendency": "rising"}
+    ]
+    assert first["reference_links"] == ["https://example.invalid/flood"]
+    assert first["enrichment_status"] == "complete"
+    first["river_heights"][0]["height"] = 0
+    first["reference_links"].append("changed")
+    second = (await enrichment.enrich(base, fresh=True))["data"][0]
+    assert second["river_heights"][0]["height"] == 4.85
+    assert second["reference_links"] == ["https://example.invalid/flood"]
+    fetcher.assert_awaited_once_with(PRODUCT)
+
+
+@pytest.mark.asyncio
+async def test_structured_content_counts_toward_cache_budget(
+    enrichment, fetcher, monkeypatch
+):
+    payload = details(text="")
+    payload["warning"]["info"] = []
+    payload["warning"]["advice"] = '<a href="https://example.invalid/a-long-link"></a>'
+    fetcher.side_effect = None
+    fetcher.return_value = payload
+    monkeypatch.setattr(warning_enrichment, "MAX_TEXT_CHARS", 20)
+    base = snapshot(warning())
+    assert await enrichment.enrich(base, fresh=True) == with_status(base, "unavailable")
+    fetcher.assert_awaited_once_with(PRODUCT)
+
+
+@pytest.mark.asyncio
+async def test_extended_fields_do_not_survive_changed_revision_failure(
+    enrichment, fetcher
+):
+    payload = details()
+    payload["warning"]["instruction"] = "See https://example.invalid/advice."
+    payload["warning"]["next_issue"] = "Tomorrow"
+    fetcher.side_effect = None
+    fetcher.return_value = payload
+    first = (await enrichment.enrich(snapshot(warning()), fresh=True))["data"][0]
+    assert first["reference_links"] == ["https://example.invalid/advice"]
+    assert first["next_issue"] == "Tomorrow"
+    fetcher.side_effect = TimeoutError
+    updated = snapshot(warning(issue=UPDATED))
+    result = await enrichment.enrich(updated, fresh=True)
+    assert result == with_status(updated, "unavailable")
+    assert result["data"][0]["warning_url"] == first["warning_url"]
+
+
+@pytest.mark.asyncio
+async def test_flood_observations_are_optional_enrichment(enrichment, fetcher):
+    payload = details()
+    payload["ref"]["type"] = "WFL"
+    payload["warning"]["info"] = [
+        {
+            "type": "WFL",
+            "area": [{"geocode": [{"type": "aac:river_obs_site", "name": "Gauge"}]}],
+            "river_site_obs": [{"height_m": "4.85"}],
+        }
+    ]
+    fetcher.side_effect = None
+    fetcher.return_value = payload
+    base = snapshot(warning(type="WFL"))
+    disabled = WarningEnrichment(fetcher)
+    assert await disabled.enrich(base, fresh=True) == base
+    assert "river_heights" not in base["data"][0]
+    assert base["data"][0]["icon"] == "mdi:home-flood"
+    fetcher.assert_not_awaited()
+
+    expected = {
+        **base["data"][0],
+        "river_heights": [{"location": "Gauge", "height": 4.85, "unit": "m"}],
+        "enrichment_status": "complete",
+    }
+    for _ in range(2):
+        result = await enrichment.enrich(base, fresh=True)
+        assert result["data"] == [expected]
     fetcher.assert_awaited_once_with(PRODUCT)
