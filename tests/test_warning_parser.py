@@ -142,7 +142,6 @@ def test_other_types_are_not_filtered(warning_type):
         ("First\n&nbsp;\nSecond", "First\nSecond"),
         ("<p>First</p><p> </p><br><br><p>Second</p>", "First\nSecond"),
         ("<p>First\n\n\nSecond</p>", "First\nSecond"),
-        ("<p>A <a href='https://example.invalid'>link</a>.</p>", "A link."),
         ("<p>A<!-- hidden --> B</p>", "A B"),
         ("<?hidden secret?><p>Visible</p>", "Visible"),
         ("<p>A</p><script>alert(1)</script><style>x{}</style><p>B</p>", "A\nB"),
@@ -153,10 +152,15 @@ def test_other_types_are_not_filtered(warning_type):
     ],
 )
 def test_normalisation(source, expected):
-    result = {"summary": expected}
-    if "https://example.invalid" in source:
-        result["reference_links"] = ["https://example.invalid"]
-    assert parse_warning_details(details({"summary": source})) == result
+    assert parse_warning_details(details({"summary": source})) == {"summary": expected}
+
+
+def test_normalisation_preserves_reference_link():
+    source = "<p>A <a href='https://example.invalid'>link</a>.</p>"
+    assert parse_warning_details(details({"summary": source})) == {
+        "summary": "A link.",
+        "reference_links": ["https://example.invalid"],
+    }
 
 
 @pytest.mark.parametrize(

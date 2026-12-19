@@ -133,8 +133,14 @@ def test_valid_warning_list_existing_rules(payload, expected):
             },
         ),
         ({"type": "UNKNOWN"}, {"type": "UNKNOWN"}),
-        ({"type": "flood_watch"}, {"type": "flood_watch"}),
-        ({"type": "hazardous_surf_warning"}, {"type": "hazardous_surf_warning"}),
+        (
+            {"type": "flood_watch"},
+            {"short_title": "Flood Watch", "mdi_icon": "mdi:water-alert"},
+        ),
+        (
+            {"type": "hazardous_surf_warning"},
+            {"short_title": "Hazardous Surf Warning", "mdi_icon": "mdi:waves"},
+        ),
         ({"type": "wfl"}, {"type": "wfl"}),
         ({"type": ""}, {"type": ""}),
         ({"type": 123}, {"type": 123}),
@@ -142,7 +148,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
         ({"issue_type": "Final"}, {"phase": "final"}),
         ({"issue_type": "Cancellation"}, {"phase": "cancelled"}),
         ({"issue_type": "Update", "severity_code": "CAN"}, {"phase": "cancelled"}),
-        ({"severity_code": ["STD", "CAN"]}, {"phase": "cancelled"}),
+        ({"severity_code": ["STD", "CAN"]}, {}),
         ({"issue_type": "Update", "severity_code": None}, {"phase": "update"}),
         ({"phase": "source", "severity_code": 1}, {"phase": "source"}),
         ({"issue_datetime_utc": None}, {"issue_time": None}),
@@ -522,3 +528,132 @@ def test_warning_icon_for_canonical_and_unrecognised_types(warning_type, icon):
     result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
     assert result["data"][0]["mdi_icon"] == icon
     assert source["mdi_icon"] == "source"
+
+
+@pytest.mark.parametrize(
+    ("code", "mapped_type", "title", "icon"),
+    [
+        (
+            "WBU",
+            "bushwalkers_weather_alert",
+            "Bushwalkers Weather Alert",
+            "mdi:hiking",
+        ),
+        (
+            "WCH",
+            "coastal_hazard_warning",
+            "Coastal Hazard Warning",
+            "mdi:waves",
+        ),
+        (
+            "WFW",
+            "fire_weather_warning",
+            "Fire Weather Warning",
+            "mdi:fire-alert",
+        ),
+        (
+            "WFL",
+            "flood_warning",
+            "Flood Warning",
+            "mdi:home-flood",
+        ),
+        (
+            "WFT",
+            "flood_watch",
+            "Flood Watch",
+            "mdi:water-alert",
+        ),
+        (
+            "WFR",
+            "frost_warning",
+            "Frost Warning",
+            "mdi:snowflake-alert",
+        ),
+        (
+            "WHS",
+            "hazardous_surf_warning",
+            "Hazardous Surf Warning",
+            "mdi:waves",
+        ),
+        (
+            "WHW",
+            "heatwave_warning",
+            "Heatwave Warning",
+            "mdi:thermometer-high",
+        ),
+        (
+            "WMS",
+            "marine_wind_warning",
+            "Marine Wind Warning",
+            "mdi:weather-windy",
+        ),
+        (
+            "WOW",
+            "ocean_wind_warning",
+            "Ocean Wind Warning",
+            "mdi:weather-windy",
+        ),
+        (
+            "WRW",
+            "road_weather_alert",
+            "Road Weather Alert",
+            "mdi:road-variant",
+        ),
+        (
+            "WST",
+            "severe_thunderstorm_warning",
+            "Severe Thunderstorm Warning",
+            "mdi:weather-lightning",
+        ),
+        (
+            "WSW",
+            "severe_weather_warning",
+            "Severe Weather Warning",
+            "mdi:weather-cloudy-alert",
+        ),
+        (
+            "WSG",
+            "sheep_graziers_warning",
+            "Sheep Graziers Warning",
+            "mdi:sheep",
+        ),
+        (
+            "WTC",
+            "tropical_cyclone_warning",
+            "Tropical Cyclone Watch/Warning",
+            "mdi:weather-hurricane",
+        ),
+        (
+            "WTW",
+            "tsunami_warning",
+            "Tsunami Warning",
+            "mdi:tsunami",
+        ),
+    ],
+)
+def test_extended_warning_taxonomy(code, mapped_type, title, icon):
+    source = {"id": "synthetic", "type": code, "severity_code": ["FUTURE", "CAN"]}
+    result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
+    expected = {**source, "type": mapped_type, "short_title": title, "mdi_icon": icon}
+    assert result["data"] == [expected]
+    source["type"] = mapped_type
+    assert map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")[
+        "data"
+    ] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("issue_type", "severity", "phase"),
+    [
+        ("Alert", ["CAN", "SEV"], "alert"),
+        ("Update", ["STR", "CAN", "GALE"], "update"),
+        ("Cancel", ["CAN", "SEV"], "cancelled"),
+        ("Update", ["CAN"], "cancelled"),
+        ("Update", ["BLWMIN"], "update"),
+        ("Final", ["MIN"], "final"),
+    ],
+)
+def test_warning_phase_with_multiple_severities(issue_type, severity, phase):
+    source = {"id": "synthetic", "issue_type": issue_type, "severity_code": severity}
+    result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
+    assert result["data"] == [{**source, "phase": phase, "mdi_icon": "mdi:alert"}]

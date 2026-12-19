@@ -7,26 +7,92 @@ from typing import Any
 
 from .warning_parser import normalise_warning_text
 
-_SHORT_TITLES = {
-    "severe_thunderstorm_warning": "Severe Thunderstorm Warning",
-    "severe_weather_warning": "Severe Weather Warning",
-    "flood_warning": "Flood Warning",
-    "heatwave_warning": "Heatwave Warning",
-    "marine_wind_warning": "Marine Wind Warning",
-    "ocean_wind_warning": "Ocean Wind Warning",
-    "fire_weather_warning": "Fire Weather Warning",
-    "sheep_graziers_warning": "Sheep Graziers Warning",
+# Documented product families; unknown codes remain valid.
+_WARNING_TYPES = {
+    "WBU": (
+        "bushwalkers_weather_alert",
+        "Bushwalkers Weather Alert",
+        "mdi:hiking",
+    ),
+    "WCH": (
+        "coastal_hazard_warning",
+        "Coastal Hazard Warning",
+        "mdi:waves",
+    ),
+    "WFW": (
+        "fire_weather_warning",
+        "Fire Weather Warning",
+        "mdi:fire-alert",
+    ),
+    "WFL": (
+        "flood_warning",
+        "Flood Warning",
+        "mdi:home-flood",
+    ),
+    "WFT": (
+        "flood_watch",
+        "Flood Watch",
+        "mdi:water-alert",
+    ),
+    "WFR": (
+        "frost_warning",
+        "Frost Warning",
+        "mdi:snowflake-alert",
+    ),
+    "WHS": (
+        "hazardous_surf_warning",
+        "Hazardous Surf Warning",
+        "mdi:waves",
+    ),
+    "WHW": (
+        "heatwave_warning",
+        "Heatwave Warning",
+        "mdi:thermometer-high",
+    ),
+    "WMS": (
+        "marine_wind_warning",
+        "Marine Wind Warning",
+        "mdi:weather-windy",
+    ),
+    "WOW": (
+        "ocean_wind_warning",
+        "Ocean Wind Warning",
+        "mdi:weather-windy",
+    ),
+    "WRW": (
+        "road_weather_alert",
+        "Road Weather Alert",
+        "mdi:road-variant",
+    ),
+    "WST": (
+        "severe_thunderstorm_warning",
+        "Severe Thunderstorm Warning",
+        "mdi:weather-lightning",
+    ),
+    "WSW": (
+        "severe_weather_warning",
+        "Severe Weather Warning",
+        "mdi:weather-cloudy-alert",
+    ),
+    "WSG": (
+        "sheep_graziers_warning",
+        "Sheep Graziers Warning",
+        "mdi:sheep",
+    ),
+    "WTC": (
+        "tropical_cyclone_warning",
+        "Tropical Cyclone Watch/Warning",
+        "mdi:weather-hurricane",
+    ),
+    "WTW": (
+        "tsunami_warning",
+        "Tsunami Warning",
+        "mdi:tsunami",
+    ),
 }
-_WARNING_ICONS = {
-    "severe_thunderstorm_warning": "mdi:weather-lightning",
-    "severe_weather_warning": "mdi:weather-cloudy-alert",
-    "flood_warning": "mdi:home-flood",
-    "heatwave_warning": "mdi:thermometer-high",
-    "marine_wind_warning": "mdi:weather-windy",
-    "ocean_wind_warning": "mdi:weather-windy",
-    "fire_weather_warning": "mdi:fire-alert",
-    "sheep_graziers_warning": "mdi:sheep",
-}
+_WARNING_ALIASES = {"STW": "WST", "SWW": "WSW"}
+_WARNING_BY_TYPE = {definition[0]: definition for definition in _WARNING_TYPES.values()}
+
 # Only routes verified in the warning type mapping evidence. No probes.
 _PUBLIC_WARNING_SLUGS = {
     "severe_thunderstorm_warning": "severe-thunderstorm-warning",
@@ -80,18 +146,6 @@ def map_warning_list(
     warnings_payload: dict[str, Any], *, timestamp: Callable[[], str]
 ) -> dict[str, Any]:
     """Clean display text and omit nulls while preserving type and phase rules."""
-    warning_types = {
-        "WST": "severe_thunderstorm_warning",
-        "STW": "severe_thunderstorm_warning",
-        "WSW": "severe_weather_warning",
-        "SWW": "severe_weather_warning",
-        "WFL": "flood_warning",
-        "WHW": "heatwave_warning",
-        "WMS": "marine_wind_warning",
-        "WOW": "ocean_wind_warning",
-        "WFW": "fire_weather_warning",
-        "WSG": "sheep_graziers_warning",
-    }
     warnings = []
     for item in warnings_payload["warnings"]:
         warning = dict(item)
@@ -99,10 +153,13 @@ def map_warning_list(
         _normalise_display_fields(warning)
         warning_type = warning.get("type")
         if isinstance(warning_type, str):
-            mapped_type = warning_types.get(warning_type, warning_type)
-            warning["type"] = mapped_type
-            warning["mdi_icon"] = _WARNING_ICONS.get(mapped_type, "mdi:alert")
-            if title := _SHORT_TITLES.get(mapped_type):
+            code = _WARNING_ALIASES.get(warning_type, warning_type)
+            definition = _WARNING_TYPES.get(code) or _WARNING_BY_TYPE.get(code)
+            mapped_type = warning_type
+            if definition is not None:
+                mapped_type, title, icon = definition
+                warning["type"] = mapped_type
+                warning["mdi_icon"] = icon
                 warning.setdefault("short_title", title)
             slug = _PUBLIC_WARNING_SLUGS.get(mapped_type)
             product_id = warning.get("id")
@@ -122,9 +179,15 @@ def map_warning_list(
         severity = warning.get("severity_code")
         if not isinstance(severity, (str, list)):
             severity = []
-        if isinstance(issue_type, str) or "CAN" in severity:
+        # Mixed severities describe different affected areas, not a cancellation.
+        cancelled = severity == "CAN" or (
+            isinstance(severity, list)
+            and bool(severity)
+            and all(code == "CAN" for code in severity)
+        )
+        if isinstance(issue_type, str) or cancelled:
             phase = issue_type.casefold() if isinstance(issue_type, str) else ""
-            if phase.startswith("cancel") or "CAN" in severity:
+            if phase.startswith("cancel") or cancelled:
                 phase = "cancelled"
             warning["phase"] = phase
         warnings.append(

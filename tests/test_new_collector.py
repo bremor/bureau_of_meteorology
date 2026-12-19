@@ -1413,14 +1413,12 @@ async def test_observed_warning_types_preserve_list_membership():
             "type": "heatwave_warning",
             "short_title": "Heatwave Warning",
             "mdi_icon": "mdi:thermometer-high",
-            "phase": "cancelled",
         },
         {
             **warnings[2],
             "type": "marine_wind_warning",
             "short_title": "Marine Wind Warning",
             "mdi_icon": "mdi:weather-windy",
-            "phase": "cancelled",
         },
         {
             "id": "synthetic-4",

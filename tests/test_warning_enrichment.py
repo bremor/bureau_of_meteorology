@@ -526,7 +526,8 @@ async def test_real_transport_mapper_parser_enrichment_wiring(clock):
     base = snapshot(warning())
     result = await enrichment.enrich(base, fresh=True)
     assert result["data"][0]["summary"] == "Example & text."
-    assert result["data"][0]["phase"] == base["data"][0]["phase"]
+    assert "phase" not in base["data"][0]
+    assert "phase" not in result["data"][0]
     assert len(session.calls) == 1
     assert session.calls[0][0].endswith(f"/warnings/warning/{PRODUCT}")
     assert session.calls[0][1]["allow_redirects"] is False
