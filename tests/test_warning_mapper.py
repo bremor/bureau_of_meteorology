@@ -57,7 +57,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {
                 "type": "severe_thunderstorm_warning",
                 "short_title": "Severe Thunderstorm Warning",
-                "mdi_icon": "mdi:weather-lightning",
+                "icon": "mdi:weather-lightning",
             },
         ),
         (
@@ -65,7 +65,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {
                 "type": "severe_thunderstorm_warning",
                 "short_title": "Severe Thunderstorm Warning",
-                "mdi_icon": "mdi:weather-lightning",
+                "icon": "mdi:weather-lightning",
             },
         ),
         (
@@ -73,7 +73,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {
                 "type": "severe_weather_warning",
                 "short_title": "Severe Weather Warning",
-                "mdi_icon": "mdi:weather-cloudy-alert",
+                "icon": "mdi:weather-cloudy-alert",
             },
         ),
         (
@@ -81,7 +81,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {
                 "type": "severe_weather_warning",
                 "short_title": "Severe Weather Warning",
-                "mdi_icon": "mdi:weather-cloudy-alert",
+                "icon": "mdi:weather-cloudy-alert",
             },
         ),
         (
@@ -89,7 +89,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {
                 "type": "flood_warning",
                 "short_title": "Flood Warning",
-                "mdi_icon": "mdi:home-flood",
+                "icon": "mdi:home-flood",
             },
         ),
         (
@@ -97,7 +97,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {
                 "type": "marine_wind_warning",
                 "short_title": "Marine Wind Warning",
-                "mdi_icon": "mdi:weather-windy",
+                "icon": "mdi:weather-windy",
             },
         ),
         (
@@ -105,7 +105,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {
                 "type": "heatwave_warning",
                 "short_title": "Heatwave Warning",
-                "mdi_icon": "mdi:thermometer-high",
+                "icon": "mdi:thermometer-high",
             },
         ),
         (
@@ -113,7 +113,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {
                 "type": "ocean_wind_warning",
                 "short_title": "Ocean Wind Warning",
-                "mdi_icon": "mdi:weather-windy",
+                "icon": "mdi:weather-windy",
             },
         ),
         (
@@ -121,7 +121,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {
                 "type": "fire_weather_warning",
                 "short_title": "Fire Weather Warning",
-                "mdi_icon": "mdi:fire-alert",
+                "icon": "mdi:fire-alert",
             },
         ),
         (
@@ -129,17 +129,17 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {
                 "type": "sheep_graziers_warning",
                 "short_title": "Sheep Graziers Warning",
-                "mdi_icon": "mdi:sheep",
+                "icon": "mdi:sheep",
             },
         ),
         ({"type": "UNKNOWN"}, {"type": "UNKNOWN"}),
         (
             {"type": "flood_watch"},
-            {"short_title": "Flood Watch", "mdi_icon": "mdi:water-alert"},
+            {"short_title": "Flood Watch", "icon": "mdi:water-alert"},
         ),
         (
             {"type": "hazardous_surf_warning"},
-            {"short_title": "Hazardous Surf Warning", "mdi_icon": "mdi:waves"},
+            {"short_title": "Hazardous Surf Warning", "icon": "mdi:waves"},
         ),
         ({"type": "wfl"}, {"type": "wfl"}),
         ({"type": ""}, {"type": ""}),
@@ -162,7 +162,7 @@ def test_map_warning_list_existing_field_rules(fields, expected):
 
     result = map_warning_list(payload, timestamp=lambda: "fixed")
 
-    expected_warning = {"mdi_icon": "mdi:alert", **warning, **expected}
+    expected_warning = {"icon": "mdi:alert", **warning, **expected}
     assert result == {
         "metadata": {"response_timestamp": "fixed"},
         "data": [
@@ -201,7 +201,7 @@ def test_map_warning_list_normalises_storm_display_fields():
             **source,
             "type": "severe_thunderstorm_warning",
             "short_title": "Severe Thunderstorm Warning",
-            "mdi_icon": "mdi:weather-lightning",
+            "icon": "mdi:weather-lightning",
             "warning_url": (
                 "https://www.bom.gov.au/warning/severe-thunderstorm-warning/IDQ21033"
             ),
@@ -228,7 +228,7 @@ def test_map_warning_list_omits_unusable_display_fields(key, value):
     result = map_warning_list(
         {"warnings": [{"id": "synthetic", key: value}]}, timestamp=lambda: "fixed"
     )
-    assert result["data"] == [{"id": "synthetic", "mdi_icon": "mdi:alert"}]
+    assert result["data"] == [{"id": "synthetic", "icon": "mdi:alert"}]
 
 
 @pytest.mark.parametrize("key", ["area_summary", "phenomena_summary"])
@@ -258,7 +258,7 @@ def test_map_warning_list_omits_empty_summary_lists(key, value):
     result = map_warning_list(
         {"warnings": [{"id": "synthetic", key: value}]}, timestamp=lambda: "fixed"
     )
-    assert result["data"] == [{"id": "synthetic", "mdi_icon": "mdi:alert"}]
+    assert result["data"] == [{"id": "synthetic", "icon": "mdi:alert"}]
 
 
 def test_map_warning_list_preserves_plain_heatwave_and_unknown_fields():
@@ -279,7 +279,7 @@ def test_map_warning_list_preserves_plain_heatwave_and_unknown_fields():
             **source,
             "type": "heatwave_warning",
             "short_title": "Heatwave Warning",
-            "mdi_icon": "mdi:thermometer-high",
+            "icon": "mdi:thermometer-high",
             "area_summary": "Peninsula\n- Coast\n    - District",
             "phenomena_summary": "Severe heatwave",
         }
@@ -449,7 +449,7 @@ def test_map_warning_list_omits_only_top_level_nulls():
             "id": "IDQ00000",
             "type": "heatwave_warning",
             "short_title": "Heatwave Warning",
-            "mdi_icon": "mdi:thermometer-high",
+            "icon": "mdi:thermometer-high",
             "issue_datetime_utc": "2026-01-01T00:00:00Z",
             "issue_time": "2026-01-01T00:00:00Z",
             "severity_code": ["SEV"],
@@ -524,10 +524,10 @@ def test_explicit_short_title_is_preserved_and_cleaned():
     ],
 )
 def test_warning_icon_for_canonical_and_unrecognised_types(warning_type, icon):
-    source = {"id": "synthetic", "type": warning_type, "mdi_icon": "source"}
+    source = {"id": "synthetic", "type": warning_type, "icon": "source"}
     result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
-    assert result["data"][0]["mdi_icon"] == icon
-    assert source["mdi_icon"] == "source"
+    assert result["data"][0]["icon"] == icon
+    assert source["icon"] == "source"
 
 
 @pytest.mark.parametrize(
@@ -634,7 +634,7 @@ def test_warning_icon_for_canonical_and_unrecognised_types(warning_type, icon):
 def test_extended_warning_taxonomy(code, mapped_type, title, icon):
     source = {"id": "synthetic", "type": code, "severity_code": ["FUTURE", "CAN"]}
     result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
-    expected = {**source, "type": mapped_type, "short_title": title, "mdi_icon": icon}
+    expected = {**source, "type": mapped_type, "short_title": title, "icon": icon}
     assert result["data"] == [expected]
     source["type"] = mapped_type
     assert map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")[
@@ -656,4 +656,4 @@ def test_extended_warning_taxonomy(code, mapped_type, title, icon):
 def test_warning_phase_with_multiple_severities(issue_type, severity, phase):
     source = {"id": "synthetic", "issue_type": issue_type, "severity_code": severity}
     result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
-    assert result["data"] == [{**source, "phase": phase, "mdi_icon": "mdi:alert"}]
+    assert result["data"] == [{**source, "phase": phase, "icon": "mdi:alert"}]

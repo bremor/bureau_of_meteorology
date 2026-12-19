@@ -149,7 +149,7 @@ def map_warning_list(
     warnings = []
     for item in warnings_payload["warnings"]:
         warning = dict(item)
-        warning["mdi_icon"] = "mdi:alert"
+        warning["icon"] = "mdi:alert"
         _normalise_display_fields(warning)
         warning_type = warning.get("type")
         if isinstance(warning_type, str):
@@ -159,7 +159,7 @@ def map_warning_list(
             if definition is not None:
                 mapped_type, title, icon = definition
                 warning["type"] = mapped_type
-                warning["mdi_icon"] = icon
+                warning["icon"] = icon
                 warning.setdefault("short_title", title)
             slug = _PUBLIC_WARNING_SLUGS.get(mapped_type)
             product_id = warning.get("id")

@@ -672,7 +672,7 @@ async def test_flood_observations_are_optional_enrichment(enrichment, fetcher):
     disabled = WarningEnrichment(fetcher)
     assert await disabled.enrich(base, fresh=True) == base
     assert "river_heights" not in base["data"][0]
-    assert base["data"][0]["mdi_icon"] == "mdi:home-flood"
+    assert base["data"][0]["icon"] == "mdi:home-flood"
     fetcher.assert_not_awaited()
 
     expected = {
