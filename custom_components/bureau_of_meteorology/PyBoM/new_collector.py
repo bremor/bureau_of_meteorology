@@ -89,6 +89,7 @@ class NewApiCollector:
         )
         self._cache: dict[str, dict[str, Any]] = {}
         self._last_update = 0.0
+        self._missing_station: str | None = None
 
     async def _fetch(
         self,
@@ -179,13 +180,20 @@ class NewApiCollector:
             except BoMApiError as err:
                 if err.status != 404:
                     raise
-                _LOGGER.warning(
-                    "BoM observations for station %s returned 404", station_id
+                # Warn once per missing station; repeats every poll are noise.
+                _LOGGER.log(
+                    logging.DEBUG
+                    if self._missing_station == station_id
+                    else logging.WARNING,
+                    "BoM observations for station %s returned 404",
+                    station_id,
                 )
+                self._missing_station = station_id
                 break
             else:
                 reason, age = observation_rejection(observation, now=time.time())
                 if reason is None:
+                    self._missing_station = None
                     return {"observation": observation, "station": primary}
                 age_description = f"{age:.1f} seconds" if age is not None else "unknown"
                 if attempt < MAX_RETRIES - 1:

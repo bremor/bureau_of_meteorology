@@ -604,6 +604,35 @@ async def test_preferred_station_works_without_nearest_station():
 
 
 @pytest.mark.asyncio
+async def test_repeated_primary_404_warns_once_until_station_recovers(caplog):
+    client = FakeApiClient()
+    original = await client.latest_observations("14015")
+    missing = BoMApiError(404, "observations")
+    client.latest_observations = AsyncMock(
+        side_effect=[missing, missing, original, missing]
+    )
+    client.latest_observations_list = AsyncMock(return_value={"obs_list": []})
+    collector = NewApiCollector(client, "p1", -12.40, 130.90)
+
+    def warnings_404():
+        return [
+            record
+            for record in caplog.records
+            if record.levelname == "WARNING" and "returned 404" in record.message
+        ]
+
+    caplog.set_level("DEBUG")
+    for expected in (1, 1, 1, 2):
+        collector._last_update = 0
+        await collector.async_update()
+        assert len(warnings_404()) == expected
+    assert any(
+        record.levelname == "DEBUG" and "returned 404" in record.message
+        for record in caplog.records
+    )
+
+
+@pytest.mark.asyncio
 async def test_preferred_station_failure_preserves_cache():
     client, _ = await _preferred_station_client()
     collector = NewApiCollector(client, "p1", -12.46, 130.84, station_id="14016")
