@@ -156,15 +156,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     client = NewApiClient(async_get_clientsession(hass))
     image_cache = None
-    if create_warnings is True and warning_enrichment is True and entry.options.get(
-        CONF_WARNING_IMAGE_CACHE, entry.data.get(CONF_WARNING_IMAGE_CACHE, False)
-    ) is True:
+    if (
+        create_warnings is True
+        and warning_enrichment is True
+        and entry.options.get(
+            CONF_WARNING_IMAGE_CACHE, entry.data.get(CONF_WARNING_IMAGE_CACHE, False)
+        )
+        is True
+    ):
         from .PyBoM.warning_images import WarningImageCache
 
-        media_dirs = hass.config.media_dirs
+        media_dirs = getattr(getattr(hass, "config", None), "media_dirs", None)
         if media_dirs:
             media_id, root = next(iter(media_dirs.items()))
-            image_cache = WarningImageCache(root, media_id, entry.entry_id, client.warning_image)
+            try:
+                image_cache = WarningImageCache(
+                    root, media_id, entry.entry_id, client.warning_image
+                )
+            except (OSError, TypeError, ValueError) as error:
+                _LOGGER.warning(
+                    "Warning image caching unavailable: %s", type(error).__name__
+                )
+        else:
+            _LOGGER.warning("Warning image caching unavailable: no media directory")
     try:
         collector = NewApiCollector(
             client,

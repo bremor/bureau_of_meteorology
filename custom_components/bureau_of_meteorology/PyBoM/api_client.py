@@ -325,6 +325,12 @@ class NewApiClient:
 
         return await fetch_warning_details(self._session, product_id)
 
+    async def warning_image(self, url: str) -> bytes:
+        """Retrieve a validated BoM warning graphic through the shared session."""
+        from .warning_details_api import fetch_warning_image
+
+        return await fetch_warning_image(self._session, url)
+
     async def warnings(self, longitude: float, latitude: float):
         """Fetch warnings with coordinates truncated toward zero to two decimals."""
         lon = Decimal(str(longitude)).quantize(Decimal("0.01"), rounding=ROUND_DOWN)

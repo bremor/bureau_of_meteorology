@@ -151,7 +151,14 @@ class WarningEnrichment:
         async with self._lock:
             await self._enrich_fresh(warnings)
             if self._image_cache is not None:
-                await self._image_cache.apply(warnings, warning_revision)
+                try:
+                    await self._image_cache.apply(warnings, warning_revision)
+                except Exception as error:  # noqa: BLE001
+                    # Cache I/O must not suppress usable warning metadata.
+                    # Cancellation is a BaseException and still propagates.
+                    _LOGGER.warning(
+                        "Warning image caching failed: %s", type(error).__name__
+                    )
         return enriched
 
     async def _enrich_fresh(self, warnings: list[dict[str, Any]]) -> None:

@@ -23,6 +23,7 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     CONF_WARNING_ENRICHMENT,
+    CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_CREATE,
     DOMAIN,
     UPDATE_LISTENER,
@@ -509,3 +510,50 @@ async def test_warning_enrichment_option_change_reloads_entry(setup_env):
     hass.config_entries.async_reload = AsyncMock()
     await integration.async_update_options(hass, entry)
     hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_image_cache_enabled_setup_uses_client_download_callback(
+    setup_env, monkeypatch, tmp_path
+):
+    """Opting into storage must not fail on the client transport interface."""
+    hass, entry = setup_env
+    hass.config = SimpleNamespace(media_dirs={"local": tmp_path})
+    entry.options = {
+        CONF_WARNINGS_CREATE: True,
+        CONF_WARNING_ENRICHMENT: True,
+        CONF_WARNING_IMAGE_CACHE: True,
+    }
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Adelaide"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+    assert await integration.async_setup_entry(hass, entry) is True
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    cache = collector._warning_enrichment._image_cache
+    assert cache is not None
+    assert cache.fetch.__self__ is collector.client
+    assert cache.fetch.__func__ is type(collector.client).warning_image
+    assert cache.root.is_relative_to(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_image_cache_without_media_directory_still_sets_up(
+    setup_env, monkeypatch
+):
+    """Missing optional media storage must not prevent base warnings loading."""
+    hass, entry = setup_env
+    entry.options = {
+        CONF_WARNINGS_CREATE: True,
+        CONF_WARNING_ENRICHMENT: True,
+        CONF_WARNING_IMAGE_CACHE: True,
+    }
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Adelaide"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+    assert await integration.async_setup_entry(hass, entry) is True
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    assert collector._warning_enrichment._image_cache is None
