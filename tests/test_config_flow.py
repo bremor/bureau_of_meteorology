@@ -18,7 +18,9 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.bureau_of_meteorology.config_flow import ConfigFlow
 from custom_components.bureau_of_meteorology.const import (
+    CONF_ACTIVE_WARNINGS_CREATE,
     CONF_AUTOMATIC_STATION,
+    CONF_CAP_WARNINGS_CREATE,
     CONF_FORECAST_LOCATION,
     CONF_FORECASTS_BASENAME,
     CONF_FORECASTS_CREATE,
@@ -60,6 +62,8 @@ def entry_data():
         CONF_FORECASTS_DAYS: 5,
         CONF_WARNINGS_BASENAME: "Warnings",
         CONF_WARNING_ENRICHMENT: False,
+        CONF_ACTIVE_WARNINGS_CREATE: False,
+        CONF_CAP_WARNINGS_CREATE: False,
     }
 
 
@@ -124,7 +128,15 @@ def test_cloud_polling_is_declared_in_manifest():
             "forecasts_monitored",
             [CONF_FORECASTS_BASENAME, CONF_FORECASTS_MONITORED, CONF_FORECASTS_DAYS],
         ),
-        ("warnings_basename", [CONF_WARNINGS_BASENAME, CONF_WARNING_ENRICHMENT]),
+        (
+            "warnings_basename",
+            [
+                CONF_WARNINGS_BASENAME,
+                CONF_WARNING_ENRICHMENT,
+                CONF_ACTIVE_WARNINGS_CREATE,
+                CONF_CAP_WARNINGS_CREATE,
+            ],
+        ),
     ],
 )
 async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
@@ -146,6 +158,8 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_PLACE_NAME: "Updated location",
         CONF_PLACE_SEARCH: "Updated location",
         CONF_OBSERVATION_STATION: "auto",
+        CONF_ACTIVE_WARNINGS_CREATE: True,
+        CONF_CAP_WARNINGS_CREATE: True,
     }
     fallback = {
         CONF_PLACE_SEARCH: "Location",
@@ -161,6 +175,8 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_FORECASTS_DAYS: 0,
         CONF_WARNINGS_BASENAME: "Location",
         CONF_WARNING_ENRICHMENT: False,
+        CONF_ACTIVE_WARNINGS_CREATE: False,
+        CONF_CAP_WARNINGS_CREATE: False,
     }
     flow = make_flow(
         {} if source == "fallback" else entry_data,
@@ -213,7 +229,15 @@ async def test_options_flow_completes_without_changing_entry_data(
             "forecasts_monitored",
             [CONF_FORECASTS_BASENAME, CONF_FORECASTS_MONITORED, CONF_FORECASTS_DAYS],
         ),
-        ("warnings_basename", [CONF_WARNINGS_BASENAME, CONF_WARNING_ENRICHMENT]),
+        (
+            "warnings_basename",
+            [
+                CONF_WARNINGS_BASENAME,
+                CONF_WARNING_ENRICHMENT,
+                CONF_ACTIVE_WARNINGS_CREATE,
+                CONF_CAP_WARNINGS_CREATE,
+            ],
+        ),
     ]:
         user_input = {
             key: (
