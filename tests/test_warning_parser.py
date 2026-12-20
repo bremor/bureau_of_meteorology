@@ -51,6 +51,7 @@ def test_storm_partial_cancellation_and_parent_section():
         "summary": "Storms near Example Town.\n"
         "Storms have eased near Other Town.\nMonitor conditions.",
         "weather_situation": "A trough is present.",
+        "images": [{"sequence": 1, "url": "https://api.bom.gov.au/apikey/v1/products/IDQ00001", "content_type": "image/png"}],
     }
     assert payload == original
 

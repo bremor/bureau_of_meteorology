@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import urlsplit
 import re
 
 import aiohttp
 
 from .api_client import API_BASE, DEFAULT_HEADERS, BoMApiError
+from .warning_images import IMAGE_DOWNLOAD_TIMEOUT_SECONDS, MAX_IMAGE_BYTES
 
 WARNING_DETAILS_TIMEOUT = aiohttp.ClientTimeout(total=15)
 WARNING_DETAILS_MAX_BYTES = 4 * 1024 * 1024
@@ -85,3 +87,26 @@ async def fetch_warning_details(
     if not isinstance(payload, dict):
         raise TypeError("Warning details response is not a JSON object")
     return payload
+
+
+async def fetch_warning_image(session: aiohttp.ClientSession, url: str) -> bytes:
+    """Retrieve only approved PNG product routes, without redirects."""
+    base = urlsplit(API_BASE)
+    target = urlsplit(url)
+    if (target.scheme != base.scheme or target.netloc != base.netloc
+        or target.query or target.fragment
+        or not re.fullmatch(re.escape(base.path) + r"/products/ID[A-Z][0-9]{5}", target.path)):
+        raise ValueError("Invalid image product URL")
+    async with session.get(url, headers={**DEFAULT_HEADERS, "Accept-Encoding": "identity"},
+                           timeout=aiohttp.ClientTimeout(total=IMAGE_DOWNLOAD_TIMEOUT_SECONDS), allow_redirects=False,
+                           auto_decompress=False, raise_for_status=False) as response:
+        if response.status != 200:
+            raise WarningDetailsApiError(response.status, url, retry_after=response.headers.get("Retry-After"))
+        if response.content_type != "image/png" or response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            raise ValueError("Invalid image response")
+        body = bytearray()
+        async for chunk in response.content.iter_chunked(65536):
+            if len(body) + len(chunk) > MAX_IMAGE_BYTES:
+                raise ValueError("Image too large")
+            body.extend(chunk)
+        return bytes(body)

@@ -34,6 +34,7 @@ from .const import (
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     CONF_WARNING_ENRICHMENT,
+    CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -154,6 +155,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         CONF_WARNING_ENRICHMENT, entry.data.get(CONF_WARNING_ENRICHMENT, False)
     )
     client = NewApiClient(async_get_clientsession(hass))
+    image_cache = None
+    if create_warnings is True and warning_enrichment is True and entry.options.get(
+        CONF_WARNING_IMAGE_CACHE, entry.data.get(CONF_WARNING_IMAGE_CACHE, False)
+    ) is True:
+        from .PyBoM.warning_images import WarningImageCache
+
+        media_dirs = hass.config.media_dirs
+        if media_dirs:
+            media_id, root = next(iter(media_dirs.items()))
+            image_cache = WarningImageCache(root, media_id, entry.entry_id, client.warning_image)
     try:
         collector = NewApiCollector(
             client,
@@ -163,6 +174,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             station_id=place_config.get(CONF_OBSERVATION_STATION, "auto"),
             automatic_station_id=place_config.get(CONF_AUTOMATIC_STATION, "auto"),
             forecast_location=place_config.get(CONF_FORECAST_LOCATION),
+            warning_image_cache=image_cache,
             warning_enrichment_enabled=(
                 create_warnings is True and warning_enrichment is True
             ),

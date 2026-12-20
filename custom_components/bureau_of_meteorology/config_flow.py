@@ -28,6 +28,7 @@ from .const import (
     CONF_PLACE_NAME,
     CONF_PLACE_SEARCH,
     CONF_WARNING_ENRICHMENT,
+    CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -573,6 +574,7 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_WARNINGS_BASENAME,
                     default=self.location["name"],
                 ): str,
+                vol.Required(CONF_WARNING_IMAGE_CACHE, default=False): bool,
                 vol.Required(CONF_WARNING_ENRICHMENT, default=False): bool,  # pyright: ignore[reportArgumentType]
             }
         )
@@ -823,6 +825,12 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
                         ),
                     ),
                 ): str,
+                vol.Required(
+                    CONF_WARNING_IMAGE_CACHE,
+                    default=self._config_entry.options.get(
+                        CONF_WARNING_IMAGE_CACHE, self._config_entry.data.get(CONF_WARNING_IMAGE_CACHE, False)
+                    ),
+                ): bool,
                 vol.Required(
                     CONF_WARNING_ENRICHMENT,
                     default=self._config_entry.options.get(
