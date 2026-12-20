@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from urllib.parse import urlsplit
 import re
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -93,16 +93,33 @@ async def fetch_warning_image(session: aiohttp.ClientSession, url: str) -> bytes
     """Retrieve only approved PNG product routes, without redirects."""
     base = urlsplit(API_BASE)
     target = urlsplit(url)
-    if (target.scheme != base.scheme or target.netloc != base.netloc
-        or target.query or target.fragment
-        or not re.fullmatch(re.escape(base.path) + r"/products/ID[A-Z][0-9]{5}", target.path)):
+    if (
+        target.scheme != base.scheme
+        or target.netloc != base.netloc
+        or target.query
+        or target.fragment
+        or not re.fullmatch(
+            re.escape(base.path) + r"/products/ID[A-Z][0-9]{5}", target.path
+        )
+    ):
         raise ValueError("Invalid image product URL")
-    async with session.get(url, headers={**DEFAULT_HEADERS, "Accept-Encoding": "identity"},
-                           timeout=aiohttp.ClientTimeout(total=IMAGE_DOWNLOAD_TIMEOUT_SECONDS), allow_redirects=False,
-                           auto_decompress=False, raise_for_status=False) as response:
+    async with session.get(
+        url,
+        headers={**DEFAULT_HEADERS, "Accept-Encoding": "identity"},
+        timeout=aiohttp.ClientTimeout(total=IMAGE_DOWNLOAD_TIMEOUT_SECONDS),
+        allow_redirects=False,
+        auto_decompress=False,
+        raise_for_status=False,
+    ) as response:
         if response.status != 200:
-            raise WarningDetailsApiError(response.status, url, retry_after=response.headers.get("Retry-After"))
-        if response.content_type != "image/png" or response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            raise WarningDetailsApiError(
+                response.status, url, retry_after=response.headers.get("Retry-After")
+            )
+        if (
+            response.content_type != "image/png"
+            or response.headers.get("Content-Encoding", "identity").lower()
+            != "identity"
+        ):
             raise ValueError("Invalid image response")
         body = bytearray()
         async for chunk in response.content.iter_chunked(65536):

@@ -9,7 +9,9 @@ from urllib.parse import urlsplit
 from .warning_images import MAX_IMAGES_PER_WARNING
 from .warning_river_heights import RiverHeight, parse_river_heights
 
-WarningFields = dict[str, str | list[str] | list[RiverHeight] | list[dict[str, str | int]]]
+WarningFields = dict[
+    str, str | list[str] | list[RiverHeight] | list[dict[str, str | int]]
+]
 MAX_REFERENCE_LINKS = 32
 MAX_LINK_LENGTH = 2048
 _HTTPS_LINK = re.compile(r"(?<![\w:/])https://[^\s<>\"']+", re.IGNORECASE)
@@ -377,8 +379,13 @@ def parse_warning_details(payload: object) -> WarningFields:
             and len(images) < MAX_IMAGES_PER_WARNING
         ):
             seen.add(path)
-            images.append({"sequence": len(images) + 1, "url": API_BASE + path,
-                           "content_type": "image/png"})
+            images.append(
+                {
+                    "sequence": len(images) + 1,
+                    "url": API_BASE + path,
+                    "content_type": "image/png",
+                }
+            )
     if images:
         result["images"] = images
     if observations := parse_river_heights(payload):
