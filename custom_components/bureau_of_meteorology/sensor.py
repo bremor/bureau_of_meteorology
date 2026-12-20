@@ -314,6 +314,8 @@ class ObservationSensor(SensorBase):
         data = self.collector.observations_data.get("data")
         if not data:
             return attr
+
+        # Get sensor data safely
         sensor_data = data.get(self.sensor_name)
         if not sensor_data:
             return attr
