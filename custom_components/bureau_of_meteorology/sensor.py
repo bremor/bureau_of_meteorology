@@ -26,6 +26,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import BomDataUpdateCoordinator
+from .cap_warnings import active_warnings
 from .const import (
     ATTR_API_NON_NOW_LABEL,
     ATTR_API_NON_TEMP_NOW,
@@ -33,6 +34,7 @@ from .const import (
     ATTR_API_NOW_TEMP_LATER,
     ATTRIBUTION,
     COLLECTOR,
+    CONF_ACTIVE_WARNINGS_CREATE,
     CONF_FORECASTS_BASENAME,
     CONF_FORECASTS_CREATE,
     CONF_FORECASTS_DAYS,
@@ -170,6 +172,34 @@ async def async_setup_entry(
                     ),
                 )
             )
+
+        # CAP-derived entities use the forecast location, not the observation station.
+        # They are created once per entry, independently of the daily forecast loop.
+        if (
+            config_entry.options.get(
+                CONF_ACTIVE_WARNINGS_CREATE,
+                config_entry.data.get(CONF_ACTIVE_WARNINGS_CREATE, False),
+            )
+            is True
+        ):
+            cap_basename = (
+                config_entry.options.get(
+                    CONF_FORECASTS_BASENAME,
+                    config_entry.data.get(CONF_FORECASTS_BASENAME),
+                )
+                or warnings_basename
+            )
+            if cap_basename:
+                new_entities.append(
+                    ActiveWarningsSensor(
+                        hass_data,
+                        cap_basename,
+                        "active_warnings",
+                        SensorEntityDescription(
+                            key="active_warnings", name="Active Warnings"
+                        ),
+                    )
+                )
 
     if new_entities:
         async_add_entities(new_entities, update_before_add=False)
@@ -537,6 +567,37 @@ class WarningsSensor(SensorBase):
     def name(self):
         """Return the name of the sensor."""
         return f"{self.location_name} {self.sensor_name.replace('_', ' ').title()}"
+
+
+class ActiveWarningsSensor(SensorBase):
+    """Optional prioritised warnings sensor, derived from the existing collector."""
+
+    _attr_icon = "mdi:alert"
+
+    @property
+    def unique_id(self):
+        return f"{self.location_name}_{self.sensor_name}"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.collector.warnings_update_success
+
+    @property
+    def native_value(self):
+        return len(active_warnings(self.collector.warnings_data.get("data")))
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            ATTR_ATTRIBUTION: ATTRIBUTION,
+            "active_warnings": active_warnings(
+                self.collector.warnings_data.get("data")
+            ),
+        }
+
+    @property
+    def name(self):
+        return f"{self.location_name} Active Warnings"
 
 
 class NowLaterSensor(SensorBase):

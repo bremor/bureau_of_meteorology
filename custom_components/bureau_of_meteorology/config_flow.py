@@ -14,7 +14,9 @@ from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
+    CONF_ACTIVE_WARNINGS_CREATE,
     CONF_AUTOMATIC_STATION,
+    CONF_CAP_WARNINGS_CREATE,
     CONF_FORECAST_LOCATION,
     CONF_FORECASTS_BASENAME,
     CONF_FORECASTS_CREATE,
@@ -346,8 +348,7 @@ class _LocationSelection:
             ValueError,
         ) as err:
             _LOGGER.warning(
-                "Unable to fetch unfiltered BoM stations for %s; "
-                "offering BoM's filtered list only: %s",
+                "Unable to fetch unfiltered BoM stations for %s; offering BoM's filtered list only: %s",
                 place["id"],
                 str(err) or type(err).__name__,
             )
@@ -573,7 +574,18 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_WARNINGS_BASENAME,
                     default=self.location["name"],
                 ): str,
-                vol.Required(CONF_WARNING_ENRICHMENT, default=False): bool,  # pyright: ignore[reportArgumentType]
+                vol.Required(
+                    CONF_WARNING_ENRICHMENT,
+                    default=False,
+                ): bool,  # pyright: ignore[reportArgumentType]
+                vol.Required(
+                    CONF_ACTIVE_WARNINGS_CREATE,
+                    default=False,
+                ): bool,  # pyright: ignore[reportArgumentType]
+                vol.Required(
+                    CONF_CAP_WARNINGS_CREATE,
+                    default=False,
+                ): bool,  # pyright: ignore[reportArgumentType]
             }
         )
 
@@ -828,6 +840,20 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
                     default=self._config_entry.options.get(
                         CONF_WARNING_ENRICHMENT,
                         self._config_entry.data.get(CONF_WARNING_ENRICHMENT, False),
+                    ),
+                ): bool,
+                vol.Required(
+                    CONF_ACTIVE_WARNINGS_CREATE,
+                    default=self._config_entry.options.get(
+                        CONF_ACTIVE_WARNINGS_CREATE,
+                        self._config_entry.data.get(CONF_ACTIVE_WARNINGS_CREATE, False),
+                    ),
+                ): bool,
+                vol.Required(
+                    CONF_CAP_WARNINGS_CREATE,
+                    default=self._config_entry.options.get(
+                        CONF_CAP_WARNINGS_CREATE,
+                        self._config_entry.data.get(CONF_CAP_WARNINGS_CREATE, False),
                     ),
                 ): bool,
             }

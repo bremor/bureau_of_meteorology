@@ -1,9 +1,9 @@
 """Offline condition regressions, including the WA midnight data gap."""
 
-from datetime import datetime, timezone, timedelta
 import importlib.util
-from pathlib import Path
 import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 PATH = (
     Path(__file__).resolve().parents[1]
@@ -16,7 +16,7 @@ spec.loader.exec_module(module)
 
 class ConditionTests(unittest.TestCase):
     def setUp(self):
-        self.now = datetime(2026, 10, 22, 15, 30, tzinfo=timezone.utc)
+        self.now = datetime(2026, 10, 22, 15, 30, tzinfo=UTC)
         self.cache = {
             key: {"timestamp": self.now.timestamp() - 60}
             for key in ("daily_forecasts", "hourly_forecasts")

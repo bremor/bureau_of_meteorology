@@ -1,7 +1,7 @@
 """Choose a current condition without inventing weather from missing data."""
 
-from datetime import datetime, timedelta
 import math
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 MAX_CONDITION_CACHE_AGE = 15 * 60
