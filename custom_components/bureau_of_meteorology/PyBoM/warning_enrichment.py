@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -19,7 +20,7 @@ from .warning_mapper import (
     warning_is_expired,
     warning_revision,
 )
-from .warning_parser import parse_warning_details
+from .warning_parser import WarningFields, parse_warning_details
 
 _LOGGER = logging.getLogger(__name__)
 MAX_REQUESTS = 4
@@ -45,6 +46,24 @@ def _retry_delay(value: str | None, now: float) -> float:
     return FAILURE_COOLDOWN
 
 
+def _content_size(fields: WarningFields) -> int:
+    """Bound structured content as well as plain text before caching."""
+    return sum(
+        len(value)
+        if isinstance(value, str)
+        else len(json.dumps(value, ensure_ascii=False))
+        for value in fields.values()
+    )
+
+
+def _apply_fields(warning: dict[str, Any], fields: WarningFields) -> None:
+    """Publish independent structured values without overriding base content."""
+    if fields:
+        warning["enrichment_status"] = "complete"
+    for key, value in fields.items():
+        warning.setdefault(key, deepcopy(value))
+
+
 class WarningEnrichment:
     """Cache parsed content for one entry; never schedule or own HTTP sessions.
 
@@ -66,7 +85,7 @@ class WarningEnrichment:
         self._monotonic = monotonic
         self._wall_time = wall_time
         # Each entry is either parsed fields (including {}) or a retry deadline.
-        self._entries: dict[WarningRevision, dict[str, str] | float] = {}
+        self._entries: dict[WarningRevision, WarningFields | float] = {}
         self._blocked_until = 0.0
         self._access_denied = False
         self._cursor = 0
@@ -150,10 +169,7 @@ class WarningEnrichment:
         for revision, warning in active.items():
             entry = self._entries.get(revision)
             if isinstance(entry, dict):
-                if entry:
-                    warning["enrichment_status"] = "complete"
-                for key, value in entry.items():
-                    warning.setdefault(key, value)
+                _apply_fields(warning, entry)
 
         revisions = list(active)
         pending = active.keys() - self._entries.keys()
@@ -190,8 +206,8 @@ class WarningEnrichment:
                 if not details_match_revision(payload, revision):
                     raise ValueError("Warning details revision mismatch")
                 fields = parse_warning_details(payload)
-                if sum(map(len, fields.values())) > MAX_TEXT_CHARS:
-                    raise ValueError("Warning enrichment text exceeds size limit")
+                if _content_size(fields) > MAX_TEXT_CHARS:
+                    raise ValueError("Warning enrichment content exceeds size limit")
             except Exception as error:  # noqa: BLE001
                 # Optional enrichment must not invalidate base data. Task
                 # cancellation is a BaseException and deliberately propagates.
@@ -201,7 +217,4 @@ class WarningEnrichment:
                 warning["enrichment_status"] = "not_applicable"
                 continue
             self._entries[revision] = fields
-            if fields:
-                warning["enrichment_status"] = "complete"
-            for key, value in fields.items():
-                warning.setdefault(key, value)
+            _apply_fields(warning, fields)

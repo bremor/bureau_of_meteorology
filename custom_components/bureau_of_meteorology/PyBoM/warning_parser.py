@@ -1,9 +1,17 @@
-"""Extract core plain-text fields from a V2 warning details response."""
+"""Extract sanitised text and structured fields from V2 warning details."""
 
 import re
 from dataclasses import dataclass, field
 from html import unescape
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
+
+from .warning_river_heights import RiverHeight, parse_river_heights
+
+WarningFields = dict[str, str | list[str] | list[RiverHeight]]
+MAX_REFERENCE_LINKS = 32
+MAX_LINK_LENGTH = 2048
+_HTTPS_LINK = re.compile(r"(?<![\w:/])https://[^\s<>\"']+", re.IGNORECASE)
 
 _PARAGRAPH_TAGS = frozenset(
     {
@@ -26,6 +34,48 @@ _HTML_TAG = re.compile(r"<[a-zA-Z!?/]")
 _LIST_MARKER = r"(?:[-+*•‣◦▪\u2013\u2014]|[+-]?[0-9]+[.)]|[A-Za-z][.)])(?=\s)"
 _PLAIN_LIST_ITEM = re.compile(_LIST_MARKER)
 _TEXT_BOUNDARY = re.compile(r"\r?\n[ \t]*\r?\n|\r?\n(?=[ \t]*" + _LIST_MARKER + ")")
+
+
+def _append_link(links: list[str], value: str) -> None:
+    """Collect explicit HTTPS links only; never fetch or rewrite them."""
+    if (
+        len(links) >= MAX_REFERENCE_LINKS
+        or len(value) > MAX_LINK_LENGTH
+        or value in links
+        or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value)
+        or "\\" in value
+    ):
+        return
+    try:
+        url = urlsplit(value)
+        if (
+            url.scheme == "https"
+            and url.hostname
+            and re.fullmatch(r"[A-Za-z0-9.-]+", url.hostname)
+            and "." in url.hostname
+            and url.username is None
+            and url.password is None
+            and url.port in (None, 443)
+        ):
+            links.append(value)
+    except ValueError:
+        pass
+
+
+def _collect_text_links(links: list[str], text: str) -> None:
+    for match in _HTTPS_LINK.finditer(text):
+        if len(links) >= MAX_REFERENCE_LINKS:
+            break
+        value = match.group().rstrip(".,;:!?")
+        if len(value) > MAX_LINK_LENGTH:
+            continue
+        # Remove prose closing delimiters, not balanced URL parentheses.
+        for opening, closing in (("(", ")"), ("[", "]")):
+            excess = value.count(closing) - value.count(opening)
+            while excess > 0 and value.endswith(closing):
+                value = value[:-1]
+                excess -= 1
+        _append_link(links, value)
 
 
 def normalise_warning_text(value: object) -> str:
@@ -110,13 +160,15 @@ class _ListState:
 class _WarningTextParser(HTMLParser):
     """Collect visible text and list structure, never markup or raw attributes."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, collect_links: bool = False) -> None:
         super().__init__(convert_charrefs=True)
+        self._collect_links = collect_links
         self._parts: list[str] = []
         self._lines: list[tuple[str, _ListItem | None, bool]] = []
         self._ignored: list[str] = []
         self._lists: list[_ListState] = []
         self._plain_list_indents: list[int] = []
+        self.links: list[str] = []
 
     def _flush_line(self) -> None:
         raw = "".join(self._parts)
@@ -137,6 +189,9 @@ class _WarningTextParser(HTMLParser):
             self._ignored.append(tag)
         elif self._ignored:
             return
+        elif tag == "a" and self._collect_links:
+            if href := dict(attrs).get("href"):
+                _append_link(self.links, href.strip())
         elif tag in {"ul", "ol"}:
             self._flush_line()
             self._plain_list_indents.clear()
@@ -197,12 +252,13 @@ class _WarningTextParser(HTMLParser):
         )
 
 
-def _normalise_text(value: object) -> str:
+def _normalise_text(value: object, links: list[str] | None = None) -> str:
     """Normalise a plain-text field or HTML fragment without changing wording."""
     if not isinstance(value, str):
         return ""
+    source_links: list[str] = []
     if _HTML_TAG.search(value):
-        parser = _WarningTextParser()
+        parser = _WarningTextParser(collect_links=links is not None)
         try:
             parser.feed(value)
             parser.close()
@@ -210,6 +266,7 @@ def _normalise_text(value: object) -> str:
             # HTMLParser can reject malformed declarations; never return raw HTML.
             return ""
         value = parser.text()
+        source_links = parser.links
     else:
         value = _normalise_lines(unescape(value))
 
@@ -218,35 +275,94 @@ def _normalise_text(value: object) -> str:
     if _HTML_TAG.search(value):
         return ""
 
+    if links is not None:
+        for link in source_links:
+            _append_link(links, link)
+        _collect_text_links(links, value)
     return value
 
 
-def parse_warning_details(payload: object) -> dict[str, str]:
-    """Extract ordered summary and situation text without mutating the payload.
+def _join_text(values: list[str]) -> str:
+    """Keep distinct complete fragments in source order."""
+    return "\n".join(dict.fromkeys(value for value in values if value))
 
-    Raise ValueError for an invalid details envelope or section structure.
-    Return an empty dict for a valid response with no usable core text. Missing,
-    null and non-string text fields are omitted. Output is plain text, not HTML.
-    Identity/revision validation belongs to the future enrichment layer; this
-    function only validates shape.
+
+def _section_details(section: dict, links: list[str]) -> str:
+    """Keep area, status and prediction together for each source section."""
+    label = _normalise_text(section.get("for_text"), links)
+    areas = section.get("area_summary")
+    if isinstance(areas, list):
+        texts = list(
+            dict.fromkeys(
+                text for item in areas if (text := _normalise_text(item, links))
+            )
+        )
+        separator = "\n" if any("\n" in text for text in texts) else ", "
+        area = separator.join(texts)
+    else:
+        area = _normalise_text(areas, links)
+    if label == area:
+        area = ""
+    separator = (
+        "\n" if "\n" in label or "\n" in area or _PLAIN_LIST_ITEM.match(area) else " "
+    )
+    context = separator.join(part for part in (label, area) if part)
+    return _join_text(
+        [
+            context,
+            _normalise_text(section.get("flood_status"), links),
+            _normalise_text(section.get("prediction"), links),
+        ]
+    )
+
+
+def parse_warning_details(payload: object) -> WarningFields:
+    """Extract ordered explicit fields without mutating the response.
+
+    Invalid envelopes/sections are distinct from valid responses with no usable
+    enrichment. Identity and revision checks remain the enrichment layer's job.
     """
     if not isinstance(payload, dict) or not all(
         isinstance(payload.get(key), dict) for key in ("ref", "meta", "warning")
     ):
         raise ValueError("Invalid warning details envelope")
-    sections = payload["warning"].get("info")
+    warning = payload["warning"]
+    sections = warning.get("info")
     if not isinstance(sections, list) or not all(
         isinstance(section, dict) for section in sections
     ):
         raise ValueError("Invalid warning details sections")
 
-    result: dict[str, str] = {}
+    links: list[str] = []
+    result: WarningFields = {}
     for source, target in (("summary", "summary"), ("situation", "weather_situation")):
-        # Exact whole-field deduplication retains distinct narrative and order.
-        texts = dict.fromkeys(
-            _normalise_text(section.get(source)) for section in sections
+        text = _join_text(
+            [_normalise_text(section.get(source), links) for section in sections]
         )
-        texts.pop("", None)
-        if texts:
-            result[target] = "\n".join(texts)
+        if text:
+            result[target] = text
+    if text := _join_text([_section_details(section, links) for section in sections]):
+        result["details"] = text
+    advice = _normalise_text(warning.get("advice"), links)
+    heading, _, body = advice.partition("\n")
+    if heading.casefold().rstrip(":") == "safety advice":
+        advice = body
+    if text := _join_text(
+        [
+            advice,
+            _normalise_text(warning.get("advice_contact"), links),
+            _normalise_text(warning.get("instruction"), links),
+        ]
+    ):
+        result["safety_advice"] = text
+    for source, target in (
+        ("next_issue", "next_issue"),
+        ("validity_text", "validity_period"),
+    ):
+        if text := _normalise_text(warning.get(source), links):
+            result[target] = text
+    if links:
+        result["reference_links"] = links
+    if observations := parse_river_heights(payload):
+        result["river_heights"] = observations
     return result
