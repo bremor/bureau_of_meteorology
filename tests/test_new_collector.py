@@ -25,6 +25,7 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     NewApiPayloadMapper,
 )
 from custom_components.bureau_of_meteorology.PyBoM.new_collector import (
+    MAX_RETRIES,
     NewApiCollector,
 )
 from custom_components.bureau_of_meteorology.sensor import WarningsSensor
@@ -629,6 +630,38 @@ async def test_repeated_primary_404_warns_once_until_station_recovers(caplog):
     assert any(
         record.levelname == "DEBUG" and "returned 404" in record.message
         for record in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+async def test_stale_answer_ends_a_404_outage(caplog, monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+    client = FakeApiClient()
+    stale = await client.latest_observations("14015")
+    stale["obs"]["datetime_utc"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    missing = BoMApiError(404, "observations")
+    client.latest_observations = AsyncMock(
+        side_effect=[missing, *[stale] * MAX_RETRIES, missing]
+    )
+    client.latest_observations_list = AsyncMock(return_value={"obs_list": []})
+    collector = NewApiCollector(client, "p1", -12.40, 130.90)
+
+    for _ in range(3):
+        collector._last_update = 0
+        await collector.async_update()
+
+    assert (
+        len(
+            [
+                record
+                for record in caplog.records
+                if record.levelname == "WARNING" and "returned 404" in record.message
+            ]
+        )
+        == 2
     )
 
 

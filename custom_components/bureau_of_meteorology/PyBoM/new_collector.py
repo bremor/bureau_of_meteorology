@@ -191,9 +191,10 @@ class NewApiCollector:
                 self._missing_station = station_id
                 break
             else:
+                # The station answered, so its next 404 starts a new outage.
+                self._missing_station = None
                 reason, age = observation_rejection(observation, now=time.time())
                 if reason is None:
-                    self._missing_station = None
                     return {"observation": observation, "station": primary}
                 age_description = f"{age:.1f} seconds" if age is not None else "unknown"
                 if attempt < MAX_RETRIES - 1:
