@@ -13,11 +13,13 @@ if str(ROOT) not in sys.path:
 
 from custom_components.bureau_of_meteorology.binary_sensor import (
     CapWarningsBinarySensor,
+)
+from custom_components.bureau_of_meteorology.binary_sensor import (
     async_setup_entry as setup_binary,
 )
 from custom_components.bureau_of_meteorology.const import DOMAIN
+from custom_components.bureau_of_meteorology.sensor import ActiveWarningsSensor
 from custom_components.bureau_of_meteorology.sensor import (
-    ActiveWarningsSensor,
     async_setup_entry as setup_sensor,
 )
 
@@ -49,7 +51,9 @@ def hass_data(warnings):
 def test_entities_share_source_and_do_not_mutate(warning):
     data = hass_data([warning])
     sensor = ActiveWarningsSensor(
-        data, "St Kilda West", "active_warnings",
+        data,
+        "St Kilda West",
+        "active_warnings",
         SensorEntityDescription(key="active_warnings"),
     )
     binary = CapWarningsBinarySensor(data, "St Kilda West")
@@ -68,7 +72,9 @@ def test_entities_share_source_and_do_not_mutate(warning):
 def test_empty_and_failed_warning_fetch(warning):
     data = hass_data([])
     sensor = ActiveWarningsSensor(
-        data, "Home", "active_warnings",
+        data,
+        "Home",
+        "active_warnings",
         SensorEntityDescription(key="active_warnings"),
     )
     binary = CapWarningsBinarySensor(data, "Home")
@@ -98,15 +104,21 @@ async def test_optional_creation_once_per_location(warning):
     sensors = []
     binary_sensors = []
     await setup_sensor(hass, entry, lambda entities, **kwargs: sensors.extend(entities))
-    await setup_binary(hass, entry, lambda entities, **kwargs: binary_sensors.extend(entities))
+    await setup_binary(
+        hass, entry, lambda entities, **kwargs: binary_sensors.extend(entities)
+    )
     assert sum(isinstance(item, ActiveWarningsSensor) for item in sensors) == 1
-    assert sum(isinstance(item, CapWarningsBinarySensor) for item in binary_sensors) == 1
+    assert (
+        sum(isinstance(item, CapWarningsBinarySensor) for item in binary_sensors) == 1
+    )
 
     entry.options["active_warnings_create"] = False
     entry.options["cap_warnings_create"] = False
     sensors.clear()
     binary_sensors.clear()
     await setup_sensor(hass, entry, lambda entities, **kwargs: sensors.extend(entities))
-    await setup_binary(hass, entry, lambda entities, **kwargs: binary_sensors.extend(entities))
+    await setup_binary(
+        hass, entry, lambda entities, **kwargs: binary_sensors.extend(entities)
+    )
     assert not any(isinstance(item, ActiveWarningsSensor) for item in sensors)
     assert binary_sensors == []

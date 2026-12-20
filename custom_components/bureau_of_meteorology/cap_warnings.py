@@ -60,13 +60,20 @@ def active_warnings(
         result.append({**warning, "rank": rank})
     return sorted(
         result,
-        key=lambda item: (-item["rank"], str(item.get("issue_datetime_utc") or ""), str(item.get("id") or "")),
+        key=lambda item: (
+            -item["rank"],
+            str(item.get("issue_datetime_utc") or ""),
+            str(item.get("id") or ""),
+        ),
     )
 
 
 def cap_attributes(warnings: list[dict[str, Any]]) -> dict[str, Any]:
     """Build CAP-card attributes from the highest-priority warning."""
-    attrs: dict[str, Any] = {"warning_count": len(warnings), "active_warnings": warnings}
+    attrs: dict[str, Any] = {
+        "warning_count": len(warnings),
+        "active_warnings": warnings,
+    }
     if not warnings:
         return attrs
     first = warnings[0]

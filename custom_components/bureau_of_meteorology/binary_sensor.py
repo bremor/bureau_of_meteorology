@@ -1,6 +1,9 @@
 """Optional CAP-compatible warning binary sensor for a BoM forecast location."""
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType
@@ -36,9 +39,13 @@ async def async_setup_entry(
     name = entry.options.get(
         CONF_FORECASTS_BASENAME,
         entry.data.get(CONF_FORECASTS_BASENAME),
-    ) or entry.options.get(CONF_WARNINGS_BASENAME, entry.data.get(CONF_WARNINGS_BASENAME))
+    ) or entry.options.get(
+        CONF_WARNINGS_BASENAME, entry.data.get(CONF_WARNINGS_BASENAME)
+    )
     if name:
-        async_add_entities([CapWarningsBinarySensor(hass.data[DOMAIN][entry.entry_id], name)])
+        async_add_entities(
+            [CapWarningsBinarySensor(hass.data[DOMAIN][entry.entry_id], name)]
+        )
 
 
 class CapWarningsBinarySensor(CoordinatorEntity, BinarySensorEntity):
