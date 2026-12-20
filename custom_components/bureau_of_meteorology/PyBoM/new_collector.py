@@ -49,6 +49,7 @@ class NewApiCollector:
         automatic_station_id: str = "auto",
         forecast_location: dict[str, Any] | None = None,
         warning_enrichment_enabled: bool = False,
+        warning_image_cache=None,
     ) -> None:
         self.client = client
         self.place_id = place_id
@@ -83,7 +84,9 @@ class NewApiCollector:
         self.last_update_success = False
         self.warnings_update_success = False
         self._warning_enrichment = (
-            WarningEnrichment(client.warning_details, enabled=True)
+            WarningEnrichment(
+                client.warning_details, enabled=True, image_cache=warning_image_cache
+            )
             if warning_enrichment_enabled
             else None
         )

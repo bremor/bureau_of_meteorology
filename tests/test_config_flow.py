@@ -32,6 +32,7 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_PLACE_NAME,
     CONF_PLACE_SEARCH,
     CONF_WARNING_ENRICHMENT,
+    CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -60,6 +61,7 @@ def entry_data():
         CONF_FORECASTS_DAYS: 5,
         CONF_WARNINGS_BASENAME: "Warnings",
         CONF_WARNING_ENRICHMENT: False,
+        CONF_WARNING_IMAGE_CACHE: False,
     }
 
 
@@ -124,7 +126,10 @@ def test_cloud_polling_is_declared_in_manifest():
             "forecasts_monitored",
             [CONF_FORECASTS_BASENAME, CONF_FORECASTS_MONITORED, CONF_FORECASTS_DAYS],
         ),
-        ("warnings_basename", [CONF_WARNINGS_BASENAME, CONF_WARNING_ENRICHMENT]),
+        (
+            "warnings_basename",
+            [CONF_WARNINGS_BASENAME, CONF_WARNING_ENRICHMENT, CONF_WARNING_IMAGE_CACHE],
+        ),
     ],
 )
 async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
@@ -143,6 +148,7 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_FORECASTS_DAYS: 3,
         CONF_WARNINGS_BASENAME: "Updated warnings",
         CONF_WARNING_ENRICHMENT: True,
+        CONF_WARNING_IMAGE_CACHE: True,
         CONF_PLACE_NAME: "Updated location",
         CONF_PLACE_SEARCH: "Updated location",
         CONF_OBSERVATION_STATION: "auto",
@@ -161,6 +167,7 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_FORECASTS_DAYS: 0,
         CONF_WARNINGS_BASENAME: "Location",
         CONF_WARNING_ENRICHMENT: False,
+        CONF_WARNING_IMAGE_CACHE: False,
     }
     flow = make_flow(
         {} if source == "fallback" else entry_data,
@@ -619,6 +626,7 @@ async def test_warning_enrichment_opt_in_saved(entry_data, is_options, enabled):
     schema = result["data_schema"]
     user_input = schema({CONF_WARNINGS_BASENAME: "Alerts"})
     assert user_input[CONF_WARNING_ENRICHMENT] is False
+    assert user_input[CONF_WARNING_IMAGE_CACHE] is False
     user_input[CONF_WARNING_ENRICHMENT] = enabled
     result = await flow.async_step_warnings_basename(user_input)
     assert result["type"] == FlowResultType.CREATE_ENTRY

@@ -77,11 +77,13 @@ class WarningEnrichment:
         fetch_details: Callable[[str], Awaitable[dict]],
         *,
         enabled: bool = False,
+        image_cache=None,
         monotonic: Callable[[], float] = time.monotonic,
         wall_time: Callable[[], float] = time.time,
     ) -> None:
         self._fetch_details = fetch_details
         self._enabled = enabled
+        self._image_cache = image_cache
         self._monotonic = monotonic
         self._wall_time = wall_time
         # Each entry is either parsed fields (including {}) or a retry deadline.
@@ -148,6 +150,8 @@ class WarningEnrichment:
 
         async with self._lock:
             await self._enrich_fresh(warnings)
+            if self._image_cache is not None:
+                await self._image_cache.apply(warnings, warning_revision)
         return enriched
 
     async def _enrich_fresh(self, warnings: list[dict[str, Any]]) -> None:
