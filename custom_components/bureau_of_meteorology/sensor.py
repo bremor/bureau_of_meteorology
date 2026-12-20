@@ -306,17 +306,24 @@ class ObservationSensor(SensorBase):
             attr.update(station)
         attr[ATTR_ATTRIBUTION] = ATTRIBUTION
 
+        # Only proceed for max_temp or min_temp
         if self.sensor_name not in ("max_temp", "min_temp"):
             return attr
+
+        # Get data safely
         data = self.collector.observations_data.get("data")
         if not data:
             return attr
         sensor_data = data.get(self.sensor_name)
         if not sensor_data:
             return attr
+
+        # Get time safely
         time_str = sensor_data.get("time")
         if not time_str:
             return attr
+
+        # We have all required data, now add the time_observed attribute
         attr["time_observed"] = (
             iso8601.parse_date(time_str).astimezone(tzinfo).isoformat()
         )
@@ -352,6 +359,7 @@ class ObservationSensor(SensorBase):
     @property
     def name(self):
         """Return the name of the sensor."""
+        # capwords rather than title() so "9am" is not rendered as "9Am"
         return f"{self.location_name} {string.capwords(self.sensor_name.replace('_', ' '))}"
 
 
@@ -412,6 +420,7 @@ class ForecastSensor(SensorBase):
                     f"{max_index} [{category}]"
                 )
             if end is None:
+                # BOM occasionally sends a start time without an end time.
                 return None
             if self.collector.locations_data is None:
                 raise RuntimeError("BoM place details are not loaded")
@@ -447,6 +456,8 @@ class ForecastSensor(SensorBase):
     def extra_state_attributes(self):
         """Return the state attributes of the sensor."""
         attr = {}
+
+        # If there is no data for this day, do not add attributes for this day.
         if self.day < len(self.collector.daily_forecasts_data["data"]):
             if self.collector.locations_data is None:
                 raise RuntimeError("BoM place details are not loaded")
@@ -547,6 +558,7 @@ class WarningsSensor(SensorBase):
     @property
     def state(self):
         """Return the state of the sensor."""
+        # If there is no data for this day, return state as 'None'.
         return len(self.collector.warnings_data["data"])
 
     @property
@@ -634,7 +646,7 @@ class NowLaterSensor(SensorBase):
 
 def calculate_dew_point(temperature, humidity):
     """Calculate dew point using temperature and humidity observations"""
-    a, b = 17.27, 237.7
+    a, b = 17.27, 237.7  # Tetens equation constants
     saturation_factor = ((a * temperature) / (b + temperature)) + math.log(
         humidity / 100.0
     )
