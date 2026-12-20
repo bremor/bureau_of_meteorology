@@ -47,7 +47,7 @@ from .PyBoM.places import find_unambiguous_nearby_place, search_places
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["sensor", "weather"]
+PLATFORMS = ["sensor", "binary_sensor", "weather"]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -242,6 +242,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
         )
         if name is not None:
             entities_to_keep.add(("sensor", f"{name}_warnings"))
+
+    cap_name = setting(CONF_FORECASTS_BASENAME) or setting(CONF_WARNINGS_BASENAME)
+    if cap_name:
+        if setting("cap_warnings_create", False):
+            entities_to_keep.add(("binary_sensor", f"{cap_name}_cap_warnings"))
+        if setting("active_warnings_create", False):
+            entities_to_keep.add(("sensor", f"{cap_name}_active_warnings"))
 
     name = setting(CONF_WEATHER_NAME, "Home")
     entities_to_keep.update({("weather", name), ("weather", f"{name}_hourly")})
