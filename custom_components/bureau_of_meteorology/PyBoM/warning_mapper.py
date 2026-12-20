@@ -1,7 +1,11 @@
 """Validate and map coordinate warnings to the existing legacy envelope."""
 
+import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
+
+from .warning_parser import normalise_warning_text
 
 
 def valid_warning_list(payload: Any) -> bool:
@@ -18,10 +22,32 @@ def valid_warning_list(payload: Any) -> bool:
     )
 
 
+def _normalise_display_fields(warning: dict[str, Any]) -> None:
+    """Clean known human-readable fields without altering identifiers or codes."""
+    for key in ("title", "sub_title", "area_summary", "phenomena_summary"):
+        if key not in warning:
+            continue
+        value = warning[key]
+        cleaned: str | list[str]
+        if isinstance(value, list) and key in ("area_summary", "phenomena_summary"):
+            # Keep each affected area or phenomenon separate and in source order.
+            texts = [normalise_warning_text(item) for item in value]
+            cleaned = [text for text in texts if text]
+        else:
+            cleaned = normalise_warning_text(value)
+            if key in ("title", "sub_title"):
+                # Titles are display labels; HTML paragraph boundaries are spaces.
+                cleaned = " ".join(cleaned.split())
+        if cleaned:
+            warning[key] = cleaned
+        else:
+            del warning[key]
+
+
 def map_warning_list(
     warnings_payload: dict[str, Any], *, timestamp: Callable[[], str]
 ) -> dict[str, Any]:
-    """Map an accepted warning list, preserving existing field and phase rules."""
+    """Clean display text and omit nulls while preserving type and phase rules."""
     warning_types = {
         "WST": "severe_thunderstorm_warning",
         "STW": "severe_thunderstorm_warning",
@@ -37,6 +63,7 @@ def map_warning_list(
     warnings = []
     for item in warnings_payload["warnings"]:
         warning = dict(item)
+        _normalise_display_fields(warning)
         warning_type = warning.get("type")
         if isinstance(warning_type, str):
             warning["type"] = warning_types.get(warning_type, warning_type)
@@ -53,8 +80,73 @@ def map_warning_list(
             if phase.startswith("cancel") or "CAN" in severity:
                 phase = "cancelled"
             warning["phase"] = phase
-        warnings.append(warning)
+        warnings.append(
+            {key: value for key, value in warning.items() if value is not None}
+        )
     return {
         "metadata": {"response_timestamp": timestamp()},
         "data": warnings,
     }
+
+
+WarningRevision = tuple[str, datetime]
+
+
+def _warning_timestamp(value: object) -> datetime | None:
+    """Parse an offset-aware source timestamp without guessing a timezone."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+def warning_revision(warning: object) -> WarningRevision | None:
+    """Return an enrichment-eligible product ID and normalized issue instant."""
+    if not isinstance(warning, dict):
+        return None
+    product_id = warning.get("id")
+    if not isinstance(product_id, str) or not re.fullmatch(
+        r"ID[A-Z][0-9]{5}", product_id
+    ):
+        return None
+    issue = _warning_timestamp(
+        warning.get("issue_time", warning.get("issue_datetime_utc"))
+    )
+    if issue is None or (
+        "issue_datetime_utc" in warning
+        and _warning_timestamp(warning["issue_datetime_utc"]) != issue
+    ):
+        return None
+    return product_id, issue
+
+
+def warning_is_expired(warning: dict[str, Any], now: float) -> bool:
+    """Only a valid, offset-aware expiry can make a warning ineligible."""
+    expiry = _warning_timestamp(
+        warning.get("expiry_time", warning.get("expires_datetime_utc"))
+    )
+    return expiry is not None and expiry.timestamp() <= now
+
+
+def details_match_revision(payload: object, revision: WarningRevision) -> bool:
+    """Require both detail IDs and the metadata issue instant to match."""
+    if not isinstance(payload, dict):
+        return False
+    ref, meta, warning = (payload.get(key) for key in ("ref", "meta", "warning"))
+    if not (
+        isinstance(ref, dict) and isinstance(meta, dict) and isinstance(warning, dict)
+    ):
+        return False
+    product = ref.get("product")
+    product_id, issue = revision
+    return (
+        isinstance(product, dict)
+        and product.get("number") == product_id
+        and warning.get("id") == product_id
+        and _warning_timestamp(meta.get("issue_datetime_utc")) == issue
+    )
