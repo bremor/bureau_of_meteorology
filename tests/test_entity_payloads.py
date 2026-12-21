@@ -4,6 +4,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -58,6 +59,26 @@ def _hass_data(collector, data=None, add_listener=None):
         async_add_listener=add_listener or (lambda *_args, **_kwargs: None),
     )
     return {"collector": collector, "coordinator": coordinator}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entity_class", [WeatherDaily, WeatherHourly])
+async def test_weather_manual_update_refreshes_coordinator(entity_class):
+    collector = _collector()
+    coordinator = SimpleNamespace(
+        data={},
+        last_update_success=True,
+        async_add_listener=lambda *_args, **_kwargs: None,
+        async_refresh=AsyncMock(),
+    )
+    weather = entity_class(
+        {"collector": collector, "coordinator": coordinator},
+        "Home",
+    )
+
+    await weather.async_update()
+
+    coordinator.async_refresh.assert_awaited_once_with()
 
 
 @pytest.mark.parametrize(
