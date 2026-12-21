@@ -37,6 +37,8 @@ CONF_PLACE_SEARCH: Final = "place_search"
 CONF_FORECAST_LOCATION: Final = "forecast_location"
 CONF_OBSERVATION_STATION: Final = "observation_station"
 CONF_AUTOMATIC_STATION: Final = "automatic_station"
+CONF_ACTIVE_WARNINGS_CREATE: Final = "active_warnings_create"
+CONF_CAP_WARNINGS_CREATE: Final = "cap_warnings_create"
 
 COORDINATOR: Final = "coordinator"
 DOMAIN: Final = "bureau_of_meteorology"
