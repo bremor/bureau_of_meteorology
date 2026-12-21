@@ -45,12 +45,12 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Update stable draft
         if: ${{ github.ref == 'refs/heads/main' }}
-        uses: release-drafter/release-drafter@v7
+        uses: release-drafter/release-drafter@v8
         with:
           config-name: release-drafter.yml # the default, loads '.github/release-drafter.yml'
       - name: Update v2 prerelease draft
         if: ${{ github.ref == 'refs/heads/v2' }}
-        uses: release-drafter/release-drafter@v7
+        uses: release-drafter/release-drafter@v8
         with:
           config-name: release-drafter-v2.yml@${{ github.sha }}
           version: ${{ steps.version.outputs.version }}
