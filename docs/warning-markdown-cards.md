@@ -162,8 +162,6 @@ The mapper also recognises the legacy aliases `STW` and `SWW`. Use the **normali
 
 The built-in Markdown card is the **starting point**, not the only way to display BoM warnings. A third-party *companion card*—like a purpose-built warning card—can use the **same existing warning sensor** while providing a more polished, reusable interface. For example, a companion card could offer expandable bulletin sections, consistent warning-family icons, better handling of lengthy safety advice, and dedicated layouts for flood readings or available image references.
 
-This is a **presentation option, not an additional data source**. A companion card should read `warnings` and the other existing sensor attributes; it should not need to create duplicate warning entities, request a separate BoM API key, or fetch warning details independently. It should also handle missing optional enrichment fields gracefully.
-
 A custom card **cannot resolve limitations in the underlying warning information**. It does not establish whether a bulletin affects an exact address, turn a partial cancellation into an all-clear, or remove Home Assistant's Recorder limits. More advanced visualisation also comes with a trade-off: users must install and maintain the third-party card, whereas the Markdown examples work with Home Assistant's built-in features.
 
 **Which should I use?** Start with a Markdown example if you want something easy to copy and adapt. Consider a companion card if you need a consistent, interactive warning layout across dashboards. Either way, the integration's warning sensor remains the source of truth.
