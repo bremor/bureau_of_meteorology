@@ -46,7 +46,7 @@ categories:
         type: 'feat'
   - type: 'version-resolver'
     semver-increment: patch
-change-template: '- $TITLE @$AUTHOR (#$NUMBER)'
+change-template: '- $CHANGE_TITLE $CHANGE_AUTHORS ($CHANGE_REFERENCE)'
 template: |
   ## Changes
 
