@@ -2,9 +2,14 @@
 
 import asyncio
 import hashlib
+import math
 import os
 import re
+import shutil
 import tempfile
+import time
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -15,23 +20,71 @@ MAX_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_CACHE_BYTES = 64 * 1024 * 1024
 MAX_CACHE_FILES = 128
 IMAGE_DOWNLOAD_TIMEOUT_SECONDS = 5
+IMAGE_RETRY_COOLDOWN_SECONDS = 900
+
+
+def _retry_delay(value: str | None, now: float) -> float:
+    """Respect an HTTP Retry-After value without shortening the cooldown."""
+    if isinstance(value, str):
+        value = value.strip()
+        if value.isascii() and value.isdecimal():
+            try:
+                seconds = float(value)
+                if math.isfinite(seconds):
+                    return max(IMAGE_RETRY_COOLDOWN_SECONDS, seconds)
+            except (ValueError, OverflowError):
+                pass
+        try:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=UTC)
+            return max(IMAGE_RETRY_COOLDOWN_SECONDS, date.timestamp() - now)
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    return IMAGE_RETRY_COOLDOWN_SECONDS
 
 
 class WarningImageCache:
     """Entry-scoped cache; only fresh authoritative snapshots drive cleanup."""
 
-    def __init__(self, root, media_id, entry_id, fetch):
-        self.root = (
+    @staticmethod
+    def entry_directory(root, entry_id):
+        """Resolve only the integration-owned directory for a config entry."""
+        return (
             Path(root)
             / "bureau_of_meteorology"
             / hashlib.sha256(entry_id.encode()).hexdigest()
         )
+
+    @classmethod
+    def remove_entry_files(cls, root, entry_id):
+        """Remove only this entry's images when caching is turned off or removed."""
+        directory = cls.entry_directory(root, entry_id)
+        if directory.is_symlink() or directory.parent.is_symlink():
+            raise ValueError("Unsafe cache directory")
+        if directory.is_dir():
+            shutil.rmtree(directory)
+
+    def __init__(
+        self,
+        root,
+        media_id,
+        entry_id,
+        fetch,
+        *,
+        monotonic=time.monotonic,
+        wall_time=time.time,
+    ):
+        self.root = self.entry_directory(root, entry_id)
         self.prefix = (
             f"/media/{quote(media_id, safe='')}/bureau_of_meteorology/{self.root.name}"
         )
         self.fetch = fetch
         self.index = {}
-        self.blocked = False
+        self.blocked = False  # Only authorization failures are sticky.
+        self._blocked_until = 0.0
+        self._monotonic = monotonic
+        self._wall_time = wall_time
 
     def _prepare(self):
         if any(path.is_symlink() for path in (self.root, self.root.parent)):
@@ -102,6 +155,7 @@ class WarningImageCache:
                         not name
                         and attempts < MAX_IMAGE_DOWNLOADS_PER_REFRESH
                         and not self.blocked
+                        and self._monotonic() >= self._blocked_until
                     ):
                         attempts += 1
                         body = await self.fetch(image["url"])
@@ -111,8 +165,15 @@ class WarningImageCache:
                         image["local_url"] = f"{self.prefix}/{name}"
                         image["cache_status"] = "cached"
                 except Exception as error:  # noqa: BLE001
-                    if getattr(error, "status", None) in (401, 403, 429, 503):
+                    status = getattr(error, "status", None)
+                    if status in (401, 403):
                         self.blocked = True
+                    elif status in (429, 503):
+                        retry_after = getattr(error, "retry_after", None)
+                        deadline = self._monotonic() + _retry_delay(
+                            retry_after, self._wall_time()
+                        )
+                        self._blocked_until = max(self._blocked_until, deadline)
         # Do not prune while any active warning lacks its details.
         if all(
             w.get("enrichment_status") in ("complete", "not_applicable")

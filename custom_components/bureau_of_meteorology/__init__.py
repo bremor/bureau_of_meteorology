@@ -1,5 +1,6 @@
 """The BOM integration."""
 
+import asyncio
 import datetime
 import logging
 
@@ -179,6 +180,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 )
         else:
             _LOGGER.warning("Warning image caching unavailable: no media directory")
+    else:
+        # Disabling caching also removes files left by earlier enabled runs.
+        await _async_remove_warning_image_cache(hass, entry)
     try:
         collector = NewApiCollector(
             client,
@@ -218,6 +222,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER] = update_listener
 
     return True
+
+
+async def _async_remove_warning_image_cache(hass: HomeAssistant, entry: ConfigEntry):
+    """Remove only this config entry's image files, off the event loop."""
+    from .PyBoM.warning_images import WarningImageCache
+
+    media_dirs = getattr(getattr(hass, "config", None), "media_dirs", None) or {}
+    for root in set(media_dirs.values()):
+        try:
+            await asyncio.to_thread(
+                WarningImageCache.remove_entry_files, root, entry.entry_id
+            )
+        except (OSError, ValueError) as error:
+            _LOGGER.warning(
+                "Could not clean up warning images for entry %s: %s",
+                entry.entry_id,
+                type(error).__name__,
+            )
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove entry-owned image files when the config entry is deleted."""
+    await _async_remove_warning_image_cache(hass, entry)
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry):
@@ -281,6 +308,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
     update_listener = hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER]
     update_listener()
     hass.data[DOMAIN].pop(entry.entry_id)
+    if not (
+        setting(CONF_WARNINGS_CREATE) is True
+        and setting(CONF_WARNING_ENRICHMENT, False) is True
+        and setting(CONF_WARNING_IMAGE_CACHE, False) is True
+    ):
+        await _async_remove_warning_image_cache(hass, entry)
     return True
 
 
