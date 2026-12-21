@@ -270,7 +270,7 @@ class WeatherBase(WeatherEntity):
         return {"condition_source": source}
 
     async def async_update(self):
-        await self.coordinator.async_update()
+        await self.coordinator.async_refresh()
 
 
 class WeatherDaily(WeatherBase):
