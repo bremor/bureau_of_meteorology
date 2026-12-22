@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
@@ -308,3 +309,70 @@ async def test_client_delegates_to_details_transport_with_existing_session():
     assert url == f"{API_BASE}/warnings/warning/IDQ00000"
     assert options["auto_decompress"] is False
     assert response.exited
+
+
+@pytest.mark.asyncio
+async def test_client_delegates_to_image_transport_using_its_session(monkeypatch):
+    """The cache's fetch callback must exist on the real API client."""
+    fetch = AsyncMock(return_value=b"\x89PNG\r\n\x1a\nexample")
+    monkeypatch.setattr(warning_details_api, "fetch_warning_image", fetch)
+    session = object()
+    client = NewApiClient(session)
+    url = f"{API_BASE}/products/IDQ21047"
+
+    assert await client.warning_image(url) == b"\x89PNG\r\n\x1a\nexample"
+    fetch.assert_awaited_once_with(session, url)
+
+
+@pytest.mark.asyncio
+async def test_warning_image_transport_uses_bounded_png_endpoint():
+    body = b"\x89PNG\r\n\x1a\nexample"
+    response = Response([body], content_type="image/png", content_length=len(body))
+    session = Session(response)
+    url = f"{API_BASE}/products/IDQ21047"
+
+    assert await warning_details_api.fetch_warning_image(session, url) == body
+    assert session.calls == [
+        (
+            url,
+            {
+                "headers": {**DEFAULT_HEADERS, "Accept-Encoding": "identity"},
+                "timeout": aiohttp.ClientTimeout(
+                    total=warning_details_api.IMAGE_DOWNLOAD_TIMEOUT_SECONDS
+                ),
+                "allow_redirects": False,
+                "auto_decompress": False,
+                "raise_for_status": False,
+            },
+        )
+    ]
+    assert response.exited
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://api.bom.gov.au/apikey/v1/products/IDQ21047",
+        "https://example.invalid/apikey/v1/products/IDQ21047",
+        "https://api.bom.gov.au/apikey/v1/products/IDQ21047?extra=1",
+        "https://api.bom.gov.au/apikey/v1/warnings/warning/IDQ21047",
+        "https://api.bom.gov.au/apikey/v1/products/IDQ21047/extra",
+        "/products/IDQ21047",
+    ],
+)
+@pytest.mark.asyncio
+async def test_warning_image_transport_rejects_unsupported_urls(url):
+    session = Session(Response(content_type="image/png"))
+    with pytest.raises(ValueError, match="Invalid image product URL"):
+        await warning_details_api.fetch_warning_image(session, url)
+    assert session.calls == []
+
+
+@pytest.mark.asyncio
+async def test_warning_image_transport_rejects_non_png():
+    session = Session(Response([b"not a png"], content_type="text/html"))
+    with pytest.raises(ValueError, match="Invalid image response"):
+        await warning_details_api.fetch_warning_image(
+            session, f"{API_BASE}/products/IDQ21047"
+        )
+    assert session.response.exited

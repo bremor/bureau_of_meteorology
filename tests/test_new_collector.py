@@ -1616,6 +1616,24 @@ def _enrichment_details(warning, text="Synthetic flood information"):
     }
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_warning_image_cache_constructor(enabled):
+    client = FakeApiClient()
+    cache = object()
+    collector = NewApiCollector(
+        client,
+        "p1",
+        -12.46,
+        130.84,
+        warning_enrichment_enabled=enabled,
+        warning_image_cache=cache,
+    )
+    if enabled:
+        assert collector._warning_enrichment._image_cache is cache
+    else:
+        assert collector._warning_enrichment is None
+
+
 @pytest.mark.asyncio
 async def test_warning_enrichment_disabled_by_default():
     client = FakeApiClient()

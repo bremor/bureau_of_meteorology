@@ -32,6 +32,7 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_PLACE_NAME,
     CONF_PLACE_SEARCH,
     CONF_WARNING_ENRICHMENT,
+    CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -60,6 +61,7 @@ def entry_data():
         CONF_FORECASTS_DAYS: 5,
         CONF_WARNINGS_BASENAME: "Warnings",
         CONF_WARNING_ENRICHMENT: False,
+        CONF_WARNING_IMAGE_CACHE: False,
     }
 
 
@@ -143,6 +145,7 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_FORECASTS_DAYS: 3,
         CONF_WARNINGS_BASENAME: "Updated warnings",
         CONF_WARNING_ENRICHMENT: True,
+        CONF_WARNING_IMAGE_CACHE: True,
         CONF_PLACE_NAME: "Updated location",
         CONF_PLACE_SEARCH: "Updated location",
         CONF_OBSERVATION_STATION: "auto",
@@ -161,6 +164,7 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_FORECASTS_DAYS: 0,
         CONF_WARNINGS_BASENAME: "Location",
         CONF_WARNING_ENRICHMENT: False,
+        CONF_WARNING_IMAGE_CACHE: False,
     }
     flow = make_flow(
         {} if source == "fallback" else entry_data,
@@ -235,6 +239,7 @@ async def test_options_flow_completes_without_changing_entry_data(
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"] == {
         **submitted,
+        CONF_WARNING_IMAGE_CACHE: False,
         CONF_PLACE_ID: "new-place",
         CONF_PLACE_NAME: "Location",
         CONF_LATITUDE: -34.9,
@@ -619,8 +624,15 @@ async def test_warning_enrichment_opt_in_saved(entry_data, is_options, enabled):
     schema = result["data_schema"]
     user_input = schema({CONF_WARNINGS_BASENAME: "Alerts"})
     assert user_input[CONF_WARNING_ENRICHMENT] is False
+    assert CONF_WARNING_IMAGE_CACHE not in user_input
     user_input[CONF_WARNING_ENRICHMENT] = enabled
     result = await flow.async_step_warnings_basename(user_input)
+    if enabled:
+        assert result["step_id"] == "warning_images"
+        cache_input = result["data_schema"]({})
+        assert cache_input[CONF_WARNING_IMAGE_CACHE] is False
+        result = await flow.async_step_warning_images(cache_input)
+    assert result["data"][CONF_WARNING_IMAGE_CACHE] is False
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_WARNING_ENRICHMENT] is enabled
     assert result["data"][CONF_WARNINGS_BASENAME] == "Alerts"
@@ -648,6 +660,10 @@ async def test_warning_enrichment_options_precedence(
     result = await flow.async_step_warnings_basename(
         {CONF_WARNINGS_BASENAME: "Warnings", CONF_WARNING_ENRICHMENT: not expected}
     )
+    if not expected:
+        assert result["step_id"] == "warning_images"
+        result = await flow.async_step_warning_images({CONF_WARNING_IMAGE_CACHE: True})
+    assert result["data"][CONF_WARNING_IMAGE_CACHE] is (not expected)
     assert result["data"][CONF_WARNING_ENRICHMENT] is not expected
     assert entry_data[CONF_WARNING_ENRICHMENT] is saved
 
@@ -660,7 +676,7 @@ async def test_no_warning_sensor_disables_enrichment(entry_data, is_options):
     flow = options if is_options else ConfigFlow()
     flow.hass = options.hass
     flow.location = options.location
-    flow.data = {CONF_WARNING_ENRICHMENT: True}
+    flow.data = {CONF_WARNING_ENRICHMENT: True, CONF_WARNING_IMAGE_CACHE: True}
     result = await flow.async_step_sensors_create(
         {
             CONF_OBSERVATIONS_CREATE: False,
@@ -670,6 +686,7 @@ async def test_no_warning_sensor_disables_enrichment(entry_data, is_options):
     )
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_WARNING_ENRICHMENT] is False
+    assert result["data"][CONF_WARNING_IMAGE_CACHE] is False
 
 
 def test_warning_enrichment_translations():
@@ -762,3 +779,25 @@ async def test_station_picker_keeps_filtered_stations_when_unfiltered_lookup_fai
     assert result["step_id"] == "weather_name"
     assert list(flow._station_choices()) == ["auto", "123", "456"]
     assert "unfiltered" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("override", [None, False, True])
+async def test_warning_image_cache_options_default(entry_data, override):
+    entry_data[CONF_WARNING_IMAGE_CACHE] = True
+    options = {} if override is None else {CONF_WARNING_IMAGE_CACHE: override}
+    flow = make_flow(entry_data, options)
+    result = await flow.async_step_warnings_basename(
+        {CONF_WARNINGS_BASENAME: "Warnings", CONF_WARNING_ENRICHMENT: True}
+    )
+    assert result["step_id"] == "warning_images"
+    assert result["data_schema"]({})[CONF_WARNING_IMAGE_CACHE] is (
+        True if override is None else override
+    )
+    result = await flow.async_step_warning_images({CONF_WARNING_IMAGE_CACHE: True})
+    assert result["data"][CONF_WARNING_IMAGE_CACHE] is True
+    result = await flow.async_step_warnings_basename(
+        {CONF_WARNINGS_BASENAME: "Warnings", CONF_WARNING_ENRICHMENT: False}
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_WARNING_IMAGE_CACHE] is False

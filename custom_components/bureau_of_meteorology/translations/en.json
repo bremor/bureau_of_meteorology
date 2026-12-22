@@ -70,6 +70,13 @@
                     "warning_enrichment": "Enable Warning Enrichment (this will poll the BoM for additional information related to the warning)"
                 }
             },
+            "warning_images": {
+                "title": "Warning image caching",
+                "description": "Optionally download warning graphics to local storage.",
+                "data": {
+                    "warning_image_cache": "Cache Warning Images (download and store warning graphics locally)"
+                }
+            },
             "place_search": {
                 "title": "Search for a BoM place",
                 "data": {
@@ -164,6 +171,13 @@
                 "data": {
                     "warnings_basename": "Change the name of the warnings sensor",
                     "warning_enrichment": "Enable Warning Enrichment (this will poll the BoM for additional information related to the warning)"
+                }
+            },
+            "warning_images": {
+                "title": "Warning image caching",
+                "description": "Optionally download warning graphics to local storage.",
+                "data": {
+                    "warning_image_cache": "Cache Warning Images (download and store warning graphics locally)"
                 }
             },
             "place_search": {

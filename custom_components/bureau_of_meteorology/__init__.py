@@ -1,5 +1,6 @@
 """The BOM integration."""
 
+import asyncio
 import datetime
 import logging
 
@@ -34,6 +35,7 @@ from .const import (
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     CONF_WARNING_ENRICHMENT,
+    CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -154,6 +156,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         CONF_WARNING_ENRICHMENT, entry.data.get(CONF_WARNING_ENRICHMENT, False)
     )
     client = NewApiClient(async_get_clientsession(hass))
+    image_cache = None
+    if (
+        create_warnings is True
+        and warning_enrichment is True
+        and entry.options.get(
+            CONF_WARNING_IMAGE_CACHE, entry.data.get(CONF_WARNING_IMAGE_CACHE, False)
+        )
+        is True
+    ):
+        from .PyBoM.warning_images import WarningImageCache
+
+        media_dirs = getattr(getattr(hass, "config", None), "media_dirs", None)
+        if media_dirs:
+            media_id, root = next(iter(media_dirs.items()))
+            try:
+                image_cache = WarningImageCache(
+                    root, media_id, entry.entry_id, client.warning_image
+                )
+            except (OSError, TypeError, ValueError) as error:
+                _LOGGER.warning(
+                    "Warning image caching unavailable: %s", type(error).__name__
+                )
+        else:
+            _LOGGER.warning("Warning image caching unavailable: no media directory")
+    else:
+        # Disabling caching also removes files left by earlier enabled runs.
+        await _async_remove_warning_image_cache(hass, entry)
     try:
         collector = NewApiCollector(
             client,
@@ -163,6 +192,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             station_id=place_config.get(CONF_OBSERVATION_STATION, "auto"),
             automatic_station_id=place_config.get(CONF_AUTOMATIC_STATION, "auto"),
             forecast_location=place_config.get(CONF_FORECAST_LOCATION),
+            warning_image_cache=image_cache,
             warning_enrichment_enabled=(
                 create_warnings is True and warning_enrichment is True
             ),
@@ -192,6 +222,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER] = update_listener
 
     return True
+
+
+async def _async_remove_warning_image_cache(hass: HomeAssistant, entry: ConfigEntry):
+    """Remove only this config entry's image files, off the event loop."""
+    from .PyBoM.warning_images import WarningImageCache
+
+    media_dirs = getattr(getattr(hass, "config", None), "media_dirs", None) or {}
+    for root in set(media_dirs.values()):
+        try:
+            await asyncio.to_thread(
+                WarningImageCache.remove_entry_files, root, entry.entry_id
+            )
+        except (OSError, ValueError) as error:
+            _LOGGER.warning(
+                "Could not clean up warning images for entry %s: %s",
+                entry.entry_id,
+                type(error).__name__,
+            )
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove entry-owned image files when the config entry is deleted."""
+    await _async_remove_warning_image_cache(hass, entry)
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry):
@@ -255,6 +308,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
     update_listener = hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER]
     update_listener()
     hass.data[DOMAIN].pop(entry.entry_id)
+    if not (
+        setting(CONF_WARNINGS_CREATE) is True
+        and setting(CONF_WARNING_ENRICHMENT, False) is True
+        and setting(CONF_WARNING_IMAGE_CACHE, False) is True
+    ):
+        await _async_remove_warning_image_cache(hass, entry)
     return True
 
 

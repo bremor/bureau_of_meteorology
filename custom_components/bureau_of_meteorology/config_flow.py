@@ -28,6 +28,7 @@ from .const import (
     CONF_PLACE_NAME,
     CONF_PLACE_SEARCH,
     CONF_WARNING_ENRICHMENT,
+    CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
@@ -72,6 +73,35 @@ def _station_name(location, station_id="auto"):
 
 class _LocationSelection:
     """Share location selection and validation between setup and Configure."""
+
+    async def async_step_warning_images(self, user_input=None):
+        """Configure image caching only after enrichment is enabled."""
+        entry = getattr(self, "_config_entry", None)
+        if self.data.get(CONF_WARNING_ENRICHMENT) is True:
+            if user_input is None:
+                default = False
+                if entry is not None:
+                    default = (
+                        entry.options.get(
+                            CONF_WARNING_IMAGE_CACHE,
+                            entry.data.get(CONF_WARNING_IMAGE_CACHE, False),
+                        )
+                        is True
+                    )
+                return self.async_show_form(
+                    step_id="warning_images",
+                    data_schema=vol.Schema(
+                        {vol.Required(CONF_WARNING_IMAGE_CACHE, default=default): bool}
+                    ),
+                )
+            self.data[CONF_WARNING_IMAGE_CACHE] = (
+                user_input.get(CONF_WARNING_IMAGE_CACHE) is True
+            )
+        else:
+            self.data[CONF_WARNING_IMAGE_CACHE] = False
+        if entry is not None:
+            return self._async_finish()
+        return self.async_create_entry(title=self.location["name"], data=self.data)
 
     def _saved_location(self):
         entry = getattr(self, "_config_entry", None)
@@ -456,6 +486,7 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
                 self.data.update(user_input)
                 if not self.data[CONF_WARNINGS_CREATE]:
                     self.data[CONF_WARNING_ENRICHMENT] = False
+                    self.data[CONF_WARNING_IMAGE_CACHE] = False
 
                 # Move onto the next step of the config flow
                 if self.data[CONF_OBSERVATIONS_CREATE]:
@@ -581,6 +612,9 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             try:
                 self.data.update(user_input)
+                self.data[CONF_WARNING_IMAGE_CACHE] = False
+                if self.data.get(CONF_WARNING_ENRICHMENT) is True:
+                    return await self.async_step_warning_images()
                 return self.async_create_entry(
                     title=self.location["name"], data=self.data
                 )
@@ -680,6 +714,7 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
                 self.data.update(user_input)
                 if not self.data[CONF_WARNINGS_CREATE]:
                     self.data[CONF_WARNING_ENRICHMENT] = False
+                    self.data[CONF_WARNING_IMAGE_CACHE] = False
 
                 # Move onto the next step of the config flow
                 if self.data[CONF_OBSERVATIONS_CREATE]:
@@ -837,6 +872,9 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
         if user_input is not None:
             try:
                 self.data.update(user_input)
+                self.data[CONF_WARNING_IMAGE_CACHE] = False
+                if self.data.get(CONF_WARNING_ENRICHMENT) is True:
+                    return await self.async_step_warning_images()
                 return self._async_finish()
             except CannotConnect:
                 errors["base"] = "cannot_connect"

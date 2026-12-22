@@ -684,3 +684,75 @@ async def test_flood_observations_are_optional_enrichment(enrichment, fetcher):
         result = await enrichment.enrich(base, fresh=True)
         assert result["data"] == [expected]
     fetcher.assert_awaited_once_with(PRODUCT)
+
+
+@pytest.mark.asyncio
+async def test_image_metadata_published_without_image_caching(fetcher, clock):
+    """The caching checkbox controls downloads, not the images attribute."""
+    payload = details()
+    payload["warning"]["info"][0]["link_image"] = "/products/IDQ21047"
+    fetcher.return_value = payload
+    fetcher.side_effect = None
+    base = snapshot(warning())
+
+    enrichment = WarningEnrichment(
+        fetcher, enabled=True, monotonic=clock.monotonic, wall_time=clock.wall_time
+    )
+    result = await enrichment.enrich(base, fresh=True)
+    image = result["data"][0]["images"][0]
+
+    assert image == {
+        "sequence": 1,
+        "url": "https://api.bom.gov.au/apikey/v1/products/IDQ21047",
+        "content_type": "image/png",
+    }
+    assert result["data"][0]["enrichment_status"] == "complete"
+    assert "images" not in base["data"][0]
+    fetcher.assert_awaited_once_with(PRODUCT)
+
+
+@pytest.mark.asyncio
+async def test_optional_image_cache_failure_preserves_metadata(fetcher, clock):
+    """Storage errors must not roll back independently parsed warning details."""
+    payload = details()
+    payload["warning"]["info"][0]["link_image"] = "/products/IDQ21047"
+    fetcher.return_value = payload
+    fetcher.side_effect = None
+
+    class BrokenCache:
+        async def apply(self, _warnings, _revision):
+            raise OSError("simulated storage outage")
+
+    enrichment = WarningEnrichment(
+        fetcher,
+        enabled=True,
+        image_cache=BrokenCache(),
+        monotonic=clock.monotonic,
+        wall_time=clock.wall_time,
+    )
+    result = await enrichment.enrich(snapshot(warning()), fresh=True)
+    assert result["data"][0]["images"] == [
+        {
+            "sequence": 1,
+            "url": "https://api.bom.gov.au/apikey/v1/products/IDQ21047",
+            "content_type": "image/png",
+        }
+    ]
+    assert result["data"][0]["enrichment_status"] == "complete"
+
+
+@pytest.mark.asyncio
+async def test_optional_image_cache_cancellation_propagates(fetcher, clock):
+    class CancelledCache:
+        async def apply(self, _warnings, _revision):
+            raise asyncio.CancelledError
+
+    enrichment = WarningEnrichment(
+        fetcher,
+        enabled=True,
+        image_cache=CancelledCache(),
+        monotonic=clock.monotonic,
+        wall_time=clock.wall_time,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await enrichment.enrich(snapshot(warning()), fresh=True)
