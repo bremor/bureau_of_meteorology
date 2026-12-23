@@ -526,7 +526,11 @@ async def test_saved_automatic_station_falls_back_and_recovers():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["404", "stale", "invalid"])
-async def test_preferred_station_falls_back_and_recovers(failure):
+async def test_preferred_station_falls_back_and_recovers(failure, monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
     client, preferred = await _preferred_station_client()
     unavailable = copy.deepcopy(preferred)
     if failure == "404":
@@ -703,6 +707,10 @@ async def test_preferred_station_failure_preserves_cache():
 async def test_nearest_observation_requires_recent_numeric_temperature(
     age, temperature, eligible, monkeypatch
 ):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
     now = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
     monkeypatch.setattr(
         "custom_components.bureau_of_meteorology.PyBoM.new_collector.time.time",
@@ -846,7 +854,11 @@ async def test_no_alternative_station_logs_candidate_summary(nearby, details, ca
 
 
 @pytest.mark.asyncio
-async def test_stale_nearest_uses_fresh_fallback():
+async def test_stale_nearest_uses_fresh_fallback(monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
     client = FakeApiClient()
     details = await client.place_details("p1")
     details["place"]["location_hierarchy"]["nearby"] = [
@@ -1053,7 +1065,13 @@ async def test_null_observation_sections_expose_missing_values(section, missing_
     "field",
     ["dry_bulb_1min_cel", "apparent_1min_cel", "dry_bulb_max_cel", "dry_bulb_min_cel"],
 )
-async def test_invalid_observation_temperature_does_not_replace_cache(field):
+async def test_invalid_observation_temperature_does_not_replace_cache(
+    field, monkeypatch
+):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
     client = FakeApiClient()
     collector = NewApiCollector(client, "p1", -12.46, 130.84)
     await collector.async_update()
@@ -1090,6 +1108,10 @@ async def test_null_station_details_use_place_fallback(station):
 async def test_invalid_observation_section_preserves_cache_and_reports_failure(
     caplog, monkeypatch
 ):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
     timestamp = "2026-07-21T11:00:00Z"
     monkeypatch.setattr(NewApiPayloadMapper, "_timestamp", lambda: timestamp)
     client = FakeApiClient()
