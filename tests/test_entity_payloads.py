@@ -33,6 +33,7 @@ from custom_components.bureau_of_meteorology.PyBoM.payload_validation import val
 from custom_components.bureau_of_meteorology.sensor import (
     ForecastSensor,
     ObservationSensor,
+    SensorBase,
     calculate_dew_point,
 )
 from custom_components.bureau_of_meteorology.weather import WeatherDaily, WeatherHourly
@@ -87,6 +88,45 @@ async def test_weather_manual_update_refreshes_coordinator(entity_class):
 )
 def test_calculate_dew_point_matches_tetens_formula(temperature, humidity, expected):
     assert calculate_dew_point(temperature, humidity) == expected
+
+
+def test_sensor_coordinator_callback_ignores_response_timestamp_only_changes():
+    class TimestampSensor(SensorBase):
+        timestamp = "2026-01-20T12:02:18+11:00"
+        issue_time = "2026-01-20T11:00:12+11:00"
+        writes = 0
+
+        @property
+        def available(self):
+            return True
+
+        @property
+        def state(self):
+            return "mdi:weather-sunny"
+
+        @property
+        def extra_state_attributes(self):
+            return {
+                "response_timestamp": self.timestamp,
+                "issue_time": self.issue_time,
+            }
+
+        def async_write_ha_state(self):
+            self.writes += 1
+
+    sensor = object.__new__(TimestampSensor)
+    sensor._last_state_signature = None
+
+    sensor._update_callback()
+    assert sensor.writes == 1
+
+    sensor.timestamp = "2026-01-20T12:11:55+11:00"
+    sensor._update_callback()
+    assert sensor.writes == 1
+
+    sensor.issue_time = "2026-01-20T12:00:12+11:00"
+    sensor._update_callback()
+    assert sensor.writes == 2
 
 
 @pytest.mark.parametrize("entity_class", [WeatherDaily, WeatherHourly])
