@@ -411,6 +411,47 @@ async def test_unload_preserves_configured_unique_ids_and_removes_deselected(
 
 
 @pytest.mark.asyncio
+async def test_unload_preserves_user_disabled_deselected_entity(setup_env, monkeypatch):
+    hass, entry = setup_env
+    entry.data.update(
+        {
+            "observations_create": True,
+            "observations_basename": "Station",
+            "observations_monitored": ["temp"],
+        }
+    )
+    entry.options = {"observations_monitored": ["humidity"]}
+    listener = MagicMock()
+    hass.data[DOMAIN] = {entry.entry_id: {UPDATE_LISTENER: listener}}
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    registry = SimpleNamespace(async_remove=MagicMock())
+    entities = [
+        SimpleNamespace(
+            entity_id="sensor.user_disabled",
+            unique_id="Station_temp",
+            disabled_by=integration.er.RegistryEntryDisabler.USER,
+        ),
+        SimpleNamespace(
+            entity_id="sensor.no_longer_configured",
+            unique_id="Station_pressure",
+        ),
+    ]
+    monkeypatch.setattr(integration.er, "async_get", lambda _hass: registry)
+    monkeypatch.setattr(
+        integration.er,
+        "async_entries_for_config_entry",
+        lambda _registry, _id: entities,
+    )
+
+    assert await integration.async_unload_entry(hass, entry) is True
+
+    registry.async_remove.assert_called_once_with(
+        entity_id="sensor.no_longer_configured"
+    )
+    listener.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_unload_preserves_warning_using_forecast_basename_fallback(
     setup_env, monkeypatch
 ):

@@ -302,6 +302,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
     for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
         domain = entity.entity_id.partition(".")[0]
         if (domain, entity.unique_id) not in entities_to_keep:
+            if getattr(entity, "disabled_by", None) == er.RegistryEntryDisabler.USER:
+                _LOGGER.debug(
+                    "Preserving user-disabled %s in entity registry",
+                    entity.entity_id,
+                )
+                continue
             entity_registry.async_remove(entity_id=entity.entity_id)
             _LOGGER.debug("Removing %s from entity registry", entity.entity_id)
 
