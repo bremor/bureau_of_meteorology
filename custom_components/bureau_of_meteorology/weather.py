@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import zoneinfo
+from copy import deepcopy
 from datetime import UTC, datetime
 
 import iso8601
@@ -71,6 +72,7 @@ class WeatherBase(WeatherEntity):
         self.collector: NewApiCollector = hass_data[COLLECTOR]
         self.coordinator: BomDataUpdateCoordinator = hass_data[COORDINATOR]
         self.location_name: str = location_name
+        self._last_state_signature = None
         self._attr_device_info = DeviceInfo(
             entry_type=DeviceEntryType.SERVICE,
             identifiers={(DOMAIN, self.location_name)},
@@ -154,6 +156,13 @@ class WeatherBase(WeatherEntity):
     @callback
     def _update_callback(self) -> None:
         """Load data from integration."""
+        state = self.state
+        attributes = deepcopy(self.extra_state_attributes or {})
+        attributes.pop("response_timestamp", None)
+        signature = (self.available, state, attributes)
+        if signature == self._last_state_signature:
+            return
+        self._last_state_signature = signature
         self.async_write_ha_state()
 
     @property

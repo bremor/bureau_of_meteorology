@@ -4,6 +4,7 @@ import logging
 import math  # Required for calculated observations (e.g dew point)
 import string
 import zoneinfo
+from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
 
@@ -193,6 +194,7 @@ class SensorBase(CoordinatorEntity[BomDataUpdateCoordinator], SensorEntity):
         self.sensor_name: str = sensor_name
         self.current_state: Any = None
         self.entity_description = description
+        self._last_state_signature = None
 
         self._attr_device_info = DeviceInfo(
             entry_type=DeviceEntryType.SERVICE,
@@ -209,6 +211,13 @@ class SensorBase(CoordinatorEntity[BomDataUpdateCoordinator], SensorEntity):
 
     @callback
     def _update_callback(self) -> None:
+        state = self.state
+        attributes = deepcopy(self.extra_state_attributes or {})
+        attributes.pop("response_timestamp", None)
+        signature = (self.available, state, attributes)
+        if signature == self._last_state_signature:
+            return
+        self._last_state_signature = signature
         self.async_write_ha_state()
 
     @property
