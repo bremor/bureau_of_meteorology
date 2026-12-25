@@ -22,6 +22,7 @@ from .payload_validation import (
     valid_daily,
     valid_hourly,
     valid_optional_daily,
+    valid_place_details,
     valid_three_hourly,
 )
 from .places import forecast_location as validate_forecast_location
@@ -391,7 +392,9 @@ class NewApiCollector:
         self.last_update_success = True
         if self.place_details is None:
             details, success, _invalid = await self._fetch(
-                "place_details", lambda: self.client.place_details(self.place_id)
+                "place_details",
+                lambda: self.client.place_details(self.place_id),
+                valid_place_details,
             )
             if not success or details is None:
                 self.last_update_success = False
