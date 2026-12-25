@@ -23,6 +23,10 @@ def mapping_or_none(value: Any) -> bool:
     return value is None or isinstance(value, dict)
 
 
+def valid_place_details(payload: Any) -> bool:
+    return isinstance(payload, dict) and isinstance(payload.get("place"), dict)
+
+
 def valid_numbers(data: dict[str, Any], keys: tuple[str, ...]) -> bool:
     return all(
         (value := data.get(key)) is None
