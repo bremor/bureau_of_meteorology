@@ -1,0 +1,557 @@
+diff --git a/custom_components/bureau_of_meteorology/PyBoM/api_client.py b/custom_components/bureau_of_meteorology/PyBoM/api_client.py
+index 842e5a2..2debf52 100644
+--- a/custom_components/bureau_of_meteorology/PyBoM/api_client.py
++++ b/custom_components/bureau_of_meteorology/PyBoM/api_client.py
+@@ -13,8 +13,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+ 
+ import aiohttp
+ 
+-from .const import ICON_CODE_MAP, MAP_MDI_ICON
+ from .warning_mapper import map_warning_list
++from .weather_icons import (
++    is_daytime_at,
++    resolve_weather_descriptor,
++    resolve_weather_icon,
++)
+ 
+ API_BASE = "https://api.bom.gov.au/apikey/v1"
+ PLACE_AUTOCOMPLETE_URL = f"{API_BASE}/locations/places/autocomplete"
+@@ -455,18 +459,6 @@ class NewApiPayloadMapper:
+             low_value = 0 if high_value == 0 else None
+         return (low_value, high_value)
+ 
+-    @staticmethod
+-    def _icon_descriptor_from_code(icon_code, *, is_night=None):
+-        descriptor = ICON_CODE_MAP.get(icon_code)
+-        if descriptor == "partly_cloudy":
+-            if is_night is True:
+-                return "partly-cloudy-night"
+-            if is_night is False:
+-                return "partly-cloudy-day"
+-        if descriptor in ("sunny", "clear") and is_night is not None:
+-            return "clear" if is_night else "sunny"
+-        return descriptor
+-
+     @staticmethod
+     def _pick_text_detail(daily_text):
+         air = (daily_text.get("atm") or {}).get("surf_air") or {}
+@@ -726,10 +718,10 @@ class NewApiPayloadMapper:
+                 stamp is not None
+                 and stamp <= now < stamp + timedelta(hours=1)
+                 and descriptor is not None
+-                and descriptor in MAP_MDI_ICON
++                and resolve_weather_icon(descriptor) is not None
+             ):
+                 day["icon_descriptor"] = descriptor
+-                day["mdi_icon"] = MAP_MDI_ICON[descriptor]
++                day["mdi_icon"] = resolve_weather_icon(descriptor)
+                 # The daily icon is derived, not a genuine daily current condition.
+                 # Keep resolve_condition on its freshness-checked hourly path.
+                 day["current_icon_descriptor"] = None
+@@ -762,9 +754,9 @@ class NewApiPayloadMapper:
+                 astro = astro_by_date.get(item.get("date_utc"), {})
+                 text_item = text_by_date.get(item.get("date_utc"), {})
+                 precis_item = precis_by_date.get(item.get("date_utc"), {})
+-                icon_descriptor = cls._icon_descriptor_from_code(
++                icon_descriptor = resolve_weather_descriptor(
+                     (surf_air.get("weather") or {}).get("icon_code"),
+-                    is_night=False,
++                    is_daytime=True,
+                 )
+                 fire_danger, fire_danger_category = cls._fire_danger_category(text_item)
+                 uv_max = radiation.get("uv_clear_sky_max_code")
+@@ -782,9 +774,7 @@ class NewApiPayloadMapper:
+                     "temp_max": temp_max,
+                     "temp_min": temp_min,
+                     "icon_descriptor": icon_descriptor,
+-                    "mdi_icon": MAP_MDI_ICON.get(icon_descriptor)
+-                    if icon_descriptor is not None
+-                    else None,
++                    "mdi_icon": resolve_weather_icon(icon_descriptor),
+                     "short_text": cls._pick_precis_text(precis_item)
+                     or cls._pick_precis_text(text_item),
+                     "extended_text": cls._pick_text_detail(text_item),
+@@ -872,15 +862,12 @@ class NewApiPayloadMapper:
+         )
+         warned_missing_timezone = False
+         for day, item in zip(converted_daily, daily_items, strict=True):
+-            if day["icon_descriptor"] != "sunny":
+-                continue
+             day["current_icon_descriptor"] = day["icon_descriptor"]
+             weather = ((item.get("atm") or {}).get("surf_air") or {}).get(
+                 "weather"
+             ) or {}
+-            original_icon = NewApiPayloadMapper._icon_descriptor_from_code(
+-                weather.get("icon_code")
+-            )
++            original_icon = resolve_weather_descriptor(weather.get("icon_code"))
++            day["current_is_daytime"] = None
+             start = _parse_utc_timestamp(item["date_utc"])
+             if local_timezone is not None:
+                 row_date = (
+@@ -936,12 +923,11 @@ class NewApiPayloadMapper:
+                 day["current_icon_descriptor"] = original_icon
+                 continue
+             if is_today:
+-                if solar_times is None:
+-                    icon = original_icon
+-                else:
+-                    rise, fall = solar_times
+-                    icon = "clear" if now < rise or now >= fall else "sunny"
+-                day["current_icon_descriptor"] = icon
++                is_daytime = is_daytime_at(now, solar_times)
++                day["current_is_daytime"] = is_daytime
++                day["current_icon_descriptor"] = resolve_weather_descriptor(
++                    original_icon, is_daytime
++                )
+ 
+         if before_sunrise and today["temp_min"] is not None:
+             overnight_min = today["temp_min"]
+@@ -997,8 +983,7 @@ class NewApiPayloadMapper:
+                             local_date = hour.astimezone(local_timezone).date()
+                             solar_times = astronomy.get(local_date)
+                             if solar_times is not None:
+-                                sunrise, sunset = solar_times
+-                                is_night = hour < sunrise or hour >= sunset
++                                is_night = not is_daytime_at(hour, solar_times)
+                             elif (
+                                 local_date not in astronomy
+                                 and local_date not in missing_astronomy_dates
+@@ -1036,9 +1021,9 @@ class NewApiPayloadMapper:
+                     bucket_air = ((bucket or {}).get("atm") or {}).get("surf_air") or {}
+                     bucket_precip = bucket_air.get("precip") or {}
+                     rain_min, rain_max = cls._rain_range_from_precip(bucket_precip)
+-                    icon_descriptor = cls._icon_descriptor_from_code(
++                    icon_descriptor = resolve_weather_descriptor(
+                         (bucket_air.get("weather") or {}).get("icon_code"),
+-                        is_night=is_night,
++                        is_daytime=None if is_night is None else not is_night,
+                     )
+                     wind = surf_air.get("wind") or {}
+                     temp = cls._round_forecast_temperature(surf_air.get("temp_cel"))
+@@ -1050,9 +1035,7 @@ class NewApiPayloadMapper:
+                             "time": time_utc,
+                             "temp": temp,
+                             "icon_descriptor": icon_descriptor,
+-                            "mdi_icon": MAP_MDI_ICON.get(icon_descriptor)
+-                            if icon_descriptor is not None
+-                            else None,
++                            "mdi_icon": resolve_weather_icon(icon_descriptor),
+                             "rain_amount_min": rain_min,
+                             "rain_amount_max": rain_max,
+                             "rain_amount_range": (
+diff --git a/custom_components/bureau_of_meteorology/PyBoM/const.py b/custom_components/bureau_of_meteorology/PyBoM/const.py
+index 64a2b85..46d29d0 100644
+--- a/custom_components/bureau_of_meteorology/PyBoM/const.py
++++ b/custom_components/bureau_of_meteorology/PyBoM/const.py
+@@ -19,6 +19,17 @@ ICON_CODE_MAP: dict[int, str] = {
+     17: "light_shower",
+ }
+ 
++# Day/night variants of legacy descriptors (day, night). Other weather
++# conditions do not change with daylight. Keep the public descriptor aliases.
++DAY_NIGHT_DESCRIPTORS: dict[str, tuple[str, str]] = {
++    "sunny": ("sunny", "clear"),
++    "clear": ("sunny", "clear"),
++    "mostly_sunny": ("mostly_sunny", "clear"),
++    "partly_cloudy": ("partly-cloudy-day", "partly-cloudy-night"),
++    "partly-cloudy-day": ("partly-cloudy-day", "partly-cloudy-night"),
++    "partly-cloudy-night": ("partly-cloudy-day", "partly-cloudy-night"),
++}
++
+ MAP_MDI_ICON = {
+     "clear": "mdi:weather-night",
+     "cloudy": "mdi:weather-cloudy",
+diff --git a/custom_components/bureau_of_meteorology/PyBoM/weather_icons.py b/custom_components/bureau_of_meteorology/PyBoM/weather_icons.py
+new file mode 100644
+index 0000000..c9aa836
+--- /dev/null
++++ b/custom_components/bureau_of_meteorology/PyBoM/weather_icons.py
+@@ -0,0 +1,45 @@
++"""Resolve BoM weather icons without I/O or a dependency on Home Assistant."""
++
++from datetime import datetime
++
++from .const import DAY_NIGHT_DESCRIPTORS, ICON_CODE_MAP, MAP_MDI_ICON
++
++
++def resolve_weather_descriptor(
++    condition: int | str | None, is_daytime: bool | None = None
++) -> str | None:
++    """Return the legacy descriptor for a BoM code or known descriptor.
++
++    Unknown daylight preserves the source descriptor for compatibility; it does
++    not assert that it is daytime. Unknown weather remains unknown.
++    """
++    if isinstance(condition, int) and not isinstance(condition, bool):
++        descriptor = ICON_CODE_MAP.get(condition)
++    elif isinstance(condition, str) and condition in MAP_MDI_ICON:
++        descriptor = condition
++    else:
++        return None
++
++    if descriptor is not None and (variants := DAY_NIGHT_DESCRIPTORS.get(descriptor)):
++        if is_daytime is True:
++            return variants[0]
++        if is_daytime is False:
++            return variants[1]
++    return descriptor
++
++
++def resolve_weather_icon(
++    condition: int | str | None, is_daytime: bool | None = None
++) -> str | None:
++    """Return the MDI icon for a BoM code or known descriptor and daylight."""
++    return MAP_MDI_ICON.get(resolve_weather_descriptor(condition, is_daytime))
++
++
++def is_daytime_at(
++    timestamp: datetime, solar_times: tuple[datetime, datetime] | None
++) -> bool | None:
++    """Evaluate an instant against already validated sunrise and sunset."""
++    if solar_times is None:
++        return None
++    sunrise, sunset = solar_times
++    return sunrise <= timestamp < sunset
+diff --git a/custom_components/bureau_of_meteorology/conditions.py b/custom_components/bureau_of_meteorology/conditions.py
+index cbf833c..7b8a51f 100644
+--- a/custom_components/bureau_of_meteorology/conditions.py
++++ b/custom_components/bureau_of_meteorology/conditions.py
+@@ -17,10 +17,20 @@ def _timestamp(value):
+ 
+ def resolve_condition(daily, hourly, cache, location_timezone, valid_descriptors, now):
+     """Prefer today's daily icon, then the current hour from a fresh fetch."""
++    descriptor, source, _ = resolve_condition_with_daytime(
++        daily, hourly, cache, location_timezone, valid_descriptors, now
++    )
++    return descriptor, source
++
++
++def resolve_condition_with_daytime(
++    daily, hourly, cache, location_timezone, valid_descriptors, now
++):
++    """Return the current descriptor, source, and location daylight status."""
+     try:
+         local_zone = ZoneInfo(location_timezone)
+     except (TypeError, ValueError, ZoneInfoNotFoundError):
+-        return None, "unavailable"
++        return None, "unavailable", None
+ 
+     def fresh(key):
+         fetched = cache.get(key, {}).get("timestamp")
+@@ -38,6 +48,7 @@ def resolve_condition(daily, hourly, cache, location_timezone, valid_descriptors
+             else ()
+         )
+ 
++    current_is_daytime = None
+     if fresh("daily_forecasts"):
+         for row in rows(daily):
+             stamp = _timestamp(row.get("date"))
+@@ -46,10 +57,12 @@ def resolve_condition(daily, hourly, cache, location_timezone, valid_descriptors
+                 stamp is not None
+                 and stamp.astimezone(local_zone).date()
+                 == now.astimezone(local_zone).date()
+-                and isinstance(descriptor, str)
+-                and descriptor in valid_descriptors
+             ):
+-                return descriptor, "daily"
++                daytime = row.get("current_is_daytime")
++                if isinstance(daytime, bool):
++                    current_is_daytime = daytime
++                if isinstance(descriptor, str) and descriptor in valid_descriptors:
++                    return descriptor, "daily", current_is_daytime
+ 
+     if fresh("hourly_forecasts"):
+         for row in rows(hourly):
+@@ -61,6 +74,10 @@ def resolve_condition(daily, hourly, cache, location_timezone, valid_descriptors
+                 and isinstance(descriptor, str)
+                 and descriptor in valid_descriptors
+             ):
+-                return descriptor, "hourly"
++                if current_is_daytime is None:
++                    is_night = row.get("is_night")
++                    if isinstance(is_night, bool):
++                        current_is_daytime = not is_night
++                return descriptor, "hourly", current_is_daytime
+ 
+-    return None, "unavailable"
++    return None, "unavailable", None
+diff --git a/custom_components/bureau_of_meteorology/weather.py b/custom_components/bureau_of_meteorology/weather.py
+index fb9a61a..deb9823 100644
+--- a/custom_components/bureau_of_meteorology/weather.py
++++ b/custom_components/bureau_of_meteorology/weather.py
+@@ -25,7 +25,7 @@ from homeassistant.helpers.entity import DeviceInfo
+ from homeassistant.helpers.entity_platform import AddEntitiesCallback
+ 
+ from . import BomDataUpdateCoordinator
+-from .conditions import resolve_condition
++from .conditions import resolve_condition_with_daytime
+ from .const import (
+     ATTRIBUTION,
+     COLLECTOR,
+@@ -36,8 +36,8 @@ from .const import (
+     MODEL_NAME,
+     SHORT_ATTRIBUTION,
+ )
+-from .PyBoM.const import MAP_MDI_ICON
+ from .PyBoM.new_collector import NewApiCollector
++from .PyBoM.weather_icons import resolve_weather_descriptor, resolve_weather_icon
+ 
+ _LOGGER = logging.getLogger(__name__)
+ 
+@@ -213,8 +213,8 @@ class WeatherBase(WeatherEntity):
+     @property
+     def icon(self):
+         """Return the icon."""
+-        descriptor, _ = self._current_condition()
+-        return MAP_MDI_ICON.get(descriptor)
++        descriptor, _, is_daytime = self._current_condition()
++        return resolve_weather_icon(descriptor, is_daytime)
+ 
+     @property
+     def native_temperature_unit(self):
+@@ -249,12 +249,12 @@ class WeatherBase(WeatherEntity):
+     @property
+     def condition(self):
+         """Return the current condition."""
+-        descriptor, _ = self._current_condition()
+-        return MAP_CONDITION.get(descriptor)
++        descriptor, _, is_daytime = self._current_condition()
++        return MAP_CONDITION.get(resolve_weather_descriptor(descriptor, is_daytime))
+ 
+     def _current_condition(self):
+         """Select data for the current date or hour, with a bounded cache age."""
+-        return resolve_condition(
++        return resolve_condition_with_daytime(
+             self.collector.daily_forecasts_data,
+             self.collector.hourly_forecasts_data,
+             self.collector._cache,
+@@ -266,8 +266,8 @@ class WeatherBase(WeatherEntity):
+     @property
+     def extra_state_attributes(self):
+         """Make a fallback or missing condition visible to dashboards and users."""
+-        _, source = self._current_condition()
+-        return {"condition_source": source}
++        _, source, is_daytime = self._current_condition()
++        return {"condition_source": source, "is_daytime": is_daytime}
+ 
+     async def async_update(self):
+         await self.coordinator.async_refresh()
+diff --git a/tests/test_api_client.py b/tests/test_api_client.py
+index a4d0cb5..a02ca72 100644
+--- a/tests/test_api_client.py
++++ b/tests/test_api_client.py
+@@ -21,6 +21,10 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
+     NewApiClient,
+     NewApiPayloadMapper,
+ )
++from custom_components.bureau_of_meteorology.PyBoM.weather_icons import (
++    resolve_weather_descriptor,
++    resolve_weather_icon,
++)
+ 
+ 
+ class Response:
+@@ -1041,9 +1045,8 @@ def test_forecast_mapper_day_night_compatibility(
+ 
+     day = result["daily_forecasts_data"]["data"][0]
+     assert (day["icon_descriptor"], day["mdi_icon"]) == day_icon
+-    expected_current = (
+-        unknown_icon[0] if code == 2 and not with_astronomy else day_icon[0]
+-    )
++    expected_current = day_icon[0] if with_astronomy else unknown_icon[0]
++    assert day["current_is_daytime"] is (True if with_astronomy else None)
+     assert (
+         day.get("current_icon_descriptor", day["icon_descriptor"]) == expected_current
+     )
+@@ -1056,6 +1059,79 @@ def test_forecast_mapper_day_night_compatibility(
+     ]
+ 
+ 
++@pytest.mark.parametrize(
++    ("condition", "daytime", "descriptor", "icon"),
++    [
++        (4, True, "cloudy", "mdi:weather-cloudy"),
++        (4, False, "cloudy", "mdi:weather-cloudy"),
++        (4, None, "cloudy", "mdi:weather-cloudy"),
++        ("cloudy", False, "cloudy", "mdi:weather-cloudy"),
++        (1, False, "clear", "mdi:weather-night"),
++        (2, True, "sunny", "mdi:weather-sunny"),
++        (3, False, "partly-cloudy-night", "mdi:weather-night-partly-cloudy"),
++        (
++            "partly-cloudy-day",
++            False,
++            "partly-cloudy-night",
++            "mdi:weather-night-partly-cloudy",
++        ),
++        ("partly-cloudy-night", True, "partly-cloudy-day", "mdi:weather-partly-cloudy"),
++        ("mostly_sunny", False, "clear", "mdi:weather-night"),
++        (12, False, "rain", "mdi:weather-pouring"),
++        (999, False, None, None),
++        (True, True, None, None),
++        (None, False, None, None),
++        ([], True, None, None),
++    ],
++)
++def test_shared_weather_icon_resolver(condition, daytime, descriptor, icon):
++    assert resolve_weather_descriptor(condition, daytime) == descriptor
++    assert resolve_weather_icon(condition, daytime) == icon
++
++
++@pytest.mark.parametrize(
++    ("code", "current_descriptor", "daily_descriptor"),
++    [(3, "partly-cloudy-night", "partly-cloudy-day"), (4, "cloudy", "cloudy")],
++)
++def test_daily_current_icon_at_night(code, current_descriptor, daily_descriptor):
++    daily = {
++        "fcst": {
++            "daily": [
++                {
++                    "date_utc": "2026-07-22",
++                    "atm": {"surf_air": {"weather": {"icon_code": code}}},
++                }
++            ]
++        }
++    }
++    astronomy = {
++        "fcst": {
++            "daily": [
++                {
++                    "date_utc": "2026-07-22",
++                    "astro": {
++                        "sunrise_utc": "2026-07-21T21:00:00Z",
++                        "sunset_utc": "2026-07-22T08:00:00Z",
++                    },
++                }
++            ]
++        }
++    }
++    result = NewApiPayloadMapper.forecasts_to_legacy(
++        daily,
++        None,
++        None,
++        astronomy,
++        None,
++        now=datetime.fromisoformat("2026-07-22T09:00:00Z"),
++        forecast_timezone="Australia/Brisbane",
++    )
++    row = result["daily_forecasts_data"]["data"][0]
++    assert row["current_icon_descriptor"] == current_descriptor
++    assert row["current_is_daytime"] is False
++    assert row["icon_descriptor"] == daily_descriptor
++
++
+ def test_forecast_mapper_preserves_first_day_labels_and_precis_text_precedence():
+     daily = {
+         "fcst": {
+diff --git a/tests/test_weather_condition_wiring.py b/tests/test_weather_condition_wiring.py
+index 70d340a..94ee0d5 100644
+--- a/tests/test_weather_condition_wiring.py
++++ b/tests/test_weather_condition_wiring.py
+@@ -7,6 +7,7 @@ not a running Home Assistant integration test.
+ 
+ import ast
+ import importlib.util
++import sys
+ import unittest
+ from datetime import UTC, datetime, timezone
+ from pathlib import Path
+@@ -22,6 +23,14 @@ conditions = importlib.util.module_from_spec(spec)
+ spec.loader.exec_module(conditions)
+ 
+ 
++# Import the real framework-independent resolver without loading HA.
++sys.path.insert(0, str(ROOT))
++try:
++    from PyBoM.weather_icons import resolve_weather_descriptor, resolve_weather_icon
++finally:
++    sys.path.pop(0)
++
++
+ def mapping(path, name):
+     for node in ast.parse(path.read_text(encoding="utf-8")).body:
+         if (
+@@ -62,9 +71,10 @@ class WeatherWiringTests(unittest.TestCase):
+             "datetime": SimpleNamespace(now=lambda zone: self.now),
+             "UTC": UTC,
+             "timezone": timezone,
+-            "resolve_condition": conditions.resolve_condition,
++            "resolve_condition_with_daytime": conditions.resolve_condition_with_daytime,
++            "resolve_weather_descriptor": resolve_weather_descriptor,
++            "resolve_weather_icon": resolve_weather_icon,
+             "MAP_CONDITION": mapping(ROOT / "const.py", "MAP_CONDITION"),
+-            "MAP_MDI_ICON": mapping(ROOT / "PyBoM/const.py", "MAP_MDI_ICON"),
+         }
+         exec(  # noqa: S102 - executes only the local production source AST under test.
+             compile(
+@@ -95,16 +105,38 @@ class WeatherWiringTests(unittest.TestCase):
+         self.assertEqual(self.weather.condition, "rainy")
+         self.assertEqual(self.weather.icon, "mdi:weather-pouring")
+         self.assertEqual(
+-            self.weather.extra_state_attributes, {"condition_source": "hourly"}
++            self.weather.extra_state_attributes,
++            {"condition_source": "hourly", "is_daytime": None},
+         )
+         self.assertTrue(self.weather.available)
+ 
++    def test_current_daylight_corrects_partly_cloudy_icon(self):
++        row = self.weather.collector.daily_forecasts_data["data"][0]
++        row.update(icon_descriptor="partly-cloudy-day", current_is_daytime=False)
++        self.assertEqual(self.weather.condition, "partlycloudy")
++        self.assertEqual(self.weather.icon, "mdi:weather-night-partly-cloudy")
++        self.assertEqual(
++            self.weather.extra_state_attributes,
++            {"condition_source": "daily", "is_daytime": False},
++        )
++
++    def test_overcast_at_night_stays_cloudy(self):
++        row = self.weather.collector.hourly_forecasts_data["data"][0]
++        row.update(icon_descriptor="cloudy", is_night=True)
++        self.assertEqual(self.weather.condition, "cloudy")
++        self.assertEqual(self.weather.icon, "mdi:weather-cloudy")
++        self.assertEqual(
++            self.weather.extra_state_attributes,
++            {"condition_source": "hourly", "is_daytime": False},
++        )
++
+     def test_missing_data_does_not_become_sunny(self):
+         self.weather.collector.hourly_forecasts_data = None
+         self.assertIsNone(self.weather.condition)
+         self.assertIsNone(self.weather.icon)
+         self.assertEqual(
+-            self.weather.extra_state_attributes, {"condition_source": "unavailable"}
++            self.weather.extra_state_attributes,
++            {"condition_source": "unavailable", "is_daytime": None},
+         )
+ 
+     def test_daily_icon_is_preferred_when_present(self):
+@@ -114,7 +146,8 @@ class WeatherWiringTests(unittest.TestCase):
+         self.assertEqual(self.weather.condition, "clear-night")
+         self.assertEqual(self.weather.icon, "mdi:weather-night")
+         self.assertEqual(
+-            self.weather.extra_state_attributes, {"condition_source": "daily"}
++            self.weather.extra_state_attributes,
++            {"condition_source": "daily", "is_daytime": None},
+         )
+ 
+     def test_failed_update_marks_weather_unavailable_and_recovery_restores_it(self):
+@@ -136,7 +169,8 @@ class WeatherWiringTests(unittest.TestCase):
+         self.weather.collector._cache["hourly_forecasts"]["timestamp"] -= 901
+         self.assertIsNone(self.weather.condition)
+         self.assertEqual(
+-            self.weather.extra_state_attributes, {"condition_source": "unavailable"}
++            self.weather.extra_state_attributes,
++            {"condition_source": "unavailable", "is_daytime": None},
+         )
+ 
+     def test_clear_descriptor_flows_through_weather_condition(self):
+@@ -146,7 +180,8 @@ class WeatherWiringTests(unittest.TestCase):
+         self.assertEqual(self.weather.condition, "clear-night")
+         self.assertEqual(self.weather.icon, "mdi:weather-night")
+         self.assertEqual(
+-            self.weather.extra_state_attributes, {"condition_source": "hourly"}
++            self.weather.extra_state_attributes,
++            {"condition_source": "hourly", "is_daytime": None},
+         )
+ 
+     def test_legacy_and_v2_icon_descriptors_flow_through_weather_condition(self):

@@ -1,7 +1,7 @@
 """Choose a current condition without inventing weather from missing data."""
 
-from datetime import datetime, timedelta
 import math
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 MAX_CONDITION_CACHE_AGE = 15 * 60
@@ -17,10 +17,20 @@ def _timestamp(value):
 
 def resolve_condition(daily, hourly, cache, location_timezone, valid_descriptors, now):
     """Prefer today's daily icon, then the current hour from a fresh fetch."""
+    descriptor, source, _ = resolve_condition_with_daytime(
+        daily, hourly, cache, location_timezone, valid_descriptors, now
+    )
+    return descriptor, source
+
+
+def resolve_condition_with_daytime(
+    daily, hourly, cache, location_timezone, valid_descriptors, now
+):
+    """Return the current descriptor, source, and location daylight status."""
     try:
         local_zone = ZoneInfo(location_timezone)
     except (TypeError, ValueError, ZoneInfoNotFoundError):
-        return None, "unavailable"
+        return None, "unavailable", None
 
     def fresh(key):
         fetched = cache.get(key, {}).get("timestamp")
@@ -38,6 +48,7 @@ def resolve_condition(daily, hourly, cache, location_timezone, valid_descriptors
             else ()
         )
 
+    current_is_daytime = None
     if fresh("daily_forecasts"):
         for row in rows(daily):
             stamp = _timestamp(row.get("date"))
@@ -46,10 +57,12 @@ def resolve_condition(daily, hourly, cache, location_timezone, valid_descriptors
                 stamp is not None
                 and stamp.astimezone(local_zone).date()
                 == now.astimezone(local_zone).date()
-                and isinstance(descriptor, str)
-                and descriptor in valid_descriptors
             ):
-                return descriptor, "daily"
+                daytime = row.get("current_is_daytime")
+                if isinstance(daytime, bool):
+                    current_is_daytime = daytime
+                if isinstance(descriptor, str) and descriptor in valid_descriptors:
+                    return descriptor, "daily", current_is_daytime
 
     if fresh("hourly_forecasts"):
         for row in rows(hourly):
@@ -61,6 +74,10 @@ def resolve_condition(daily, hourly, cache, location_timezone, valid_descriptors
                 and isinstance(descriptor, str)
                 and descriptor in valid_descriptors
             ):
-                return descriptor, "hourly"
+                if current_is_daytime is None:
+                    is_night = row.get("is_night")
+                    if isinstance(is_night, bool):
+                        current_is_daytime = not is_night
+                return descriptor, "hourly", current_is_daytime
 
-    return None, "unavailable"
+    return None, "unavailable", None

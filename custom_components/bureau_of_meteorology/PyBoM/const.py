@@ -19,6 +19,17 @@ ICON_CODE_MAP: dict[int, str] = {
     17: "light_shower",
 }
 
+# Day/night variants of legacy descriptors (day, night). Other weather
+# conditions do not change with daylight. Keep the public descriptor aliases.
+DAY_NIGHT_DESCRIPTORS: dict[str, tuple[str, str]] = {
+    "sunny": ("sunny", "clear"),
+    "clear": ("sunny", "clear"),
+    "mostly_sunny": ("mostly_sunny", "clear"),
+    "partly_cloudy": ("partly-cloudy-day", "partly-cloudy-night"),
+    "partly-cloudy-day": ("partly-cloudy-day", "partly-cloudy-night"),
+    "partly-cloudy-night": ("partly-cloudy-day", "partly-cloudy-night"),
+}
+
 MAP_MDI_ICON = {
     "clear": "mdi:weather-night",
     "cloudy": "mdi:weather-cloudy",

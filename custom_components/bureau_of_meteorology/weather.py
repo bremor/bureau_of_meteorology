@@ -25,7 +25,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import BomDataUpdateCoordinator
-from .conditions import resolve_condition
+from .conditions import resolve_condition_with_daytime
 from .const import (
     ATTRIBUTION,
     COLLECTOR,
@@ -36,8 +36,8 @@ from .const import (
     MODEL_NAME,
     SHORT_ATTRIBUTION,
 )
-from .PyBoM.const import MAP_MDI_ICON
 from .PyBoM.new_collector import NewApiCollector
+from .PyBoM.weather_icons import resolve_weather_descriptor, resolve_weather_icon
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -213,8 +213,8 @@ class WeatherBase(WeatherEntity):
     @property
     def icon(self):
         """Return the icon."""
-        descriptor, _ = self._current_condition()
-        return MAP_MDI_ICON.get(descriptor)
+        descriptor, _, is_daytime = self._current_condition()
+        return resolve_weather_icon(descriptor, is_daytime)
 
     @property
     def native_temperature_unit(self):
@@ -249,12 +249,12 @@ class WeatherBase(WeatherEntity):
     @property
     def condition(self):
         """Return the current condition."""
-        descriptor, _ = self._current_condition()
-        return MAP_CONDITION.get(descriptor)
+        descriptor, _, is_daytime = self._current_condition()
+        return MAP_CONDITION.get(resolve_weather_descriptor(descriptor, is_daytime))
 
     def _current_condition(self):
         """Select data for the current date or hour, with a bounded cache age."""
-        return resolve_condition(
+        return resolve_condition_with_daytime(
             self.collector.daily_forecasts_data,
             self.collector.hourly_forecasts_data,
             self.collector._cache,
@@ -266,8 +266,8 @@ class WeatherBase(WeatherEntity):
     @property
     def extra_state_attributes(self):
         """Make a fallback or missing condition visible to dashboards and users."""
-        _, source = self._current_condition()
-        return {"condition_source": source}
+        _, source, is_daytime = self._current_condition()
+        return {"condition_source": source, "is_daytime": is_daytime}
 
     async def async_update(self):
         await self.coordinator.async_refresh()
