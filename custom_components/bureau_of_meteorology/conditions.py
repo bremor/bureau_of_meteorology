@@ -51,7 +51,9 @@ def resolve_condition(daily, hourly, cache, location_timezone, valid_descriptors
             ):
                 return descriptor, "daily"
 
-    if fresh("hourly_forecasts"):
+    if fresh("hourly_forecasts") and (
+        "three_hourly_forecasts" not in cache or fresh("three_hourly_forecasts")
+    ):
         for row in rows(hourly):
             stamp = _timestamp(row.get("time"))
             descriptor = row.get("icon_descriptor")
