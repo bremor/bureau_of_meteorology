@@ -13,8 +13,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aiohttp
 
-from .const import ICON_CODE_MAP, MAP_MDI_ICON
 from .warning_mapper import map_warning_list
+from .weather_icons import (
+    is_daytime_at,
+    resolve_weather_descriptor,
+    resolve_weather_icon,
+)
 
 API_BASE = "https://api.bom.gov.au/apikey/v1"
 PLACE_AUTOCOMPLETE_URL = f"{API_BASE}/locations/places/autocomplete"
@@ -456,18 +460,6 @@ class NewApiPayloadMapper:
         return (low_value, high_value)
 
     @staticmethod
-    def _icon_descriptor_from_code(icon_code, *, is_night=None):
-        descriptor = ICON_CODE_MAP.get(icon_code)
-        if descriptor == "partly_cloudy":
-            if is_night is True:
-                return "partly-cloudy-night"
-            if is_night is False:
-                return "partly-cloudy-day"
-        if descriptor in ("sunny", "clear") and is_night is not None:
-            return "clear" if is_night else "sunny"
-        return descriptor
-
-    @staticmethod
     def _pick_text_detail(daily_text):
         air = (daily_text.get("atm") or {}).get("surf_air") or {}
         weather = air.get("weather") or {}
@@ -726,10 +718,10 @@ class NewApiPayloadMapper:
                 stamp is not None
                 and stamp <= now < stamp + timedelta(hours=1)
                 and descriptor is not None
-                and descriptor in MAP_MDI_ICON
+                and resolve_weather_icon(descriptor) is not None
             ):
                 day["icon_descriptor"] = descriptor
-                day["mdi_icon"] = MAP_MDI_ICON[descriptor]
+                day["mdi_icon"] = resolve_weather_icon(descriptor)
                 # The daily icon is derived, not a genuine daily current condition.
                 # Keep resolve_condition on its freshness-checked hourly path.
                 day["current_icon_descriptor"] = None
@@ -762,9 +754,9 @@ class NewApiPayloadMapper:
                 astro = astro_by_date.get(item.get("date_utc"), {})
                 text_item = text_by_date.get(item.get("date_utc"), {})
                 precis_item = precis_by_date.get(item.get("date_utc"), {})
-                icon_descriptor = cls._icon_descriptor_from_code(
+                icon_descriptor = resolve_weather_descriptor(
                     (surf_air.get("weather") or {}).get("icon_code"),
-                    is_night=False,
+                    is_daytime=True,
                 )
                 fire_danger, fire_danger_category = cls._fire_danger_category(text_item)
                 uv_max = radiation.get("uv_clear_sky_max_code")
@@ -782,9 +774,7 @@ class NewApiPayloadMapper:
                     "temp_max": temp_max,
                     "temp_min": temp_min,
                     "icon_descriptor": icon_descriptor,
-                    "mdi_icon": MAP_MDI_ICON.get(icon_descriptor)
-                    if icon_descriptor is not None
-                    else None,
+                    "mdi_icon": resolve_weather_icon(icon_descriptor),
                     "short_text": cls._pick_precis_text(precis_item)
                     or cls._pick_precis_text(text_item),
                     "extended_text": cls._pick_text_detail(text_item),
@@ -872,15 +862,12 @@ class NewApiPayloadMapper:
         )
         warned_missing_timezone = False
         for day, item in zip(converted_daily, daily_items, strict=True):
-            if day["icon_descriptor"] != "sunny":
-                continue
             day["current_icon_descriptor"] = day["icon_descriptor"]
             weather = ((item.get("atm") or {}).get("surf_air") or {}).get(
                 "weather"
             ) or {}
-            original_icon = NewApiPayloadMapper._icon_descriptor_from_code(
-                weather.get("icon_code")
-            )
+            original_icon = resolve_weather_descriptor(weather.get("icon_code"))
+            day["current_is_daytime"] = None
             start = _parse_utc_timestamp(item["date_utc"])
             if local_timezone is not None:
                 row_date = (
@@ -936,12 +923,11 @@ class NewApiPayloadMapper:
                 day["current_icon_descriptor"] = original_icon
                 continue
             if is_today:
-                if solar_times is None:
-                    icon = original_icon
-                else:
-                    rise, fall = solar_times
-                    icon = "clear" if now < rise or now >= fall else "sunny"
-                day["current_icon_descriptor"] = icon
+                is_daytime = is_daytime_at(now, solar_times)
+                day["current_is_daytime"] = is_daytime
+                day["current_icon_descriptor"] = resolve_weather_descriptor(
+                    original_icon, is_daytime
+                )
 
         if before_sunrise and today["temp_min"] is not None:
             overnight_min = today["temp_min"]
@@ -997,8 +983,7 @@ class NewApiPayloadMapper:
                             local_date = hour.astimezone(local_timezone).date()
                             solar_times = astronomy.get(local_date)
                             if solar_times is not None:
-                                sunrise, sunset = solar_times
-                                is_night = hour < sunrise or hour >= sunset
+                                is_night = not is_daytime_at(hour, solar_times)
                             elif (
                                 local_date not in astronomy
                                 and local_date not in missing_astronomy_dates
@@ -1036,9 +1021,9 @@ class NewApiPayloadMapper:
                     bucket_air = ((bucket or {}).get("atm") or {}).get("surf_air") or {}
                     bucket_precip = bucket_air.get("precip") or {}
                     rain_min, rain_max = cls._rain_range_from_precip(bucket_precip)
-                    icon_descriptor = cls._icon_descriptor_from_code(
+                    icon_descriptor = resolve_weather_descriptor(
                         (bucket_air.get("weather") or {}).get("icon_code"),
-                        is_night=is_night,
+                        is_daytime=None if is_night is None else not is_night,
                     )
                     wind = surf_air.get("wind") or {}
                     temp = cls._round_forecast_temperature(surf_air.get("temp_cel"))
@@ -1050,9 +1035,7 @@ class NewApiPayloadMapper:
                             "time": time_utc,
                             "temp": temp,
                             "icon_descriptor": icon_descriptor,
-                            "mdi_icon": MAP_MDI_ICON.get(icon_descriptor)
-                            if icon_descriptor is not None
-                            else None,
+                            "mdi_icon": resolve_weather_icon(icon_descriptor),
                             "rain_amount_min": rain_min,
                             "rain_amount_max": rain_max,
                             "rain_amount_range": (

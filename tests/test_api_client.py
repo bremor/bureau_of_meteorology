@@ -21,6 +21,10 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     NewApiClient,
     NewApiPayloadMapper,
 )
+from custom_components.bureau_of_meteorology.PyBoM.weather_icons import (
+    resolve_weather_descriptor,
+    resolve_weather_icon,
+)
 
 
 class Response:
@@ -1041,9 +1045,8 @@ def test_forecast_mapper_day_night_compatibility(
 
     day = result["daily_forecasts_data"]["data"][0]
     assert (day["icon_descriptor"], day["mdi_icon"]) == day_icon
-    expected_current = (
-        unknown_icon[0] if code == 2 and not with_astronomy else day_icon[0]
-    )
+    expected_current = day_icon[0] if with_astronomy else unknown_icon[0]
+    assert day["current_is_daytime"] is (True if with_astronomy else None)
     assert (
         day.get("current_icon_descriptor", day["icon_descriptor"]) == expected_current
     )
@@ -1054,6 +1057,79 @@ def test_forecast_mapper_day_night_compatibility(
     assert [(row["icon_descriptor"], row["mdi_icon"]) for row in rows] == [
         expected_icons[night] for night in expected_nights
     ]
+
+
+@pytest.mark.parametrize(
+    ("condition", "daytime", "descriptor", "icon"),
+    [
+        (4, True, "cloudy", "mdi:weather-cloudy"),
+        (4, False, "cloudy", "mdi:weather-cloudy"),
+        (4, None, "cloudy", "mdi:weather-cloudy"),
+        ("cloudy", False, "cloudy", "mdi:weather-cloudy"),
+        (1, False, "clear", "mdi:weather-night"),
+        (2, True, "sunny", "mdi:weather-sunny"),
+        (3, False, "partly-cloudy-night", "mdi:weather-night-partly-cloudy"),
+        (
+            "partly-cloudy-day",
+            False,
+            "partly-cloudy-night",
+            "mdi:weather-night-partly-cloudy",
+        ),
+        ("partly-cloudy-night", True, "partly-cloudy-day", "mdi:weather-partly-cloudy"),
+        ("mostly_sunny", False, "clear", "mdi:weather-night"),
+        (12, False, "rain", "mdi:weather-pouring"),
+        (999, False, None, None),
+        (True, True, None, None),
+        (None, False, None, None),
+        ([], True, None, None),
+    ],
+)
+def test_shared_weather_icon_resolver(condition, daytime, descriptor, icon):
+    assert resolve_weather_descriptor(condition, daytime) == descriptor
+    assert resolve_weather_icon(condition, daytime) == icon
+
+
+@pytest.mark.parametrize(
+    ("code", "current_descriptor", "daily_descriptor"),
+    [(3, "partly-cloudy-night", "partly-cloudy-day"), (4, "cloudy", "cloudy")],
+)
+def test_daily_current_icon_at_night(code, current_descriptor, daily_descriptor):
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {"surf_air": {"weather": {"icon_code": code}}},
+                }
+            ]
+        }
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "astro": {
+                        "sunrise_utc": "2026-07-21T21:00:00Z",
+                        "sunset_utc": "2026-07-22T08:00:00Z",
+                    },
+                }
+            ]
+        }
+    }
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-07-22T09:00:00Z"),
+        forecast_timezone="Australia/Brisbane",
+    )
+    row = result["daily_forecasts_data"]["data"][0]
+    assert row["current_icon_descriptor"] == current_descriptor
+    assert row["current_is_daytime"] is False
+    assert row["icon_descriptor"] == daily_descriptor
 
 
 def test_forecast_mapper_preserves_first_day_labels_and_precis_text_precedence():

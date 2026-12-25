@@ -7,6 +7,7 @@ not a running Home Assistant integration test.
 
 import ast
 import importlib.util
+import sys
 import unittest
 from datetime import UTC, datetime, timezone
 from pathlib import Path
@@ -20,6 +21,14 @@ assert spec is not None
 assert spec.loader is not None
 conditions = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(conditions)
+
+
+# Import the real framework-independent resolver without loading HA.
+sys.path.insert(0, str(ROOT))
+try:
+    from PyBoM.weather_icons import resolve_weather_descriptor, resolve_weather_icon
+finally:
+    sys.path.pop(0)
 
 
 def mapping(path, name):
@@ -62,9 +71,10 @@ class WeatherWiringTests(unittest.TestCase):
             "datetime": SimpleNamespace(now=lambda zone: self.now),
             "UTC": UTC,
             "timezone": timezone,
-            "resolve_condition": conditions.resolve_condition,
+            "resolve_condition_with_daytime": conditions.resolve_condition_with_daytime,
+            "resolve_weather_descriptor": resolve_weather_descriptor,
+            "resolve_weather_icon": resolve_weather_icon,
             "MAP_CONDITION": mapping(ROOT / "const.py", "MAP_CONDITION"),
-            "MAP_MDI_ICON": mapping(ROOT / "PyBoM/const.py", "MAP_MDI_ICON"),
         }
         exec(  # noqa: S102 - executes only the local production source AST under test.
             compile(
@@ -95,16 +105,38 @@ class WeatherWiringTests(unittest.TestCase):
         self.assertEqual(self.weather.condition, "rainy")
         self.assertEqual(self.weather.icon, "mdi:weather-pouring")
         self.assertEqual(
-            self.weather.extra_state_attributes, {"condition_source": "hourly"}
+            self.weather.extra_state_attributes,
+            {"condition_source": "hourly", "is_daytime": None},
         )
         self.assertTrue(self.weather.available)
+
+    def test_current_daylight_corrects_partly_cloudy_icon(self):
+        row = self.weather.collector.daily_forecasts_data["data"][0]
+        row.update(icon_descriptor="partly-cloudy-day", current_is_daytime=False)
+        self.assertEqual(self.weather.condition, "partlycloudy")
+        self.assertEqual(self.weather.icon, "mdi:weather-night-partly-cloudy")
+        self.assertEqual(
+            self.weather.extra_state_attributes,
+            {"condition_source": "daily", "is_daytime": False},
+        )
+
+    def test_overcast_at_night_stays_cloudy(self):
+        row = self.weather.collector.hourly_forecasts_data["data"][0]
+        row.update(icon_descriptor="cloudy", is_night=True)
+        self.assertEqual(self.weather.condition, "cloudy")
+        self.assertEqual(self.weather.icon, "mdi:weather-cloudy")
+        self.assertEqual(
+            self.weather.extra_state_attributes,
+            {"condition_source": "hourly", "is_daytime": False},
+        )
 
     def test_missing_data_does_not_become_sunny(self):
         self.weather.collector.hourly_forecasts_data = None
         self.assertIsNone(self.weather.condition)
         self.assertIsNone(self.weather.icon)
         self.assertEqual(
-            self.weather.extra_state_attributes, {"condition_source": "unavailable"}
+            self.weather.extra_state_attributes,
+            {"condition_source": "unavailable", "is_daytime": None},
         )
 
     def test_daily_icon_is_preferred_when_present(self):
@@ -114,7 +146,8 @@ class WeatherWiringTests(unittest.TestCase):
         self.assertEqual(self.weather.condition, "clear-night")
         self.assertEqual(self.weather.icon, "mdi:weather-night")
         self.assertEqual(
-            self.weather.extra_state_attributes, {"condition_source": "daily"}
+            self.weather.extra_state_attributes,
+            {"condition_source": "daily", "is_daytime": None},
         )
 
     def test_failed_update_marks_weather_unavailable_and_recovery_restores_it(self):
@@ -136,7 +169,8 @@ class WeatherWiringTests(unittest.TestCase):
         self.weather.collector._cache["hourly_forecasts"]["timestamp"] -= 901
         self.assertIsNone(self.weather.condition)
         self.assertEqual(
-            self.weather.extra_state_attributes, {"condition_source": "unavailable"}
+            self.weather.extra_state_attributes,
+            {"condition_source": "unavailable", "is_daytime": None},
         )
 
     def test_clear_descriptor_flows_through_weather_condition(self):
@@ -146,7 +180,8 @@ class WeatherWiringTests(unittest.TestCase):
         self.assertEqual(self.weather.condition, "clear-night")
         self.assertEqual(self.weather.icon, "mdi:weather-night")
         self.assertEqual(
-            self.weather.extra_state_attributes, {"condition_source": "hourly"}
+            self.weather.extra_state_attributes,
+            {"condition_source": "hourly", "is_daytime": None},
         )
 
     def test_legacy_and_v2_icon_descriptors_flow_through_weather_condition(self):
