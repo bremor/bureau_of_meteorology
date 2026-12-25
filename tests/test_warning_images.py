@@ -173,3 +173,58 @@ def test_remove_entry_files_refuses_symlink(tmp_path):
     with pytest.raises(ValueError, match="Unsafe cache directory"):
         WarningImageCache.remove_entry_files(tmp_path, "entry")
     assert other_file.read_text() == "keep me"
+
+
+def test_non_rate_limit_image_error_respects_per_image_cooldown(tmp_path):
+    import asyncio
+
+    from PyBoM.warning_images import IMAGE_RETRY_COOLDOWN_SECONDS
+
+    class NotFoundError(Exception):
+        status = 404
+
+    now = [100.0]
+    calls = []
+    fail_first = [True]
+
+    async def fetch(url):
+        calls.append(url)
+        if url == "url-1" and fail_first[0]:
+            raise NotFoundError()
+        return b"\x89PNG\r\n\x1a\n" + url.encode()
+
+    cache = WarningImageCache(
+        tmp_path,
+        "local",
+        "entry",
+        fetch,
+        monotonic=lambda: now[0],
+        wall_time=lambda: 1_767_000_000.0,
+    )
+
+    def warnings():
+        return [
+            {
+                "enrichment_status": "complete",
+                "images": [{"url": "url-1"}, {"url": "url-2"}],
+            }
+        ]
+
+    first = warnings()
+    asyncio.run(cache.apply(first, lambda _warning: "revision"))
+    assert calls == ["url-1", "url-2"]
+    assert first[0]["images"][0]["cache_status"] == "unavailable"
+    assert first[0]["images"][1]["cache_status"] == "cached"
+
+    # Before cooldown expires, url-1 is not retried.
+    now[0] += IMAGE_RETRY_COOLDOWN_SECONDS - 1
+    asyncio.run(cache.apply(warnings(), lambda _warning: "revision"))
+    assert calls == ["url-1", "url-2"]
+
+    # After cooldown expires, url-1 is retried and succeeds.
+    fail_first[0] = False
+    now[0] += 1
+    third = warnings()
+    asyncio.run(cache.apply(third, lambda _warning: "revision"))
+    assert calls == ["url-1", "url-2", "url-1"]
+    assert third[0]["images"][0]["cache_status"] == "cached"
