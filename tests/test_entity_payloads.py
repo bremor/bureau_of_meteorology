@@ -230,8 +230,8 @@ async def test_daily_forecast_dates_work_for_weather_and_current_condition(
 
     assert forecast[0]["datetime"] == local_datetime
     assert resolve_condition(daily, None, cache, "Australia/Perth", {"sunny"}, now) == (
-        "sunny",
-        "daily",
+        None,
+        "unavailable",
     )
 
 
@@ -286,10 +286,23 @@ async def test_weather_current_and_daily_conditions_are_independent(
         now=now,
         forecast_timezone="Australia/Brisbane",
     )["daily_forecasts_data"]
+    # Current weather comes from a separate hour, never the daily icon.
+    hourly = {
+        "data": [
+            {
+                "time": now.replace(minute=0, second=0).isoformat(),
+                "icon_descriptor": "clear" if code == 2 else "sunny",
+            }
+        ]
+    }
     collector = _collector(
         daily_forecasts_data=mapped,
+        hourly_forecasts_data=hourly,
         locations_data={"data": {"timezone": "Australia/Brisbane"}},
-        _cache={"daily_forecasts": {"timestamp": now.timestamp()}},
+        _cache={
+            key: {"timestamp": now.timestamp()}
+            for key in ("daily_forecasts", "hourly_forecasts")
+        },
     )
 
     class FrozenDateTime(datetime):
@@ -302,7 +315,7 @@ async def test_weather_current_and_daily_conditions_are_independent(
 
     assert weather.condition == expected_condition
     assert weather.icon == expected_icon
-    assert weather.extra_state_attributes["condition_source"] == "daily"
+    assert weather.extra_state_attributes["condition_source"] == "hourly"
     assert (await weather.async_forecast_daily())[0]["condition"] == "sunny"
     assert mapped["data"][0]["mdi_icon"] == "mdi:weather-sunny"
     for key, expected in (

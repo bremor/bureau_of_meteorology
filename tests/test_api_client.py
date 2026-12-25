@@ -21,10 +21,6 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     NewApiClient,
     NewApiPayloadMapper,
 )
-from custom_components.bureau_of_meteorology.PyBoM.weather_icons import (
-    resolve_weather_descriptor,
-    resolve_weather_icon,
-)
 
 
 class Response:
@@ -1057,36 +1053,6 @@ def test_forecast_mapper_day_night_compatibility(
     assert [(row["icon_descriptor"], row["mdi_icon"]) for row in rows] == [
         expected_icons[night] for night in expected_nights
     ]
-
-
-@pytest.mark.parametrize(
-    ("condition", "daytime", "descriptor", "icon"),
-    [
-        (4, True, "cloudy", "mdi:weather-cloudy"),
-        (4, False, "cloudy", "mdi:weather-cloudy"),
-        (4, None, "cloudy", "mdi:weather-cloudy"),
-        ("cloudy", False, "cloudy", "mdi:weather-cloudy"),
-        (1, False, "clear", "mdi:weather-night"),
-        (2, True, "sunny", "mdi:weather-sunny"),
-        (3, False, "partly-cloudy-night", "mdi:weather-night-partly-cloudy"),
-        (
-            "partly-cloudy-day",
-            False,
-            "partly-cloudy-night",
-            "mdi:weather-night-partly-cloudy",
-        ),
-        ("partly-cloudy-night", True, "partly-cloudy-day", "mdi:weather-partly-cloudy"),
-        ("mostly_sunny", False, "clear", "mdi:weather-night"),
-        (12, False, "rain", "mdi:weather-pouring"),
-        (999, False, None, None),
-        (True, True, None, None),
-        (None, False, None, None),
-        ([], True, None, None),
-    ],
-)
-def test_shared_weather_icon_resolver(condition, daytime, descriptor, icon):
-    assert resolve_weather_descriptor(condition, daytime) == descriptor
-    assert resolve_weather_icon(condition, daytime) == icon
 
 
 @pytest.mark.parametrize(

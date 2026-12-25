@@ -1,22 +1,14 @@
 """Offline condition regressions, including the WA midnight data gap."""
 
-from datetime import datetime, timezone, timedelta
-import importlib.util
-from pathlib import Path
 import unittest
+from datetime import UTC, datetime, timedelta
 
-PATH = (
-    Path(__file__).resolve().parents[1]
-    / "custom_components/bureau_of_meteorology/conditions.py"
-)
-spec = importlib.util.spec_from_file_location("bom_conditions_under_test", PATH)
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+from custom_components.bureau_of_meteorology import conditions as module
 
 
 class ConditionTests(unittest.TestCase):
     def setUp(self):
-        self.now = datetime(2026, 10, 22, 15, 30, tzinfo=timezone.utc)
+        self.now = datetime(2026, 10, 22, 15, 30, tzinfo=UTC)
         self.cache = {
             key: {"timestamp": self.now.timestamp() - 60}
             for key in ("daily_forecasts", "hourly_forecasts")
@@ -45,9 +37,14 @@ class ConditionTests(unittest.TestCase):
     def test_midnight_gap_uses_current_hour_not_first_hour(self):
         self.assertEqual(self.resolve(), ("rain", "hourly"))
 
-    def test_daily_condition_takes_precedence(self):
+    def test_current_hour_takes_precedence(self):
         self.daily["data"][0]["icon_descriptor"] = "cloudy"
-        self.assertEqual(self.resolve(), ("cloudy", "daily"))
+        self.assertEqual(self.resolve(), ("rain", "hourly"))
+
+    def test_fresh_daily_condition_is_not_current_when_hourly_is_stale(self):
+        self.daily["data"][0]["icon_descriptor"] = "cloudy"
+        self.cache["hourly_forecasts"]["timestamp"] -= 901
+        self.assertEqual(self.resolve(), (None, "unavailable"))
 
     def test_previous_day_daily_data_does_not_override_current_hour(self):
         self.daily["data"][0]["icon_descriptor"] = "sunny"
@@ -88,7 +85,7 @@ class ConditionTests(unittest.TestCase):
         self.hourly["data"].insert(1, "invalid")
         self.assertEqual(self.resolve(), ("rain", "hourly"))
 
-    def test_malformed_daily_descriptors_allow_current_hour_fallback(self):
+    def test_malformed_daily_descriptors_do_not_affect_current_hour(self):
         for descriptor in ([], {}, 42, True):
             with self.subTest(descriptor=descriptor):
                 self.daily["data"][0]["icon_descriptor"] = descriptor

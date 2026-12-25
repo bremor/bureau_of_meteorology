@@ -14,8 +14,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import aiohttp
 
 from .warning_mapper import map_warning_list
-from .weather_icons import (
+from .weather_mapping import (
     is_daytime_at,
+    resolve_weather,
     resolve_weather_descriptor,
     resolve_weather_icon,
 )
@@ -754,7 +755,7 @@ class NewApiPayloadMapper:
                 astro = astro_by_date.get(item.get("date_utc"), {})
                 text_item = text_by_date.get(item.get("date_utc"), {})
                 precis_item = precis_by_date.get(item.get("date_utc"), {})
-                icon_descriptor = resolve_weather_descriptor(
+                presentation = resolve_weather(
                     (surf_air.get("weather") or {}).get("icon_code"),
                     is_daytime=True,
                 )
@@ -773,8 +774,8 @@ class NewApiPayloadMapper:
                     "date": forecast_date,
                     "temp_max": temp_max,
                     "temp_min": temp_min,
-                    "icon_descriptor": icon_descriptor,
-                    "mdi_icon": resolve_weather_icon(icon_descriptor),
+                    "icon_descriptor": presentation.descriptor,
+                    "mdi_icon": presentation.icon,
                     "short_text": cls._pick_precis_text(precis_item)
                     or cls._pick_precis_text(text_item),
                     "extended_text": cls._pick_text_detail(text_item),
@@ -803,8 +804,9 @@ class NewApiPayloadMapper:
                 }
                 converted_daily.append(converted)
 
+            local_astronomy = {}
             if converted_daily:
-                cls._fill_now_block(
+                local_astronomy = cls._fill_now_block(
                     converted_daily,
                     astro_by_date,
                     daily_items,
@@ -815,6 +817,12 @@ class NewApiPayloadMapper:
 
             metadata = daily_payload.get("meta") or {}
             daily_forecasts_data = {
+                # Internal, validated astronomy, independent of the daily icon.
+                "solar_times_by_date": {
+                    local_date.isoformat(): times
+                    for local_date, times in local_astronomy.items()
+                    if times is not None
+                },
                 "metadata": {
                     "response_timestamp": metadata.get("issue_time_utc"),
                     "issue_time": metadata.get("issue_time_utc"),
@@ -951,6 +959,7 @@ class NewApiPayloadMapper:
         # dropped it; dashboards and the weather entity's templow rely on it.
         if today["temp_min"] is None:
             today["temp_min"] = overnight_min
+        return local_astronomy
 
     @classmethod
     def _hourly_forecasts_to_legacy(
@@ -1021,7 +1030,7 @@ class NewApiPayloadMapper:
                     bucket_air = ((bucket or {}).get("atm") or {}).get("surf_air") or {}
                     bucket_precip = bucket_air.get("precip") or {}
                     rain_min, rain_max = cls._rain_range_from_precip(bucket_precip)
-                    icon_descriptor = resolve_weather_descriptor(
+                    presentation = resolve_weather(
                         (bucket_air.get("weather") or {}).get("icon_code"),
                         is_daytime=None if is_night is None else not is_night,
                     )
@@ -1034,8 +1043,8 @@ class NewApiPayloadMapper:
                         {
                             "time": time_utc,
                             "temp": temp,
-                            "icon_descriptor": icon_descriptor,
-                            "mdi_icon": resolve_weather_icon(icon_descriptor),
+                            "icon_descriptor": presentation.descriptor,
+                            "mdi_icon": presentation.icon,
                             "rain_amount_min": rain_min,
                             "rain_amount_max": rain_max,
                             "rain_amount_range": (
