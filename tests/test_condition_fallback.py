@@ -124,6 +124,12 @@ class ConditionTests(unittest.TestCase):
         self.cache = {k: {"timestamp": self.now.timestamp()} for k in self.cache}
         self.assertEqual(self.resolve(), ("cloudy", "hourly"))
 
+    def test_stale_three_hourly_forecast_is_not_used_for_hourly_condition(self):
+        self.cache["three_hourly_forecasts"] = {
+            "timestamp": self.now.timestamp() - 901
+        }
+        self.assertEqual(self.resolve(), (None, "unavailable"))
+
 
 if __name__ == "__main__":
     unittest.main()
