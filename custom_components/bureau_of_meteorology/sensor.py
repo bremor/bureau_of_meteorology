@@ -27,28 +27,28 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import BomDataUpdateCoordinator
 from .const import (
-    ATTR_API_NON_NOW_LABEL,
-    ATTR_API_NON_TEMP_NOW,
-    ATTR_API_NOW_LATER_LABEL,
-    ATTR_API_NOW_TEMP_LATER,
     ATTRIBUTION,
     COLLECTOR,
     CONF_FORECASTS_BASENAME,
     CONF_FORECASTS_CREATE,
     CONF_FORECASTS_DAYS,
-    CONF_FORECASTS_MONITORED,
     CONF_OBSERVATIONS_BASENAME,
     CONF_OBSERVATIONS_CREATE,
-    CONF_OBSERVATIONS_MONITORED,
-    CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     COORDINATOR,
     DOMAIN,
-    FORECAST_SENSOR_TYPES,
     MODEL_NAME,
-    OBSERVATION_SENSOR_TYPES,
     SHORT_ATTRIBUTION,
-    WARNING_SENSOR_TYPES,
+)
+from .entry_settings import (
+    NOW_LATER_FORECAST_KEYS,
+    WARNING_DESCRIPTIONS,
+    configured_forecast_descriptions,
+    configured_observation_descriptions,
+    entry_setting,
+)
+from .entry_settings import (
+    warnings_basename as resolve_warnings_basename,
 )
 from .PyBoM.new_collector import NewApiCollector
 
@@ -64,70 +64,37 @@ async def async_setup_entry(
     hass_data = hass.data[DOMAIN][config_entry.entry_id]
 
     new_entities = []
-    create_observations = config_entry.options.get(
-        CONF_OBSERVATIONS_CREATE, config_entry.data.get(CONF_OBSERVATIONS_CREATE)
-    )
-    create_forecasts = config_entry.options.get(
-        CONF_FORECASTS_CREATE, config_entry.data.get(CONF_FORECASTS_CREATE)
-    )
-    create_warnings = config_entry.options.get(
-        CONF_WARNINGS_CREATE, config_entry.data.get(CONF_WARNINGS_CREATE)
-    )
+    create_observations = entry_setting(config_entry, CONF_OBSERVATIONS_CREATE)
+    create_forecasts = entry_setting(config_entry, CONF_FORECASTS_CREATE)
+    create_warnings = entry_setting(config_entry, CONF_WARNINGS_CREATE)
 
     if create_observations is True:
-        observation_basename = config_entry.options.get(
-            CONF_OBSERVATIONS_BASENAME,
-            config_entry.data.get(CONF_OBSERVATIONS_BASENAME),
-        )
-        observations = config_entry.options.get(
-            CONF_OBSERVATIONS_MONITORED,
-            config_entry.data.get(CONF_OBSERVATIONS_MONITORED, None),
-        )
-
-        for observation in observations:
+        observation_basename = entry_setting(config_entry, CONF_OBSERVATIONS_BASENAME)
+        for description in configured_observation_descriptions(config_entry):
             new_entities.append(
                 ObservationSensor(
                     hass_data,
                     observation_basename,
-                    observation,
-                    next(
-                        description
-                        for description in OBSERVATION_SENSOR_TYPES
-                        if description.key == observation
-                    ),
+                    description.key,
+                    description,
                 )
             )
 
     if create_forecasts is True:
-        forecast_basename = config_entry.options.get(
-            CONF_FORECASTS_BASENAME, config_entry.data.get(CONF_FORECASTS_BASENAME)
-        )
-        forecast_days = config_entry.options.get(
-            CONF_FORECASTS_DAYS, config_entry.data.get(CONF_FORECASTS_DAYS)
-        )
-        forecasts_monitored = config_entry.options.get(
-            CONF_FORECASTS_MONITORED, config_entry.data.get(CONF_FORECASTS_MONITORED)
-        )
+        forecast_basename = entry_setting(config_entry, CONF_FORECASTS_BASENAME)
+        forecast_days = entry_setting(config_entry, CONF_FORECASTS_DAYS, 0) or 0
+        forecast_descriptions = configured_forecast_descriptions(config_entry)
 
         for day in range(forecast_days + 1):
-            for forecast in forecasts_monitored:
-                if forecast in [
-                    ATTR_API_NON_NOW_LABEL,
-                    ATTR_API_NON_TEMP_NOW,
-                    ATTR_API_NOW_LATER_LABEL,
-                    ATTR_API_NOW_TEMP_LATER,
-                ]:
+            for description in forecast_descriptions:
+                if description.key in NOW_LATER_FORECAST_KEYS:
                     if day == 0:
                         new_entities.append(
                             NowLaterSensor(
                                 hass_data,
                                 forecast_basename,
-                                forecast,
-                                next(
-                                    description
-                                    for description in FORECAST_SENSOR_TYPES
-                                    if description.key == forecast
-                                ),
+                                description.key,
+                                description,
                             )
                         )
                 else:
@@ -136,38 +103,22 @@ async def async_setup_entry(
                             hass_data,
                             forecast_basename,
                             day,
-                            forecast,
-                            next(
-                                description
-                                for description in FORECAST_SENSOR_TYPES
-                                if description.key == forecast
-                            ),
+                            description.key,
+                            description,
                         )
                     )
 
     if create_warnings is True:
-        warnings_basename = config_entry.options.get(
-            CONF_WARNINGS_BASENAME,
-            config_entry.data.get(
-                CONF_WARNINGS_BASENAME,
-                config_entry.options.get(
-                    CONF_FORECASTS_BASENAME,
-                    config_entry.data.get(CONF_FORECASTS_BASENAME, None),
-                ),
-            ),
-        )
+        warnings_basename = resolve_warnings_basename(config_entry)
+        warning_description = WARNING_DESCRIPTIONS.get("warnings")
 
-        if warnings_basename is not None:
+        if warnings_basename is not None and warning_description is not None:
             new_entities.append(
                 WarningsSensor(
                     hass_data,
                     warnings_basename,
                     "warnings",
-                    next(
-                        description
-                        for description in WARNING_SENSOR_TYPES
-                        if description.key == "warnings"
-                    ),
+                    warning_description,
                 )
             )
 
