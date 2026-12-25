@@ -22,9 +22,10 @@ If your Home Assistant is older than version 2026.11, you can install the compon
 ### Manual Installation
 
 Download and extract the [latest stable release](https://github.com/bremor/bureau_of_meteorology/releases/latest).
+If there is no `custom_components` directory alongside your Home Assistant
+`configuration.yaml`, create one.
 Copy the entire [`bureau_of_meteorology`](custom_components/bureau_of_meteorology)
-folder from the archive's `custom_components` directory into the
-`custom_components` directory alongside your Home Assistant `configuration.yaml`.
+folder from the archive's `custom_components` directory into that directory.
 Restart Home Assistant.
 
 ## Configuration
