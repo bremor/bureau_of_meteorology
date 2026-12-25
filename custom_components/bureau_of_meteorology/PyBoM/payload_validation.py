@@ -23,6 +23,23 @@ def mapping_or_none(value: Any) -> bool:
     return value is None or isinstance(value, dict)
 
 
+def valid_place_details(payload: Any) -> bool:
+    if not isinstance(payload, dict) or not isinstance(payload.get("place"), dict):
+        return False
+    place = payload["place"]
+    if not mapping_or_none(place.get("coordinate")):
+        return False
+    hierarchy = place.get("location_hierarchy")
+    if not mapping_or_none(hierarchy):
+        return False
+    if isinstance(hierarchy, dict) and not mapping_or_none(hierarchy.get("nearest")):
+        return False
+    gridcells = place.get("gridcells")
+    if not mapping_or_none(gridcells):
+        return False
+    return not isinstance(gridcells, dict) or mapping_or_none(gridcells.get("forecast"))
+
+
 def valid_numbers(data: dict[str, Any], keys: tuple[str, ...]) -> bool:
     return all(
         (value := data.get(key)) is None
