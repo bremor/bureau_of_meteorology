@@ -83,6 +83,7 @@ class WarningImageCache:
         self.index = {}
         self.blocked = False  # Only authorization failures are sticky.
         self._blocked_until = 0.0
+        self._failed_until = {}
         self._monotonic = monotonic
         self._wall_time = wall_time
 
@@ -156,11 +157,13 @@ class WarningImageCache:
                         and attempts < MAX_IMAGE_DOWNLOADS_PER_REFRESH
                         and not self.blocked
                         and self._monotonic() >= self._blocked_until
+                        and self._monotonic() >= self._failed_until.get(key, 0.0)
                     ):
                         attempts += 1
                         body = await self.fetch(image["url"])
                         name = await asyncio.to_thread(self._store, body)
                         self.index[key] = name
+                        self._failed_until.pop(key, None)
                     if name:
                         image["local_url"] = f"{self.prefix}/{name}"
                         image["cache_status"] = "cached"
@@ -174,6 +177,16 @@ class WarningImageCache:
                             retry_after, self._wall_time()
                         )
                         self._blocked_until = max(self._blocked_until, deadline)
+                    else:
+                        self._failed_until[key] = (
+                            self._monotonic() + IMAGE_RETRY_COOLDOWN_SECONDS
+                        )
+        now = self._monotonic()
+        self._failed_until = {
+            key: deadline
+            for key, deadline in self._failed_until.items()
+            if deadline > now
+        }
         # Do not prune while any active warning lacks its details.
         if all(
             w.get("enrichment_status") in ("complete", "not_applicable")
@@ -181,6 +194,11 @@ class WarningImageCache:
         ):
             self.index = {
                 key: name for key, name in self.index.items() if key in active
+            }
+            self._failed_until = {
+                key: deadline
+                for key, deadline in self._failed_until.items()
+                if key in active
             }
             try:
                 await asyncio.to_thread(self._prune, set(self.index.values()))
