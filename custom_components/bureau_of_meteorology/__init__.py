@@ -17,31 +17,24 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
-    ATTR_API_NON_NOW_LABEL,
-    ATTR_API_NON_TEMP_NOW,
-    ATTR_API_NOW_LATER_LABEL,
-    ATTR_API_NOW_TEMP_LATER,
     COLLECTOR,
     CONF_AUTOMATIC_STATION,
     CONF_FORECAST_LOCATION,
     CONF_FORECASTS_BASENAME,
-    CONF_FORECASTS_CREATE,
-    CONF_FORECASTS_DAYS,
-    CONF_FORECASTS_MONITORED,
     CONF_OBSERVATION_STATION,
-    CONF_OBSERVATIONS_BASENAME,
-    CONF_OBSERVATIONS_CREATE,
-    CONF_OBSERVATIONS_MONITORED,
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     CONF_WARNING_ENRICHMENT,
-    CONF_WARNING_IMAGE_CACHE,
-    CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     CONF_WEATHER_NAME,
     COORDINATOR,
     DOMAIN,
     UPDATE_LISTENER,
+)
+from .entry_settings import (
+    entry_setting,
+    expected_entity_keys,
+    warning_image_cache_enabled,
 )
 from .PyBoM.api_client import BoMApiError, NewApiClient
 from .PyBoM.new_collector import NewApiCollector
@@ -149,22 +142,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if latitude is None or longitude is None:
         raise ConfigEntryNotReady("The selected BoM place has no coordinates")
 
-    create_warnings = entry.options.get(
-        CONF_WARNINGS_CREATE, entry.data.get(CONF_WARNINGS_CREATE)
-    )
-    warning_enrichment = entry.options.get(
-        CONF_WARNING_ENRICHMENT, entry.data.get(CONF_WARNING_ENRICHMENT, False)
-    )
+    create_warnings = entry_setting(entry, CONF_WARNINGS_CREATE)
+    warning_enrichment = entry_setting(entry, CONF_WARNING_ENRICHMENT, False)
     client = NewApiClient(async_get_clientsession(hass))
     image_cache = None
-    if (
-        create_warnings is True
-        and warning_enrichment is True
-        and entry.options.get(
-            CONF_WARNING_IMAGE_CACHE, entry.data.get(CONF_WARNING_IMAGE_CACHE, False)
-        )
-        is True
-    ):
+    if warning_image_cache_enabled(entry):
         from .PyBoM.warning_images import WarningImageCache
 
         media_dirs = getattr(getattr(hass, "config", None), "media_dirs", None)
@@ -259,45 +241,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
     if not unload_ok:
         return False
 
-    def setting(key, default=None):
-        return entry.options.get(key, entry.data.get(key, default))
-
-    entities_to_keep = set()
-    if setting(CONF_OBSERVATIONS_CREATE) is True:
-        name = setting(CONF_OBSERVATIONS_BASENAME)
-        for observation in setting(CONF_OBSERVATIONS_MONITORED, []):
-            entities_to_keep.add(("sensor", f"{name}_{observation}"))
-
-    if setting(CONF_FORECASTS_CREATE) is True:
-        name = setting(CONF_FORECASTS_BASENAME)
-        now_fields = {
-            ATTR_API_NON_NOW_LABEL,
-            ATTR_API_NON_TEMP_NOW,
-            ATTR_API_NOW_LATER_LABEL,
-            ATTR_API_NOW_TEMP_LATER,
-        }
-        for forecast in setting(CONF_FORECASTS_MONITORED, []):
-            if forecast in now_fields:
-                entities_to_keep.add(("sensor", f"{name}_{forecast}"))
-            else:
-                for day in range(setting(CONF_FORECASTS_DAYS, 0) + 1):
-                    entities_to_keep.add(("sensor", f"{name}_{day}_{forecast}"))
-
-    if setting(CONF_WARNINGS_CREATE) is True:
-        name = entry.options.get(
-            CONF_WARNINGS_BASENAME,
-            entry.data.get(
-                CONF_WARNINGS_BASENAME,
-                entry.options.get(
-                    CONF_FORECASTS_BASENAME, entry.data.get(CONF_FORECASTS_BASENAME)
-                ),
-            ),
-        )
-        if name is not None:
-            entities_to_keep.add(("sensor", f"{name}_warnings"))
-
-    name = setting(CONF_WEATHER_NAME, "Home")
-    entities_to_keep.update({("weather", name), ("weather", f"{name}_hourly")})
+    entities_to_keep = expected_entity_keys(entry)
     entity_registry = er.async_get(hass)
     for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
         domain = entity.entity_id.partition(".")[0]
@@ -314,11 +258,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
     update_listener = hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER]
     update_listener()
     hass.data[DOMAIN].pop(entry.entry_id)
-    if not (
-        setting(CONF_WARNINGS_CREATE) is True
-        and setting(CONF_WARNING_ENRICHMENT, False) is True
-        and setting(CONF_WARNING_IMAGE_CACHE, False) is True
-    ):
+    if not warning_image_cache_enabled(entry):
         await _async_remove_warning_image_cache(hass, entry)
     return True
 
