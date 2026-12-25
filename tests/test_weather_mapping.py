@@ -1,9 +1,15 @@
 """Unit tests for the shared BoM weather presentation module."""
 
+import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from custom_components.bureau_of_meteorology.PyBoM.const import (
     DAY_NIGHT_DESCRIPTORS,
