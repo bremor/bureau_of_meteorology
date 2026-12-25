@@ -12,14 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from custom_components.bureau_of_meteorology.conditions import resolve_condition
 from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     API_BASE,
+    PICKER_STATION_FILTER,
     PLACE_AUTOCOMPLETE_FILTER,
     BoMApiError,
     NewApiClient,
     NewApiPayloadMapper,
 )
-from custom_components.bureau_of_meteorology.conditions import resolve_condition
 
 
 class Response:
@@ -87,6 +88,18 @@ class Session:
             "/locations/places/details/place/o6051889726",
             {
                 "filter": PLACE_AUTOCOMPLETE_FILTER,
+                "radius": "100000",
+                "nearby_limit": "10",
+            },
+            None,
+        ),
+        (
+            "place_details",
+            ("o6051889726",),
+            {"filter": PICKER_STATION_FILTER},
+            "/locations/places/details/place/o6051889726",
+            {
+                "filter": "nearby_type:bom_stn,capability:SENSOR_TEMPERATURE_DB",
                 "radius": "100000",
                 "nearby_limit": "10",
             },
@@ -391,6 +404,77 @@ def test_observation_mapper_converts_units_and_uses_station_fallbacks():
     assert result["data"]["rain_since_9am"] == 1.2
 
 
+def test_observation_mapper_maps_native_weather_measurements():
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {"dry_bulb_1min_cel": 23.6, "dew_pnt_1min_cel": -2.5},
+                "pres": {"msl_hpa": 1013.25, "qnh_hpa": 999.5},
+                "visibility": {"horiz_m": 750},
+                "wind": {"gust_speed_10m_mps": 5, "gust_speed_10m_max_mps": 10},
+            }
+        },
+    )["data"]
+
+    assert data["weather_dew_point"] == -2.5
+    assert "dew_point" not in data
+    assert data["pressure_msl"] == 1013.25
+    assert data["visibility_kilometre"] == 0.75
+    assert data["current_gust_speed_kilometre"] == 18
+    assert data["gust"]["speed_kilometre"] == 18
+
+
+@pytest.mark.parametrize("value", [None, True, "12", {}, float("nan"), float("inf")])
+def test_observation_mapper_ignores_invalid_optional_measurements(value):
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {"dry_bulb_1min_cel": 23.6, "dew_pnt_1min_cel": value},
+                "pres": {"msl_hpa": value},
+                "visibility": {"horiz_m": value},
+                "wind": {"gust_speed_10m_mps": value, "gust_speed_10m_max_mps": 4},
+            }
+        },
+    )["data"]
+
+    assert data["temp"] == 23.6
+    assert data["weather_dew_point"] is None
+    assert data["pressure_msl"] is None
+    assert data["visibility_kilometre"] is None
+    assert data["current_gust_speed_kilometre"] is None
+    assert data["gust"]["speed_kilometre"] == 14
+
+
+def test_observation_mapper_preserves_zero_optional_measurements():
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {"dew_pnt_1min_cel": 0},
+                "visibility": {"horiz_m": 0},
+                "wind": {"gust_speed_10m_mps": 0, "gust_speed_10m_max_mps": 4},
+            }
+        },
+    )["data"]
+
+    assert data["weather_dew_point"] == 0
+    assert data["visibility_kilometre"] == 0
+    assert data["current_gust_speed_kilometre"] == 0
+    assert data["gust"]["speed_kilometre"] == 0
+
+
+@pytest.mark.parametrize("group", [None, [], "invalid", 42])
+def test_observation_mapper_handles_malformed_optional_groups(group):
+    data = NewApiPayloadMapper.observations_to_legacy(
+        {}, {"obs": {"pres": group, "visibility": group}}
+    )["data"]
+
+    assert data["pressure_msl"] is None
+    assert data["visibility_kilometre"] is None
+
+
 def test_observation_mapper_uses_selected_station_metadata():
     result = NewApiPayloadMapper.observations_to_legacy(
         {
@@ -506,7 +590,7 @@ def test_warning_mapper_preserves_warnings_and_handles_empty_list():
     warnings = [{"id": "warning-1"}]
 
     assert NewApiPayloadMapper.warnings_to_legacy({"warnings": warnings})["data"] == [
-        {"id": "warning-1"}
+        {"id": "warning-1", "icon": "mdi:alert"}
     ]
     assert NewApiPayloadMapper.warnings_to_legacy({"warnings": []})["data"] == []
 
@@ -519,8 +603,8 @@ def test_warning_mapper_preserves_warnings_and_handles_empty_list():
         ("WSW", "Cancellation", [], "severe_weather_warning", "cancelled"),
         ("SWW", "Update", ["CAN"], "severe_weather_warning", "cancelled"),
         ("WFL", "Update", ["BLWMIN"], "flood_warning", "update"),
-        ("WHW", "Alert", ["CAN", "SEV"], "heatwave_warning", "cancelled"),
-        ("WMS", "Update", ["STR", "CAN", "GALE"], "marine_wind_warning", "cancelled"),
+        ("WHW", "Alert", ["CAN", "SEV"], "heatwave_warning", "alert"),
+        ("WMS", "Update", ["STR", "CAN", "GALE"], "marine_wind_warning", "update"),
         ("WOW", "Alert", ["SECURITE"], "ocean_wind_warning", "alert"),
         ("WFW", "Alert", ["EXT"], "fire_weather_warning", "alert"),
         ("WSG", "Cancel", ["CAN"], "sheep_graziers_warning", "cancelled"),
@@ -588,14 +672,21 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
     if not empty:
         expected = [
             {
-                **storm,
+                **{key: value for key, value in storm.items() if value is not None},
                 "type": "severe_thunderstorm_warning",
+                "short_title": "Severe Thunderstorm Warning",
+                "icon": "mdi:weather-lightning",
                 "issue_time": storm["issue_datetime_utc"],
-                "expiry_time": None,
-                "phase": "cancelled",
+                "phase": "update",
             },
-            {**flood, "type": "flood_warning", "phase": "update"},
-            unknown,
+            {
+                **{key: value for key, value in flood.items() if value is not None},
+                "type": "flood_warning",
+                "short_title": "Flood Warning",
+                "icon": "mdi:home-flood",
+                "phase": "update",
+            },
+            {**unknown, "icon": "mdi:alert"},
         ]
     assert result == {
         "metadata": {"response_timestamp": timestamp},
@@ -1256,6 +1347,44 @@ def test_forecast_mapper_leaves_day_night_unknown_when_data_is_unusable(
 
     assert result["hourly_forecasts_data"]["data"][0]["is_night"] is None
     assert log_message in caplog.text
+
+
+def test_forecast_mapper_does_not_warn_for_pre_window_local_date_after_midnight(caplog):
+    hourly = {
+        "meta": {"local_timezone": "Australia/Sydney"},
+        "fcst": [
+            {
+                "1hourly": [
+                    {"time_utc": "2026-12-12T12:00:00Z"},  # 23:00+11:00 on 2026-12-12
+                    {"time_utc": "2026-12-12T13:00:00Z"},  # 00:00+11:00 on 2026-12-13
+                ]
+            }
+        ],
+    }
+    astronomy = {
+        "meta": {"local_timezone": "Australia/Sydney"},
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-12-12T13:00:00Z",  # 2026-12-13 local
+                    "astro": {
+                        "sunrise_utc": "2026-12-12T18:37:00Z",
+                        "sunset_utc": "2026-12-13T09:02:00Z",
+                    },
+                }
+            ]
+        },
+    }
+
+    with caplog.at_level("WARNING"):
+        result = NewApiPayloadMapper.forecasts_to_legacy(
+            None, hourly, None, astronomy, None
+        )
+
+    rows = result["hourly_forecasts_data"]["data"]
+    assert rows[0]["is_night"] is None
+    assert rows[1]["is_night"] is True
+    assert "No astronomical forecast" not in caplog.text
 
 
 def test_forecast_mapper_uses_astronomy_timezone_when_hourly_timezone_is_absent():

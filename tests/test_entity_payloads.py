@@ -4,6 +4,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -12,6 +13,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from homeassistant.components.sensor import SensorEntityDescription
+from homeassistant.const import (
+    UnitOfLength,
+    UnitOfPressure,
+    UnitOfSpeed,
+    UnitOfTemperature,
+)
 from homeassistant.util import slugify
 
 from custom_components.bureau_of_meteorology import weather as weather_platform
@@ -21,6 +28,7 @@ from custom_components.bureau_of_meteorology.const import (
     OBSERVATION_SENSOR_TYPES,
 )
 from custom_components.bureau_of_meteorology.PyBoM.api_client import NewApiPayloadMapper
+from custom_components.bureau_of_meteorology.PyBoM.new_collector import NewApiCollector
 from custom_components.bureau_of_meteorology.PyBoM.payload_validation import valid_date
 from custom_components.bureau_of_meteorology.sensor import (
     ForecastSensor,
@@ -53,12 +61,94 @@ def _hass_data(collector, data=None, add_listener=None):
     return {"collector": collector, "coordinator": coordinator}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entity_class", [WeatherDaily, WeatherHourly])
+async def test_weather_manual_update_refreshes_coordinator(entity_class):
+    collector = _collector()
+    coordinator = SimpleNamespace(
+        data={},
+        last_update_success=True,
+        async_add_listener=lambda *_args, **_kwargs: None,
+        async_refresh=AsyncMock(),
+    )
+    weather = entity_class(
+        {"collector": collector, "coordinator": coordinator},
+        "Home",
+    )
+
+    await weather.async_update()
+
+    coordinator.async_refresh.assert_awaited_once_with()
+
+
 @pytest.mark.parametrize(
     ("temperature", "humidity", "expected"),
     [(25, 50, 13.8), (30, 80, 26.2), (20, 60, 12.0)],
 )
 def test_calculate_dew_point_matches_tetens_formula(temperature, humidity, expected):
     assert calculate_dew_point(temperature, humidity) == expected
+
+
+@pytest.mark.parametrize("entity_class", [WeatherDaily, WeatherHourly])
+def test_native_weather_observations_follow_current_station_snapshot(entity_class):
+    mapped = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {
+                    "dry_bulb_1min_cel": 23.6,
+                    "apparent_1min_cel": 25.25,
+                    "dew_pnt_1min_cel": 17.5,
+                    "rel_hum_percent": 80,
+                },
+                "pres": {"msl_hpa": 1013.25},
+                "visibility": {"horiz_m": 750},
+                "wind": {"gust_speed_10m_mps": 5, "gust_speed_10m_max_mps": 10},
+            }
+        },
+    )
+    NewApiCollector._flatten_observations(mapped["data"])
+    collector = _collector(observations_data=mapped)
+    weather = entity_class(_hass_data(collector), "Darwin")
+    assert weather.native_temperature == 23.6
+    assert weather.humidity == 80
+    assert weather.native_apparent_temperature == 25.3
+    assert weather.native_dew_point == 17.5
+    assert weather.native_pressure == 1013.25
+    assert weather.native_visibility == 0.75
+    assert weather.native_wind_gust_speed == 18
+    assert weather.native_temperature_unit == UnitOfTemperature.CELSIUS
+    assert weather.native_pressure_unit == UnitOfPressure.HPA
+    assert weather.native_visibility_unit == UnitOfLength.KILOMETERS
+    assert weather.native_wind_speed_unit == UnitOfSpeed.KILOMETERS_PER_HOUR
+    assert weather.available
+
+    # A later station snapshot without optional observations must not retain
+    # any values from the previous station or substitute forecast/max gust.
+    mapped = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {"dry_bulb_1min_cel": 24},
+                "wind": {"gust_speed_10m_max_mps": 10},
+            }
+        },
+    )
+    NewApiCollector._flatten_observations(mapped["data"])
+    collector.observations_data = mapped
+    assert weather.native_temperature == 24
+    assert weather.native_apparent_temperature is None
+    assert weather.native_dew_point is None
+    assert weather.native_pressure is None
+    assert weather.native_visibility is None
+    assert weather.native_wind_gust_speed is None
+    assert mapped["data"]["gust_speed_kilometre"] == 36
+    assert weather.available
+
+    collector.last_update_success = False
+    assert not weather.available
+    collector.last_update_success = True
+    assert weather.available
 
 
 @pytest.mark.asyncio
@@ -487,6 +577,35 @@ def test_observation_sensor_state_and_attributes_for_temperature_and_dew_point()
         == "2024-01-01T10:00:00+09:30"
     )
     assert max_sensor.extra_state_attributes["id"] == "abc"
+
+
+@pytest.mark.parametrize("entity_class", [WeatherDaily, WeatherHourly])
+def test_weather_dew_point_does_not_override_observation_sensor(entity_class):
+    mapped = NewApiPayloadMapper.observations_to_legacy(
+        {},
+        {
+            "obs": {
+                "temp": {
+                    "dry_bulb_1min_cel": 25,
+                    "rel_hum_percent": 75,
+                    "dew_pnt_1min_cel": 17.5,
+                },
+            }
+        },
+    )
+    NewApiCollector._flatten_observations(mapped["data"])
+    collector = _collector(observations_data=mapped)
+    coordinator_data = NewApiCollector._coordinator_data(collector)
+    hass_data = _hass_data(collector, coordinator_data)
+    weather = entity_class(hass_data, "Darwin")
+    sensor = ObservationSensor(
+        hass_data, "Darwin", "dew_point", SensorEntityDescription(key="dew_point")
+    )
+
+    assert weather.native_dew_point == 17.5
+    assert sensor.state == 20.3
+    assert sensor.native_value is None
+    assert "dew_point" not in coordinator_data
 
 
 def _observation_sensor(sensor_name):

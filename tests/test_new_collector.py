@@ -1,11 +1,13 @@
 """Tests for the active collector backed by BoM's newer API."""
 
+import asyncio
 import copy
+import json
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, MagicMock, call
 
 import aiohttp
 import pytest
@@ -23,6 +25,7 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     NewApiPayloadMapper,
 )
 from custom_components.bureau_of_meteorology.PyBoM.new_collector import (
+    MAX_RETRIES,
     NewApiCollector,
 )
 from custom_components.bureau_of_meteorology.sensor import WarningsSensor
@@ -220,7 +223,7 @@ async def test_new_collector_loads_and_maps_all_active_data():
     assert collector.daily_forecasts_data["data"][0]["short_text"] == "Fine"
     assert collector.daily_forecasts_data["data"][0]["fire_danger"] == "High"
     assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
-    assert collector.warnings_data["data"] == [{"id": "warning-1"}]
+    assert collector.warnings_data["data"] == [{"id": "warning-1", "icon": "mdi:alert"}]
     assert state["temp"] == 23.6
     assert state["temp_feels_like"] == 25.3
     assert collector.observations_data["data"]["max_temp"]["value"] == 30.1
@@ -523,7 +526,11 @@ async def test_saved_automatic_station_falls_back_and_recovers():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["404", "stale", "invalid"])
-async def test_preferred_station_falls_back_and_recovers(failure):
+async def test_preferred_station_falls_back_and_recovers(failure, monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
     client, preferred = await _preferred_station_client()
     unavailable = copy.deepcopy(preferred)
     if failure == "404":
@@ -602,6 +609,67 @@ async def test_preferred_station_works_without_nearest_station():
 
 
 @pytest.mark.asyncio
+async def test_repeated_primary_404_warns_once_until_station_recovers(caplog):
+    client = FakeApiClient()
+    original = await client.latest_observations("14015")
+    missing = BoMApiError(404, "observations")
+    client.latest_observations = AsyncMock(
+        side_effect=[missing, missing, original, missing]
+    )
+    client.latest_observations_list = AsyncMock(return_value={"obs_list": []})
+    collector = NewApiCollector(client, "p1", -12.40, 130.90)
+
+    def warnings_404():
+        return [
+            record
+            for record in caplog.records
+            if record.levelname == "WARNING" and "returned 404" in record.message
+        ]
+
+    caplog.set_level("DEBUG")
+    for expected in (1, 1, 1, 2):
+        collector._last_update = 0
+        await collector.async_update()
+        assert len(warnings_404()) == expected
+    assert any(
+        record.levelname == "DEBUG" and "returned 404" in record.message
+        for record in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+async def test_stale_answer_ends_a_404_outage(caplog, monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+    client = FakeApiClient()
+    stale = await client.latest_observations("14015")
+    stale["obs"]["datetime_utc"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    missing = BoMApiError(404, "observations")
+    client.latest_observations = AsyncMock(
+        side_effect=[missing, *[stale] * MAX_RETRIES, missing]
+    )
+    client.latest_observations_list = AsyncMock(return_value={"obs_list": []})
+    collector = NewApiCollector(client, "p1", -12.40, 130.90)
+
+    for _ in range(3):
+        collector._last_update = 0
+        await collector.async_update()
+
+    assert (
+        len(
+            [
+                record
+                for record in caplog.records
+                if record.levelname == "WARNING" and "returned 404" in record.message
+            ]
+        )
+        == 2
+    )
+
+
+@pytest.mark.asyncio
 async def test_preferred_station_failure_preserves_cache():
     client, _ = await _preferred_station_client()
     collector = NewApiCollector(client, "p1", -12.46, 130.84, station_id="14016")
@@ -625,7 +693,10 @@ async def test_preferred_station_failure_preserves_cache():
     [
         (timedelta(minutes=30), 0.0, True),
         (timedelta(minutes=30, seconds=1), 20.0, False),
-        (timedelta(seconds=-1), 20.0, False),
+        (timedelta(seconds=-1), 20.0, True),
+        (timedelta(minutes=-5), 20.0, True),
+        (timedelta(minutes=-12), 20.0, True),
+        (timedelta(minutes=-12, seconds=-1), 20.0, False),
         (None, 20.0, False),
         (timedelta(), None, False),
         (timedelta(), "20", False),
@@ -636,6 +707,10 @@ async def test_preferred_station_failure_preserves_cache():
 async def test_nearest_observation_requires_recent_numeric_temperature(
     age, temperature, eligible, monkeypatch
 ):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
     now = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
     monkeypatch.setattr(
         "custom_components.bureau_of_meteorology.PyBoM.new_collector.time.time",
@@ -707,9 +782,9 @@ async def test_malformed_nearest_observation_retries_and_recovers(monkeypatch):
         ),
         (
             "datetime_utc",
-            "2026-12-10T00:00:01+00:00",
+            "2026-12-10T00:12:01+00:00",
             "observation timestamp is in the future",
-            "-1.0 seconds",
+            "-721.0 seconds",
         ),
         (
             "station",
@@ -779,7 +854,11 @@ async def test_no_alternative_station_logs_candidate_summary(nearby, details, ca
 
 
 @pytest.mark.asyncio
-async def test_stale_nearest_uses_fresh_fallback():
+async def test_stale_nearest_uses_fresh_fallback(monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
     client = FakeApiClient()
     details = await client.place_details("p1")
     details["place"]["location_hierarchy"]["nearby"] = [
@@ -986,7 +1065,13 @@ async def test_null_observation_sections_expose_missing_values(section, missing_
     "field",
     ["dry_bulb_1min_cel", "apparent_1min_cel", "dry_bulb_max_cel", "dry_bulb_min_cel"],
 )
-async def test_invalid_observation_temperature_does_not_replace_cache(field):
+async def test_invalid_observation_temperature_does_not_replace_cache(
+    field, monkeypatch
+):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
     client = FakeApiClient()
     collector = NewApiCollector(client, "p1", -12.46, 130.84)
     await collector.async_update()
@@ -1023,6 +1108,10 @@ async def test_null_station_details_use_place_fallback(station):
 async def test_invalid_observation_section_preserves_cache_and_reports_failure(
     caplog, monkeypatch
 ):
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
     timestamp = "2026-07-21T11:00:00Z"
     monkeypatch.setattr(NewApiPayloadMapper, "_timestamp", lambda: timestamp)
     client = FakeApiClient()
@@ -1331,8 +1420,13 @@ async def test_warning_duplicate_ids_throttle_invalid_list_and_clear(monkeypatch
     assert collector.warnings_update_success is True
     assert collector.last_update_success is True
     assert collector.warnings_data["data"] == [
-        {**warnings[0], "type": "severe_thunderstorm_warning"},
-        {**warnings[1], "phase": "cancelled"},
+        {
+            **warnings[0],
+            "type": "severe_thunderstorm_warning",
+            "short_title": "Severe Thunderstorm Warning",
+            "icon": "mdi:weather-lightning",
+        },
+        {**warnings[1], "phase": "cancelled", "icon": "mdi:alert"},
     ]
     client.warnings.assert_awaited_once_with(130.84, -12.46)
     previous = copy.deepcopy(collector.warnings_data)
@@ -1389,14 +1483,51 @@ async def test_observed_warning_types_preserve_list_membership():
     assert collector.warnings_update_success is True
     assert collector.last_update_success is True
     assert collector.warnings_data["data"] == [
-        {**warnings[0], "type": "flood_warning", "phase": "update"},
-        {**warnings[1], "type": "heatwave_warning", "phase": "cancelled"},
-        {**warnings[2], "type": "marine_wind_warning", "phase": "cancelled"},
-        {**warnings[3], "type": "ocean_wind_warning"},
-        {**warnings[4], "type": "fire_weather_warning"},
-        {**warnings[5], "type": "sheep_graziers_warning", "phase": "cancelled"},
-        {**warnings[6], "type": "severe_thunderstorm_warning"},
-        warnings[7],
+        {
+            **warnings[0],
+            "type": "flood_warning",
+            "short_title": "Flood Warning",
+            "icon": "mdi:home-flood",
+            "phase": "update",
+        },
+        {
+            **warnings[1],
+            "type": "heatwave_warning",
+            "short_title": "Heatwave Warning",
+            "icon": "mdi:thermometer-high",
+        },
+        {
+            **warnings[2],
+            "type": "marine_wind_warning",
+            "short_title": "Marine Wind Warning",
+            "icon": "mdi:weather-windy",
+        },
+        {
+            "id": "synthetic-4",
+            "type": "ocean_wind_warning",
+            "short_title": "Ocean Wind Warning",
+            "icon": "mdi:weather-windy",
+        },
+        {
+            **warnings[4],
+            "type": "fire_weather_warning",
+            "short_title": "Fire Weather Warning",
+            "icon": "mdi:fire-alert",
+        },
+        {
+            **warnings[5],
+            "type": "sheep_graziers_warning",
+            "short_title": "Sheep Graziers Warning",
+            "icon": "mdi:sheep",
+            "phase": "cancelled",
+        },
+        {
+            **warnings[6],
+            "type": "severe_thunderstorm_warning",
+            "short_title": "Severe Thunderstorm Warning",
+            "icon": "mdi:weather-lightning",
+        },
+        {**warnings[7], "icon": "mdi:alert"},
     ]
     client.warnings.assert_awaited_once_with(130.84, -12.46)
 
@@ -1488,3 +1619,333 @@ async def test_optional_failure_clears_only_affected_values_and_recovers(
         collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Darwin"
     )
     assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
+
+
+def _enrichment_warning(issue="2026-01-01T00:00:00Z"):
+    return {
+        "id": "IDQ00000",
+        "type": "WFL",
+        "issue_datetime_utc": issue,
+        "severity_code": ["MIN"],
+    }
+
+
+def _enrichment_details(warning, text="Synthetic flood information"):
+    return {
+        "ref": {"product": {"number": warning["id"]}},
+        "meta": {"issue_datetime_utc": warning["issue_datetime_utc"]},
+        "warning": {"id": warning["id"], "info": [{"summary": text}]},
+    }
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_warning_image_cache_constructor(enabled):
+    client = FakeApiClient()
+    cache = object()
+    collector = NewApiCollector(
+        client,
+        "p1",
+        -12.46,
+        130.84,
+        warning_enrichment_enabled=enabled,
+        warning_image_cache=cache,
+    )
+    if enabled:
+        assert collector._warning_enrichment._image_cache is cache
+    else:
+        assert collector._warning_enrichment is None
+
+
+@pytest.mark.asyncio
+async def test_warning_enrichment_disabled_by_default():
+    client = FakeApiClient()
+    warning = _enrichment_warning()
+    client.warnings = AsyncMock(return_value={"warnings": [warning]})
+    client.warning_details = AsyncMock(return_value=_enrichment_details(warning))
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    assert (await collector.async_update())["warnings"] == 1
+    client.warning_details.assert_not_awaited()
+    assert "summary" not in collector.warnings_data["data"][0]
+    assert "enrichment_status" not in collector.warnings_data["data"][0]
+    assert collector.warnings_update_success is True
+    assert collector.last_update_success is True
+
+
+@pytest.mark.asyncio
+async def test_enabled_enrichment_refresh_cache_failure_and_recovery(monkeypatch):
+    client = FakeApiClient()
+    warning = _enrichment_warning()
+    client.warnings = AsyncMock(return_value={"warnings": [warning]})
+    client.warning_details = AsyncMock(return_value=_enrichment_details(warning))
+    collector = NewApiCollector(
+        client, "p1", -12.46, 130.84, warning_enrichment_enabled=True
+    )
+
+    state = await collector.async_update()
+    assert state["warnings"] == 1
+    assert collector.last_update_success is True
+    assert collector.warnings_update_success is True
+    assert collector.warnings_data["data"][0] == {
+        **warning,
+        "type": "flood_warning",
+        "short_title": "Flood Warning",
+        "icon": "mdi:home-flood",
+        "issue_time": warning["issue_datetime_utc"],
+        "summary": "Synthetic flood information",
+        "enrichment_status": "complete",
+    }
+    assert collector._cache["warnings"]["data"] == {"warnings": [warning]}
+    client.warning_details.assert_awaited_once_with(warning["id"])
+
+    # Throttled and unchanged refreshes do not trigger another details call.
+    assert await collector.async_update() == state
+    client.warnings.assert_awaited_once_with(130.84, -12.46)
+    collector._last_update = 0
+    assert (await collector.async_update())["warnings"] == 1
+    client.warning_details.assert_awaited_once_with(warning["id"])
+    previous = copy.deepcopy(collector.warnings_data)
+
+    # A malformed snapshot must not replace the enriched list or clear its cache.
+    collector._last_update = 0
+    client.warnings.return_value = {"warnings": None}
+    assert (await collector.async_update())["warnings"] == 1
+    assert collector.warnings_data == previous
+    assert collector.last_update_success is True
+    assert collector.warnings_update_success is False
+    client.warning_details.assert_awaited_once_with(warning["id"])
+
+    # Transport failures retain the existing global availability behaviour.
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+    collector._last_update = 0
+    client.warnings.side_effect = BoMApiError(503, "warnings")
+    assert (await collector.async_update())["warnings"] == 1
+    assert collector.warnings_data == previous
+    assert collector.last_update_success is False
+    assert collector.warnings_update_success is False
+    client.warning_details.assert_awaited_once_with(warning["id"])
+
+    # Recover with the same revision; it should still be cached.
+    collector._last_update = 0
+    client.warnings.side_effect = None
+    client.warnings.return_value = {"warnings": [warning]}
+    await collector.async_update()
+    assert collector.warnings_data["data"] == previous["data"]
+    assert collector.last_update_success is True
+    assert collector.warnings_update_success is True
+    client.warning_details.assert_awaited_once_with(warning["id"])
+
+    # A fresh revision must not inherit old text when details retrieval fails.
+    updated = _enrichment_warning("2026-01-01T01:00:00Z")
+    collector._last_update = 0
+    client.warnings.return_value = {"warnings": [updated]}
+    client.warning_details.side_effect = TimeoutError
+    assert (await collector.async_update())["warnings"] == 1
+    assert "summary" not in collector.warnings_data["data"][0]
+    assert collector.warnings_data["data"][0]["enrichment_status"] == "unavailable"
+    assert collector.last_update_success is True
+    assert collector.warnings_update_success is True
+    assert client.warning_details.await_count == 2
+
+    # A fresh authoritative clear prunes state; the returning revision can fetch.
+    collector._last_update = 0
+    client.warnings.return_value = {"warnings": []}
+    assert (await collector.async_update())["warnings"] == 0
+    assert collector.warnings_update_success is True
+    assert collector.warnings_data["data"] == []
+    collector._last_update = 0
+    client.warnings.return_value = {"warnings": [updated]}
+    client.warning_details.side_effect = None
+    client.warning_details.return_value = _enrichment_details(updated, "Updated text")
+    assert (await collector.async_update())["warnings"] == 1
+    assert collector.warnings_data["data"][0]["summary"] == "Updated text"
+    assert client.warning_details.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_warning_enrichment_preserves_base_when_orchestration_raises(monkeypatch):
+    client = FakeApiClient()
+    warning = _enrichment_warning()
+    client.warnings = AsyncMock(return_value={"warnings": [warning]})
+    collector = NewApiCollector(
+        client, "p1", -12.46, 130.84, warning_enrichment_enabled=True
+    )
+    enrich = AsyncMock(side_effect=RuntimeError("optional failure"))
+    monkeypatch.setattr(collector._warning_enrichment, "enrich", enrich)
+
+    assert (await collector.async_update())["warnings"] == 1
+    assert collector.warnings_data["data"][0]["id"] == warning["id"]
+    assert "summary" not in collector.warnings_data["data"][0]
+    assert collector.warnings_data["data"][0]["enrichment_status"] == "unavailable"
+    assert collector.last_update_success is True
+    assert collector.warnings_update_success is True
+    enrich.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_warning_enrichment_caches_are_isolated_between_collectors():
+    client = FakeApiClient()
+    warning = _enrichment_warning()
+    client.warnings = AsyncMock(return_value={"warnings": [warning]})
+    client.warning_details = AsyncMock(return_value=_enrichment_details(warning))
+    first, second = (
+        NewApiCollector(
+            client, "p1", -12.46, longitude, warning_enrichment_enabled=True
+        )
+        for longitude in (130.84, 130.85)
+    )
+
+    await first.async_update()
+    await second.async_update()
+    assert client.warning_details.await_count == 2
+    first.warnings_data["data"][0]["summary"] = "Changed by consumer"
+    assert second.warnings_data["data"][0]["summary"] == "Synthetic flood information"
+    first._last_update = 0
+    await first.async_update()
+    assert first.warnings_data["data"][0]["summary"] == "Synthetic flood information"
+    assert client.warning_details.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_enabled_collector_uses_real_details_transport_and_parser():
+    client = FakeApiClient()
+    warning = _enrichment_warning()
+    client.warnings = AsyncMock(return_value={"warnings": [warning]})
+
+    async def chunks(_size):
+        payload = _enrichment_details(warning, "<p>Flood &amp; rain</p>")
+        yield json.dumps(payload).encode()
+
+    response = SimpleNamespace(
+        status=200,
+        headers={},
+        content_type="application/json",
+        content_length=None,
+        content=SimpleNamespace(iter_chunked=chunks),
+    )
+    request = MagicMock()
+    request.__aenter__.return_value = response
+    session = MagicMock()
+    session.get.return_value = request
+    client._session = session
+    collector = NewApiCollector(
+        client, "p1", -12.46, 130.84, warning_enrichment_enabled=True
+    )
+
+    assert (await collector.async_update())["warnings"] == 1
+    assert collector.warnings_data["data"][0]["summary"] == "Flood & rain"
+    assert collector.last_update_success is True
+    assert collector.warnings_update_success is True
+    assert session.get.call_count == 1
+    assert session.get.call_args.args[0].endswith("/warnings/warning/IDQ00000")
+    assert session.get.call_args.kwargs["auto_decompress"] is False
+    request.__aexit__.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_warning_enrichment_duplicate_snapshot_does_not_prune_cache():
+    client = FakeApiClient()
+    warning = _enrichment_warning()
+    client.warnings = AsyncMock(return_value={"warnings": [warning]})
+    client.warning_details = AsyncMock(return_value=_enrichment_details(warning))
+    collector = NewApiCollector(
+        client, "p1", -12.46, 130.84, warning_enrichment_enabled=True
+    )
+    await collector.async_update()
+    collector._last_update = 0
+    client.warnings.return_value = {"warnings": [warning, warning]}
+    assert (await collector.async_update())["warnings"] == 2
+    assert collector.warnings_update_success is True
+    assert all("summary" not in item for item in collector.warnings_data["data"])
+    client.warning_details.assert_awaited_once()
+
+    collector._last_update = 0
+    client.warnings.return_value = {"warnings": [warning]}
+    await collector.async_update()
+    summary = collector.warnings_data["data"][0]["summary"]
+    assert summary == "Synthetic flood information"
+    client.warning_details.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_warning_enrichment_cancellation_propagates_from_collector():
+    client = FakeApiClient()
+    warning = _enrichment_warning()
+    client.warnings = AsyncMock(return_value={"warnings": [warning]})
+    client.warning_details = AsyncMock(side_effect=asyncio.CancelledError)
+    collector = NewApiCollector(
+        client, "p1", -12.46, 130.84, warning_enrichment_enabled=True
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await collector.async_update()
+    client.warning_details.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_collector_publishes_extended_warning_fields_from_one_details_call(
+    enabled,
+):
+    client = FakeApiClient()
+    warning = _enrichment_warning()
+    details = _enrichment_details(warning)
+    details["ref"]["type"] = "WFL"
+    details["warning"].update(
+        {
+            "advice": "<p>Safety Advice:</p><ul><li>Do not enter floodwater.</li></ul>",
+            "next_issue": "Tomorrow afternoon",
+            "validity_text": "Valid until tomorrow",
+            "instruction": "Visit https://example.invalid/flood.",
+        }
+    )
+    details["warning"]["info"].append(
+        {
+            "type": "WFL",
+            "for_text": "Example River",
+            "flood_status": "Moderate flooding",
+            "area": [{"geocode": [{"type": "aac:river_obs_site", "name": "Gauge"}]}],
+            "river_site_obs": [{"height_m": "4.85"}],
+        }
+    )
+    client.warnings = AsyncMock(return_value={"warnings": [warning]})
+    client.warning_details = AsyncMock(return_value=details)
+    collector = NewApiCollector(
+        client, "p1", -12.46, 130.84, warning_enrichment_enabled=enabled
+    )
+
+    assert (await collector.async_update())["warnings"] == 1
+    result = collector.warnings_data["data"][0]
+    assert result["short_title"] == "Flood Warning"
+    assert result["icon"] == "mdi:home-flood"
+    assert collector.warnings_update_success is True
+    assert collector.last_update_success is True
+    if not enabled:
+        for field in (
+            "summary",
+            "details",
+            "safety_advice",
+            "next_issue",
+            "validity_period",
+            "reference_links",
+            "river_heights",
+            "enrichment_status",
+        ):
+            assert field not in result
+        client.warning_details.assert_not_awaited()
+        return
+    assert result["details"] == "Example River\nModerate flooding"
+    assert result["safety_advice"] == (
+        "• Do not enter floodwater.\nVisit https://example.invalid/flood."
+    )
+    assert result["next_issue"] == "Tomorrow afternoon"
+    assert result["validity_period"] == "Valid until tomorrow"
+    assert result["reference_links"] == ["https://example.invalid/flood"]
+    assert result["river_heights"] == [
+        {"location": "Gauge", "height": 4.85, "unit": "m"}
+    ]
+    assert result["enrichment_status"] == "complete"
+    client.warning_details.assert_awaited_once_with(warning["id"])

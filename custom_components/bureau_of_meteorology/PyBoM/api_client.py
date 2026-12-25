@@ -318,6 +318,19 @@ class NewApiClient:
             rows.extend(batch_rows)
         return {**payloads[0], "obs_list": rows}
 
+    async def warning_details(self, product_id: str) -> dict:
+        """Delegate optional details transport using the caller-owned session."""
+        # The transport module imports our shared constants and base exception.
+        from .warning_details_api import fetch_warning_details
+
+        return await fetch_warning_details(self._session, product_id)
+
+    async def warning_image(self, url: str) -> bytes:
+        """Retrieve a validated BoM warning graphic through the shared session."""
+        from .warning_details_api import fetch_warning_image
+
+        return await fetch_warning_image(self._session, url)
+
     async def warnings(self, longitude: float, latitude: float):
         """Fetch warnings with coordinates truncated toward zero to two decimals."""
         lon = Decimal(str(longitude)).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
@@ -356,6 +369,19 @@ class NewApiPayloadMapper:
     @staticmethod
     def _timestamp():
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    @staticmethod
+    def _optional_measurement(group, key, *, minimum=None):
+        """Return a finite numeric observation, without coercing invalid values."""
+        value = group.get(key) if isinstance(group, dict) else None
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and (minimum is None or value >= minimum)
+        ):
+            return value
+        return None
 
     @staticmethod
     def _speed_mps_to_kmh(speed_mps):
@@ -553,10 +579,14 @@ class NewApiPayloadMapper:
             if wind.get("speed_10m_mps") is not None
             else wind.get("speed_10m_avg_mps")
         )
+        current_gust = cls._optional_measurement(wind, "gust_speed_10m_mps", minimum=0)
         gust = (
-            wind.get("gust_speed_10m_mps")
-            if wind.get("gust_speed_10m_mps") is not None
-            else wind.get("gust_speed_10m_max_mps")
+            current_gust
+            if current_gust is not None
+            else cls._optional_measurement(wind, "gust_speed_10m_max_mps", minimum=0)
+        )
+        visibility = cls._optional_measurement(
+            observation.get("visibility"), "horiz_m", minimum=0
         )
 
         return {
@@ -570,6 +600,16 @@ class NewApiPayloadMapper:
                 "temp_feels_like": cls._round_observation_temperature(
                     temp.get("apparent_1min_cel")
                 ),
+                "weather_dew_point": cls._optional_measurement(
+                    temp, "dew_pnt_1min_cel"
+                ),
+                "pressure_msl": cls._optional_measurement(
+                    observation.get("pres"), "msl_hpa", minimum=0
+                ),
+                "visibility_kilometre": (
+                    None if visibility is None else visibility / 1000
+                ),
+                "current_gust_speed_kilometre": cls._speed_mps_to_kmh(current_gust),
                 "wind": {
                     "speed_kilometre": cls._speed_mps_to_kmh(speed),
                     "speed_knot": cls._speed_mps_to_knots(speed),
@@ -936,6 +976,7 @@ class NewApiPayloadMapper:
             local_timezone, astronomy = _astronomy_by_local_date(
                 hourly_payload, astro_payload, astro_items
             )
+            first_astro_date = min(astronomy) if astronomy else None
             missing_astronomy_dates = set()
             three_hourly_buckets = [
                 bucket
@@ -962,10 +1003,22 @@ class NewApiPayloadMapper:
                                 local_date not in astronomy
                                 and local_date not in missing_astronomy_dates
                             ):
-                                _LOGGER.warning(
-                                    "No astronomical forecast for local date %s",
-                                    local_date,
-                                )
+                                if (
+                                    first_astro_date is not None
+                                    and local_date < first_astro_date
+                                ):
+                                    # Hourly forecasts just after midnight can still carry
+                                    # trailing hours from the previous local day after daily
+                                    # astronomy has already rolled forward (#453).
+                                    _LOGGER.debug(
+                                        "No astronomical forecast for pre-window local date %s",
+                                        local_date,
+                                    )
+                                else:
+                                    _LOGGER.warning(
+                                        "No astronomical forecast for local date %s",
+                                        local_date,
+                                    )
                                 missing_astronomy_dates.add(local_date)
                     bucket = None
                     if time_utc is not None:

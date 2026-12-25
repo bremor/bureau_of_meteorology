@@ -22,6 +22,9 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_OBSERVATION_STATION,
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
+    CONF_WARNING_ENRICHMENT,
+    CONF_WARNING_IMAGE_CACHE,
+    CONF_WARNINGS_CREATE,
     DOMAIN,
     UPDATE_LISTENER,
 )
@@ -408,6 +411,47 @@ async def test_unload_preserves_configured_unique_ids_and_removes_deselected(
 
 
 @pytest.mark.asyncio
+async def test_unload_preserves_user_disabled_deselected_entity(setup_env, monkeypatch):
+    hass, entry = setup_env
+    entry.data.update(
+        {
+            "observations_create": True,
+            "observations_basename": "Station",
+            "observations_monitored": ["temp"],
+        }
+    )
+    entry.options = {"observations_monitored": ["humidity"]}
+    listener = MagicMock()
+    hass.data[DOMAIN] = {entry.entry_id: {UPDATE_LISTENER: listener}}
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    registry = SimpleNamespace(async_remove=MagicMock())
+    entities = [
+        SimpleNamespace(
+            entity_id="sensor.user_disabled",
+            unique_id="Station_temp",
+            disabled_by=integration.er.RegistryEntryDisabler.USER,
+        ),
+        SimpleNamespace(
+            entity_id="sensor.no_longer_configured",
+            unique_id="Station_pressure",
+        ),
+    ]
+    monkeypatch.setattr(integration.er, "async_get", lambda _hass: registry)
+    monkeypatch.setattr(
+        integration.er,
+        "async_entries_for_config_entry",
+        lambda _registry, _id: entities,
+    )
+
+    assert await integration.async_unload_entry(hass, entry) is True
+
+    registry.async_remove.assert_called_once_with(
+        entity_id="sensor.no_longer_configured"
+    )
+    listener.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_unload_preserves_warning_using_forecast_basename_fallback(
     setup_env, monkeypatch
 ):
@@ -446,3 +490,203 @@ async def test_unload_failure_leaves_registry_and_listener_untouched(
     registry_get.assert_not_called()
     listener.assert_not_called()
     assert entry.entry_id in hass.data[DOMAIN]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("data", "options", "expected"),
+    [
+        ({}, {}, False),
+        ({CONF_WARNINGS_CREATE: True}, {}, False),
+        ({CONF_WARNING_ENRICHMENT: True}, {}, False),
+        ({CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: True}, {}, True),
+        ({CONF_WARNINGS_CREATE: False, CONF_WARNING_ENRICHMENT: True}, {}, False),
+        ({CONF_WARNINGS_CREATE: True}, {CONF_WARNING_ENRICHMENT: True}, True),
+        (
+            {CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: True},
+            {CONF_WARNING_ENRICHMENT: False},
+            False,
+        ),
+        (
+            {CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: True},
+            {CONF_WARNINGS_CREATE: False},
+            False,
+        ),
+        (
+            {CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: False},
+            {CONF_WARNING_ENRICHMENT: True},
+            True,
+        ),
+        (
+            {CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: True},
+            {CONF_PLACE_ID: "adelaide", CONF_LATITUDE: -34.9, CONF_LONGITUDE: 138.6},
+            True,
+        ),
+        ({CONF_WARNINGS_CREATE: True, CONF_WARNING_ENRICHMENT: "true"}, {}, False),
+    ],
+)
+async def test_setup_warning_enrichment_opt_in(
+    setup_env, monkeypatch, data, options, expected
+):
+    hass, entry = setup_env
+    entry.data.update(data)
+    entry.options = options.copy()
+    original_data = entry.data.copy()
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Melbourne"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+    assert await integration.async_setup_entry(hass, entry) is True
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    assert (collector._warning_enrichment is not None) is expected
+    assert entry.data == original_data
+    assert entry.options == options
+    hass.config_entries.async_update_entry.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_warning_enrichment_option_change_reloads_entry(setup_env):
+    hass, entry = setup_env
+    hass.config_entries.async_reload = AsyncMock()
+    await integration.async_update_options(hass, entry)
+    hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_image_cache_enabled_setup_uses_client_download_callback(
+    setup_env, monkeypatch, tmp_path
+):
+    """Opting into storage must not fail on the client transport interface."""
+    hass, entry = setup_env
+    hass.config = SimpleNamespace(media_dirs={"local": tmp_path})
+    entry.options = {
+        CONF_WARNINGS_CREATE: True,
+        CONF_WARNING_ENRICHMENT: True,
+        CONF_WARNING_IMAGE_CACHE: True,
+    }
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Adelaide"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+    assert await integration.async_setup_entry(hass, entry) is True
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    cache = collector._warning_enrichment._image_cache
+    assert cache is not None
+    assert cache.fetch.__self__ is collector.client
+    assert cache.fetch.__func__ is type(collector.client).warning_image
+    assert cache.root.is_relative_to(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_image_cache_without_media_directory_still_sets_up(
+    setup_env, monkeypatch
+):
+    """Missing optional media storage must not prevent base warnings loading."""
+    hass, entry = setup_env
+    entry.options = {
+        CONF_WARNINGS_CREATE: True,
+        CONF_WARNING_ENRICHMENT: True,
+        CONF_WARNING_IMAGE_CACHE: True,
+    }
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Adelaide"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+    assert await integration.async_setup_entry(hass, entry) is True
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    assert collector._warning_enrichment._image_cache is None
+
+
+@pytest.mark.asyncio
+async def test_unload_preserves_enabled_cache_and_cleans_when_disabled(
+    setup_env, monkeypatch, tmp_path
+):
+    """Ordinary reloads retain images; disabling caching removes only this entry."""
+    from custom_components.bureau_of_meteorology.PyBoM.warning_images import (
+        WarningImageCache,
+    )
+
+    hass, entry = setup_env
+    hass.config = SimpleNamespace(media_dirs={"local": str(tmp_path)})
+    entry.data.update(
+        {
+            CONF_WARNINGS_CREATE: True,
+            CONF_WARNING_ENRICHMENT: True,
+            CONF_WARNING_IMAGE_CACHE: True,
+        }
+    )
+    cache = WarningImageCache(tmp_path, "local", entry.entry_id, None)
+    cache._store(b"\x89PNG\r\n\x1a\nexample")
+    other = WarningImageCache(tmp_path, "local", "different-entry", None)
+    other._store(b"\x89PNG\r\n\x1a\nother")
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
+    monkeypatch.setattr(
+        integration.er,
+        "async_get",
+        lambda _hass: SimpleNamespace(async_remove=MagicMock()),
+    )
+    monkeypatch.setattr(
+        integration.er,
+        "async_entries_for_config_entry",
+        lambda _registry, _id: [],
+    )
+
+    def prepare_unload():
+        hass.data[DOMAIN] = {entry.entry_id: {UPDATE_LISTENER: MagicMock()}}
+
+    prepare_unload()
+    assert await integration.async_unload_entry(hass, entry) is True
+    assert cache.root.is_dir()
+
+    entry.options[CONF_WARNING_IMAGE_CACHE] = False
+    prepare_unload()
+    assert await integration.async_unload_entry(hass, entry) is True
+    assert not cache.root.exists()
+    assert other.root.exists()
+
+
+@pytest.mark.asyncio
+async def test_remove_entry_cleans_cache_even_when_enabled(setup_env, tmp_path):
+    from custom_components.bureau_of_meteorology.PyBoM.warning_images import (
+        WarningImageCache,
+    )
+
+    hass, entry = setup_env
+    hass.config = SimpleNamespace(media_dirs={"local": str(tmp_path)})
+    cache = WarningImageCache(tmp_path, "local", entry.entry_id, None)
+    cache._store(b"\x89PNG\r\n\x1a\nexample")
+
+    await integration.async_remove_entry(hass, entry)
+    assert not cache.root.exists()
+
+
+@pytest.mark.asyncio
+async def test_setup_with_cache_disabled_removes_previous_images(
+    setup_env, monkeypatch, tmp_path
+):
+    """Disabled caching cleans up files even if there is no prior unload."""
+    from custom_components.bureau_of_meteorology.PyBoM.warning_images import (
+        WarningImageCache,
+    )
+
+    hass, entry = setup_env
+    hass.config = SimpleNamespace(media_dirs={"local": str(tmp_path)})
+    entry.options = {
+        CONF_WARNINGS_CREATE: True,
+        CONF_WARNING_ENRICHMENT: True,
+        CONF_WARNING_IMAGE_CACHE: False,
+    }
+    cache = WarningImageCache(tmp_path, "local", entry.entry_id, None)
+    cache._store(b"\x89PNG\r\n\x1a\nexample")
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Adelaide"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+    assert await integration.async_setup_entry(hass, entry) is True
+    assert not cache.root.exists()
+    collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
+    assert collector._warning_enrichment._image_cache is None

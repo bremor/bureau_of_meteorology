@@ -12,10 +12,13 @@ dev = [
     "numpy>=1.26.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
-    "ruff>=0.17.7",
+    "ruff>=0.17.8",
     "pytest-cov>=7.1.0",
     "pyright>=1.1.414",
 ]
 
 [tool.uv]
 package = false
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"

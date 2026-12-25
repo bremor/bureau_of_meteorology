@@ -13,7 +13,12 @@ from homeassistant.components.weather import (
     WeatherEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfSpeed, UnitOfTemperature
+from homeassistant.const import (
+    UnitOfLength,
+    UnitOfPressure,
+    UnitOfSpeed,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
@@ -168,6 +173,43 @@ class WeatherBase(WeatherEntity):
         return self.collector.observations_data["data"]["temp"]
 
     @property
+    def native_apparent_temperature(self):
+        """Return the observed feels-like temperature in Celsius."""
+        return self.collector.observations_data["data"].get("temp_feels_like")
+
+    @property
+    def native_dew_point(self):
+        """Return the BOM-supplied dew point in Celsius."""
+        return self.collector.observations_data["data"].get("weather_dew_point")
+
+    @property
+    def native_pressure(self):
+        """Return mean sea level pressure in hPa."""
+        return self.collector.observations_data["data"].get("pressure_msl")
+
+    @property
+    def native_pressure_unit(self):
+        """Return the native pressure unit."""
+        return UnitOfPressure.HPA
+
+    @property
+    def native_visibility(self):
+        """Return horizontal visibility in kilometres."""
+        return self.collector.observations_data["data"].get("visibility_kilometre")
+
+    @property
+    def native_visibility_unit(self):
+        """Return the native visibility unit."""
+        return UnitOfLength.KILOMETERS
+
+    @property
+    def native_wind_gust_speed(self):
+        """Return current gust speed, not the maximum gust fallback."""
+        return self.collector.observations_data["data"].get(
+            "current_gust_speed_kilometre"
+        )
+
+    @property
     def icon(self):
         """Return the icon."""
         descriptor, _ = self._current_condition()
@@ -227,7 +269,7 @@ class WeatherBase(WeatherEntity):
         return {"condition_source": source}
 
     async def async_update(self):
-        await self.coordinator.async_update()
+        await self.coordinator.async_refresh()
 
 
 class WeatherDaily(WeatherBase):

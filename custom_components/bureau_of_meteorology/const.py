@@ -29,6 +29,8 @@ CONF_OBSERVATIONS_BASENAME: Final = "observations_basename"
 CONF_OBSERVATIONS_CREATE: Final = "observations_create"
 CONF_OBSERVATIONS_MONITORED: Final = "observations_monitored"
 CONF_WARNINGS_CREATE: Final = "warnings_create"
+CONF_WARNING_IMAGE_CACHE: Final = "warning_image_cache"
+CONF_WARNING_ENRICHMENT: Final = "warning_enrichment"
 CONF_WARNINGS_BASENAME: Final = "warnings_basename"
 CONF_PLACE_ID: Final = "place_id"
 CONF_PLACE_NAME: Final = "place_name"
@@ -44,12 +46,12 @@ MAP_CONDITION: Final = {
     "clear": "clear-night",
     "cloudy": "cloudy",
     "cyclone": "exceptional",
-    "dust": "fog",
-    "dusty": "fog",
+    "dust": "cloudy",
+    "dusty": "cloudy",
     "fog": "fog",
     "frost": "snowy",
-    "haze": "fog",
-    "hazy": "fog",
+    "haze": "cloudy",
+    "hazy": "cloudy",
     "heavy_shower": "rainy",
     "heavy_showers": "rainy",
     "light_rain": "rainy",

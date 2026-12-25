@@ -20,17 +20,21 @@ If you are running Home Assistant version 2026.11 or newer, use the [Marketplace
 If your Home Assistant is older than version 2026.11, you can install the component via the Marketplace's predecessor, [HACS](https://hacs.xyz/) (Home Assistant Community Store). If you do not have HACS installed, it will be necessary to install it first.
 
 ### Manual Installation
+
 Download the [latest stable release](https://github.com/bremor/bureau_of_meteorology/releases/latest) in either 'zip' or 'tar.gz' format, extract the archive, and copy the files in a new 'custom_components/bureau_of_meteorology' directory in your Home Assistant installation.
 
 ## Configuration
+
 After installation (which puts the files in place), the integration needs to be added to your Home Assistant instance to make it active, and then configured for your needs.
 
 ### Assisted
+
 This link will open your Home Assistant instance (if you are on the same network) and begin the process of setting up the Bureau of Meteorology integration.
 
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=bureau_of_meteorology)
 
 ### Manual
+
 After you have installed the custom component (see above):
 
 1. Goto the `Configuration` -> `Integrations` page.
