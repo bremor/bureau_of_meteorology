@@ -455,20 +455,18 @@ class ForecastSensor(SensorBase):
                 .astimezone(tzinfo)
                 .isoformat()
             )
+            forecast = self.collector.daily_forecasts_data["data"][self.day]
+            fire_danger_category = forecast.get("fire_danger_category")
             if (
                 self.sensor_name == "fire_danger"
-                and self.current_state is not None
-                and self.collector.daily_forecasts_data["data"][self.day][
-                    "fire_danger_category"
-                ]["default_colour"]
+                and forecast.get("fire_danger") is not None
+                and isinstance(fire_danger_category, dict)
+                and fire_danger_category.get("default_colour")
             ):
-                fire_danger_category = self.collector.daily_forecasts_data["data"][
-                    self.day
-                ]["fire_danger_category"]
                 attr["color_fill"] = fire_danger_category["default_colour"]
                 attr["color_text"] = (
                     "#ffffff"
-                    if fire_danger_category["text"] == "Catastrophic"
+                    if fire_danger_category.get("text") == "Catastrophic"
                     else "#000000"
                 )
             if self.sensor_name.startswith("extended"):
@@ -522,7 +520,7 @@ class WarningsSensor(SensorBase):
     @property
     def extra_state_attributes(self):
         """Return the state attributes of the sensor."""
-        attr = self.collector.warnings_data["metadata"]
+        attr = dict(self.collector.warnings_data["metadata"])
         attr[ATTR_ATTRIBUTION] = ATTRIBUTION
         attr["warnings"] = self.collector.warnings_data["data"]
         return attr
@@ -565,7 +563,7 @@ class NowLaterSensor(SensorBase):
     @property
     def extra_state_attributes(self):
         """Return the state attributes of the sensor."""
-        attr = self.collector.daily_forecasts_data["metadata"]
+        attr = dict(self.collector.daily_forecasts_data["metadata"])
         attr[ATTR_ATTRIBUTION] = ATTRIBUTION
         return attr
 
