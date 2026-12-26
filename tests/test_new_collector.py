@@ -1423,10 +1423,16 @@ async def test_warning_duplicate_ids_throttle_invalid_list_and_clear(monkeypatch
         {
             **warnings[0],
             "type": "severe_thunderstorm_warning",
+            "type_code": "WST",
             "short_title": "Severe Thunderstorm Warning",
             "icon": "mdi:weather-lightning",
         },
-        {**warnings[1], "phase": "cancelled", "icon": "mdi:alert"},
+        {
+            **warnings[1],
+            "phase": "cancelled",
+            "icon": "mdi:alert",
+            "type_code": "UNKNOWN",
+        },
     ]
     client.warnings.assert_awaited_once_with(130.84, -12.46)
     previous = copy.deepcopy(collector.warnings_data)
@@ -1486,6 +1492,7 @@ async def test_observed_warning_types_preserve_list_membership():
         {
             **warnings[0],
             "type": "flood_warning",
+            "type_code": "WFL",
             "short_title": "Flood Warning",
             "icon": "mdi:home-flood",
             "phase": "update",
@@ -1493,30 +1500,35 @@ async def test_observed_warning_types_preserve_list_membership():
         {
             **warnings[1],
             "type": "heatwave_warning",
+            "type_code": "WHW",
             "short_title": "Heatwave Warning",
             "icon": "mdi:thermometer-high",
         },
         {
             **warnings[2],
             "type": "marine_wind_warning",
+            "type_code": "WMS",
             "short_title": "Marine Wind Warning",
             "icon": "mdi:weather-windy",
         },
         {
             "id": "synthetic-4",
             "type": "ocean_wind_warning",
+            "type_code": "WOW",
             "short_title": "Ocean Wind Warning",
             "icon": "mdi:weather-windy",
         },
         {
             **warnings[4],
             "type": "fire_weather_warning",
+            "type_code": "WFW",
             "short_title": "Fire Weather Warning",
             "icon": "mdi:fire-alert",
         },
         {
             **warnings[5],
             "type": "sheep_graziers_warning",
+            "type_code": "WSG",
             "short_title": "Sheep Graziers Warning",
             "icon": "mdi:sheep",
             "phase": "cancelled",
@@ -1524,10 +1536,11 @@ async def test_observed_warning_types_preserve_list_membership():
         {
             **warnings[6],
             "type": "severe_thunderstorm_warning",
+            "type_code": "WST",
             "short_title": "Severe Thunderstorm Warning",
             "icon": "mdi:weather-lightning",
         },
-        {**warnings[7], "icon": "mdi:alert"},
+        {**warnings[7], "type_code": "UNKNOWN", "icon": "mdi:alert"},
     ]
     client.warnings.assert_awaited_once_with(130.84, -12.46)
 
@@ -1689,6 +1702,7 @@ async def test_enabled_enrichment_refresh_cache_failure_and_recovery(monkeypatch
     assert collector.warnings_data["data"][0] == {
         **warning,
         "type": "flood_warning",
+        "type_code": "WFL",
         "short_title": "Flood Warning",
         "icon": "mdi:home-flood",
         "issue_time": warning["issue_datetime_utc"],
