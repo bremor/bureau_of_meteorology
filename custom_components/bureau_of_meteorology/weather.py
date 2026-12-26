@@ -25,19 +25,18 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import BomDataUpdateCoordinator
-from .conditions import resolve_condition
+from .conditions import resolve_current_weather
 from .const import (
     ATTRIBUTION,
     COLLECTOR,
     CONF_WEATHER_NAME,
     COORDINATOR,
     DOMAIN,
-    MAP_CONDITION,
     MODEL_NAME,
     SHORT_ATTRIBUTION,
 )
-from .PyBoM.const import MAP_MDI_ICON
 from .PyBoM.new_collector import NewApiCollector
+from .PyBoM.weather_mapping import resolve_weather
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,7 +94,7 @@ class WeatherBase(WeatherEntity):
                 .replace(tzinfo=None)
                 .isoformat(),
                 native_temperature=data["temp_max"],
-                condition=MAP_CONDITION.get(data["icon_descriptor"]),
+                condition=resolve_weather(data["icon_descriptor"]).condition,
                 native_templow=data["temp_min"],
                 native_precipitation=data["rain_amount_max"],
                 precipitation_probability=data["rain_chance"],
@@ -131,7 +130,7 @@ class WeatherBase(WeatherEntity):
                 .replace(tzinfo=None)
                 .isoformat(),
                 native_temperature=data["temp"],
-                condition=MAP_CONDITION.get(data["icon_descriptor"]),
+                condition=resolve_weather(data["icon_descriptor"]).condition,
                 native_precipitation=data["rain_amount_max"],
                 precipitation_probability=data["rain_chance"],
                 wind_bearing=data["wind_direction"],
@@ -213,8 +212,8 @@ class WeatherBase(WeatherEntity):
     @property
     def icon(self):
         """Return the icon."""
-        descriptor, _ = self._current_condition()
-        return MAP_MDI_ICON.get(descriptor)
+        presentation, _, _ = self._current_condition()
+        return presentation.icon
 
     @property
     def native_temperature_unit(self):
@@ -249,25 +248,24 @@ class WeatherBase(WeatherEntity):
     @property
     def condition(self):
         """Return the current condition."""
-        descriptor, _ = self._current_condition()
-        return MAP_CONDITION.get(descriptor)
+        presentation, _, _ = self._current_condition()
+        return presentation.condition
 
     def _current_condition(self):
-        """Select data for the current date or hour, with a bounded cache age."""
-        return resolve_condition(
+        """Select current weather and calculate daylight at the actual instant."""
+        return resolve_current_weather(
             self.collector.daily_forecasts_data,
             self.collector.hourly_forecasts_data,
             self.collector._cache,
             (self.collector.locations_data or {}).get("data", {}).get("timezone"),
-            MAP_CONDITION,
             datetime.now(UTC),
         )
 
     @property
     def extra_state_attributes(self):
         """Make a fallback or missing condition visible to dashboards and users."""
-        _, source = self._current_condition()
-        return {"condition_source": source}
+        _, source, is_daytime = self._current_condition()
+        return {"condition_source": source, "is_daytime": is_daytime}
 
     async def async_update(self):
         await self.coordinator.async_refresh()

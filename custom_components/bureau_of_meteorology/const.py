@@ -14,6 +14,8 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 
+from .PyBoM import const as bom_const
+
 ATTRIBUTION: Final = "Data provided by the Australian Bureau of Meteorology"
 SHORT_ATTRIBUTION: Final = "Australian Bureau of Meteorology"
 MODEL_NAME: Final = "Weather Sensor"
@@ -42,37 +44,8 @@ CONF_AUTOMATIC_STATION: Final = "automatic_station"
 COORDINATOR: Final = "coordinator"
 DOMAIN: Final = "bureau_of_meteorology"
 
-MAP_CONDITION: Final = {
-    "clear": "clear-night",
-    "cloudy": "cloudy",
-    "cyclone": "exceptional",
-    "dust": "cloudy",
-    "dusty": "cloudy",
-    "fog": "fog",
-    "frost": "snowy",
-    "haze": "cloudy",
-    "hazy": "cloudy",
-    "heavy_shower": "rainy",
-    "heavy_showers": "rainy",
-    "light_rain": "rainy",
-    "light_shower": "rainy",
-    "light_showers": "rainy",
-    "mostly_sunny": "sunny",
-    "partly-cloudy-day": "partlycloudy",
-    "partly-cloudy-night": "partlycloudy",
-    "partly_cloudy": "partlycloudy",
-    "rain": "rainy",
-    "shower": "rainy",
-    "showers": "rainy",
-    "snow": "snowy",
-    "storm": "lightning-rainy",
-    "storms": "lightning-rainy",
-    "sunny": "sunny",
-    "tropical_cyclone": "exceptional",
-    "wind": "windy",
-    "windy": "windy",
-    None: None,
-}
+# Preserve the existing integration-level constant without duplicating its data.
+MAP_CONDITION: Final = bom_const.MAP_CONDITION
 
 ATTR_API_TEMP: Final = "temp"
 ATTR_API_TEMP_FEELS_LIKE: Final = "temp_feels_like"
