@@ -244,18 +244,14 @@ async def _async_remove_warning_image_cache(hass: HomeAssistant, entry: ConfigEn
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove entry-owned image files when the config entry is deleted."""
+    """Remove entry-owned image files and the hourly migration notice."""
     await _async_remove_warning_image_cache(hass, entry)
+    async_clear_hourly_deprecation(hass, entry)
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry):
     """Handle config entry updates."""
     await hass.config_entries.async_reload(entry.entry_id)
-
-
-async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Clear the migration notice when a config entry is removed."""
-    async_clear_hourly_deprecation(hass, entry)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):

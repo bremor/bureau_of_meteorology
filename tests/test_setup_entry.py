@@ -15,6 +15,7 @@ from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from custom_components import bureau_of_meteorology as integration
+from custom_components.bureau_of_meteorology import weather_deprecation
 from custom_components.bureau_of_meteorology.const import (
     COLLECTOR,
     CONF_AUTOMATIC_STATION,
@@ -649,18 +650,37 @@ async def test_unload_preserves_enabled_cache_and_cleans_when_disabled(
 
 
 @pytest.mark.asyncio
-async def test_remove_entry_cleans_cache_even_when_enabled(setup_env, tmp_path):
+async def test_remove_entry_cleans_cache_even_when_enabled(
+    setup_env, monkeypatch, tmp_path
+):
+    """Deleting an entry removes its images and its migration notice only."""
     from custom_components.bureau_of_meteorology.PyBoM.warning_images import (
         WarningImageCache,
     )
 
     hass, entry = setup_env
     hass.config = SimpleNamespace(media_dirs={"local": str(tmp_path)})
+    entry.options.update(
+        {
+            CONF_WARNINGS_CREATE: True,
+            CONF_WARNING_ENRICHMENT: True,
+            CONF_WARNING_IMAGE_CACHE: True,
+        }
+    )
+    delete_issue = MagicMock()
+    monkeypatch.setattr(weather_deprecation.ir, "async_delete_issue", delete_issue)
     cache = WarningImageCache(tmp_path, "local", entry.entry_id, None)
     cache._store(b"\x89PNG\r\n\x1a\nexample")
+    other = WarningImageCache(tmp_path, "local", "different-entry", None)
+    other._store(b"\x89PNG\r\n\x1a\nother")
 
     await integration.async_remove_entry(hass, entry)
+
     assert not cache.root.exists()
+    assert other.root.exists()
+    delete_issue.assert_called_once_with(
+        hass, DOMAIN, f"hourly_weather_deprecated_{entry.entry_id}"
+    )
 
 
 @pytest.mark.asyncio
