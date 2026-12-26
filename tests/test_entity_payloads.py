@@ -1,6 +1,7 @@
 """Tests for entity behavior consuming the new API collector's mapped payloads."""
 
 import sys
+from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,8 @@ if str(ROOT) not in sys.path:
 
 from homeassistant.components.sensor import SensorEntityDescription
 from homeassistant.const import (
+    ATTR_ATTRIBUTION,
+    ATTR_DATE,
     UnitOfLength,
     UnitOfPressure,
     UnitOfSpeed,
@@ -24,15 +27,19 @@ from homeassistant.util import slugify
 from custom_components.bureau_of_meteorology import weather as weather_platform
 from custom_components.bureau_of_meteorology.conditions import resolve_condition
 from custom_components.bureau_of_meteorology.const import (
+    ATTRIBUTION,
     FORECAST_SENSOR_TYPES,
     OBSERVATION_SENSOR_TYPES,
+    WARNING_SENSOR_TYPES,
 )
 from custom_components.bureau_of_meteorology.PyBoM.api_client import NewApiPayloadMapper
 from custom_components.bureau_of_meteorology.PyBoM.new_collector import NewApiCollector
 from custom_components.bureau_of_meteorology.PyBoM.payload_validation import valid_date
 from custom_components.bureau_of_meteorology.sensor import (
     ForecastSensor,
+    NowLaterSensor,
     ObservationSensor,
+    WarningsSensor,
     calculate_dew_point,
 )
 from custom_components.bureau_of_meteorology.weather import WeatherDaily, WeatherHourly
@@ -817,3 +824,139 @@ def test_forecast_sensor_native_value_preserves_state_formatting(key, source, ex
 
     assert sensor.native_value == expected
     assert sensor.state == expected
+
+
+def _attribute_isolation_hass_data():
+    collector = _collector(
+        warnings_update_success=True,
+        warnings_data={
+            "metadata": {
+                "source": "warnings",
+                "response_timestamp": "2026-12-20T00:00:00Z",
+            },
+            "data": [{"id": "IDS21013", "type": "heatwave_warning"}],
+        },
+        daily_forecasts_data={
+            "metadata": {
+                "source": "forecast",
+                "response_timestamp": "2026-12-20T01:00:00Z",
+            },
+            "data": [
+                {
+                    "date": "2026-12-20T00:00:00Z",
+                    "temp_max": 31,
+                    "now_temp_now": 27,
+                }
+            ],
+        },
+        locations_data={"data": {"timezone": "Australia/Brisbane"}},
+    )
+    return _hass_data(collector, {"warnings": 1, "now_temp_now": 27})
+
+
+@pytest.mark.parametrize("sensor_type", ["warnings", "now_later"])
+def test_sensor_attributes_do_not_mutate_collector_metadata_or_forecast_sibling(
+    sensor_type,
+):
+    hass_data = _attribute_isolation_hass_data()
+    collector = hass_data["collector"]
+    original_warning_metadata = deepcopy(collector.warnings_data["metadata"])
+    original_forecast_metadata = deepcopy(collector.daily_forecasts_data["metadata"])
+    original_warnings = deepcopy(collector.warnings_data["data"])
+
+    sibling = ForecastSensor(
+        hass_data,
+        "Home",
+        0,
+        "temp_max",
+        next(item for item in FORECAST_SENSOR_TYPES if item.key == "temp_max"),
+    )
+    sibling_before = sibling.extra_state_attributes
+
+    if sensor_type == "warnings":
+        sensor = WarningsSensor(
+            hass_data,
+            "Home",
+            "warnings",
+            next(item for item in WARNING_SENSOR_TYPES if item.key == "warnings"),
+        )
+        metadata = collector.warnings_data["metadata"]
+        source = "warnings"
+    else:
+        sensor = NowLaterSensor(
+            hass_data,
+            "Home",
+            "now_temp_now",
+            next(item for item in FORECAST_SENSOR_TYPES if item.key == "now_temp_now"),
+        )
+        metadata = collector.daily_forecasts_data["metadata"]
+        source = "forecast"
+
+    for _ in range(3):
+        attributes = sensor.extra_state_attributes
+        assert attributes is not metadata
+        assert attributes["source"] == source
+        assert attributes[ATTR_ATTRIBUTION] == ATTRIBUTION
+        if sensor_type == "warnings":
+            assert attributes["warnings"] is collector.warnings_data["data"]
+            assert attributes["warnings"] == original_warnings
+        else:
+            assert sensor.native_value == 27
+            assert "warnings" not in attributes
+
+        assert collector.warnings_data["metadata"] == original_warning_metadata
+        assert collector.daily_forecasts_data["metadata"] == original_forecast_metadata
+        assert collector.warnings_data["data"] == original_warnings
+        assert sibling.extra_state_attributes == sibling_before
+
+    assert ATTR_ATTRIBUTION not in original_warning_metadata
+    assert ATTR_ATTRIBUTION not in original_forecast_metadata
+    assert "warnings" not in original_warning_metadata
+    assert ATTR_DATE in sibling_before
+
+
+@pytest.mark.parametrize(
+    ("rating", "category", "expected_colours"),
+    [
+        ("High", {"default_colour": "#fedd3a", "text": "High"}, ("#fedd3a", "#000000")),
+        (
+            "Catastrophic",
+            {"default_colour": "#ad1234", "text": "Catastrophic"},
+            ("#ad1234", "#ffffff"),
+        ),
+        (None, {"default_colour": "#fedd3a", "text": "High"}, None),
+        ("High", None, None),
+        ("High", {"text": "High"}, None),
+    ],
+)
+def test_forecast_fire_danger_colours_independent_of_state_reads(
+    rating, category, expected_colours
+):
+    hass_data = _attribute_isolation_hass_data()
+    row = hass_data["collector"].daily_forecasts_data["data"][0]
+    row["fire_danger"] = rating
+    row["fire_danger_category"] = category
+    sensor = ForecastSensor(
+        hass_data, "Home", 0, "fire_danger", SensorEntityDescription(key="fire_danger")
+    )
+
+    # State must not be a prerequisite for complete, correct attributes.
+    before_state = sensor.extra_state_attributes
+    _ = sensor.state
+    after_state = sensor.extra_state_attributes
+    assert before_state == after_state
+    assert before_state["source"] == "forecast"
+    if expected_colours is None:
+        assert "color_fill" not in before_state
+        assert "color_text" not in before_state
+    else:
+        assert (
+            before_state["color_fill"],
+            before_state["color_text"],
+        ) == expected_colours
+
+    # A subsequent forecast without a rating must not retain old colours.
+    row["fire_danger"] = None
+    cleared = sensor.extra_state_attributes
+    assert "color_fill" not in cleared
+    assert "color_text" not in cleared
