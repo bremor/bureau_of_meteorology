@@ -55,6 +55,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
         (
             {"type": "WST"},
             {
+                "type_code": "WST",
                 "type": "severe_thunderstorm_warning",
                 "short_title": "Severe Thunderstorm Warning",
                 "icon": "mdi:weather-lightning",
@@ -63,6 +64,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
         (
             {"type": "STW"},
             {
+                "type_code": "STW",
                 "type": "severe_thunderstorm_warning",
                 "short_title": "Severe Thunderstorm Warning",
                 "icon": "mdi:weather-lightning",
@@ -71,6 +73,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
         (
             {"type": "WSW"},
             {
+                "type_code": "WSW",
                 "type": "severe_weather_warning",
                 "short_title": "Severe Weather Warning",
                 "icon": "mdi:weather-cloudy-alert",
@@ -79,6 +82,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
         (
             {"type": "SWW"},
             {
+                "type_code": "SWW",
                 "type": "severe_weather_warning",
                 "short_title": "Severe Weather Warning",
                 "icon": "mdi:weather-cloudy-alert",
@@ -87,6 +91,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
         (
             {"type": "WFL"},
             {
+                "type_code": "WFL",
                 "type": "flood_warning",
                 "short_title": "Flood Warning",
                 "icon": "mdi:home-flood",
@@ -95,6 +100,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
         (
             {"type": "WMS"},
             {
+                "type_code": "WMS",
                 "type": "marine_wind_warning",
                 "short_title": "Marine Wind Warning",
                 "icon": "mdi:weather-windy",
@@ -103,6 +109,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
         (
             {"type": "WHW"},
             {
+                "type_code": "WHW",
                 "type": "heatwave_warning",
                 "short_title": "Heatwave Warning",
                 "icon": "mdi:thermometer-high",
@@ -111,6 +118,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
         (
             {"type": "WOW"},
             {
+                "type_code": "WOW",
                 "type": "ocean_wind_warning",
                 "short_title": "Ocean Wind Warning",
                 "icon": "mdi:weather-windy",
@@ -119,6 +127,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
         (
             {"type": "WFW"},
             {
+                "type_code": "WFW",
                 "type": "fire_weather_warning",
                 "short_title": "Fire Weather Warning",
                 "icon": "mdi:fire-alert",
@@ -127,12 +136,13 @@ def test_valid_warning_list_existing_rules(payload, expected):
         (
             {"type": "WSG"},
             {
+                "type_code": "WSG",
                 "type": "sheep_graziers_warning",
                 "short_title": "Sheep Graziers Warning",
                 "icon": "mdi:sheep",
             },
         ),
-        ({"type": "UNKNOWN"}, {"type": "UNKNOWN"}),
+        ({"type": "UNKNOWN"}, {"type": "UNKNOWN", "type_code": "UNKNOWN"}),
         (
             {"type": "flood_watch"},
             {"short_title": "Flood Watch", "icon": "mdi:water-alert"},
@@ -141,7 +151,7 @@ def test_valid_warning_list_existing_rules(payload, expected):
             {"type": "hazardous_surf_warning"},
             {"short_title": "Hazardous Surf Warning", "icon": "mdi:waves"},
         ),
-        ({"type": "wfl"}, {"type": "wfl"}),
+        ({"type": "wfl"}, {"type": "wfl", "type_code": "wfl"}),
         ({"type": ""}, {"type": ""}),
         ({"type": 123}, {"type": 123}),
         ({"issue_type": "Alert"}, {"phase": "alert"}),
@@ -173,6 +183,17 @@ def test_map_warning_list_existing_field_rules(fields, expected):
     assert result["data"][0] is not warning
 
 
+@pytest.mark.parametrize(
+    "raw_type",
+    [None, "", "   ", 123, "severe_thunderstorm_warning", "flood_watch"],
+)
+def test_map_warning_list_does_not_invent_type_code(raw_type):
+    source = {"id": "synthetic", "type": raw_type}
+    result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
+    assert "type_code" not in result["data"][0]
+    assert source["type"] == raw_type
+
+
 def test_map_warning_list_normalises_storm_display_fields():
     area = (
         "<p>parts of Darling Downs and Granite Belt and Southeast Coast Forecast "
@@ -200,6 +221,7 @@ def test_map_warning_list_normalises_storm_display_fields():
         {
             **source,
             "type": "severe_thunderstorm_warning",
+            "type_code": "WST",
             "short_title": "Severe Thunderstorm Warning",
             "icon": "mdi:weather-lightning",
             "warning_url": (
@@ -278,6 +300,7 @@ def test_map_warning_list_preserves_plain_heatwave_and_unknown_fields():
         {
             **source,
             "type": "heatwave_warning",
+            "type_code": "WHW",
             "short_title": "Heatwave Warning",
             "icon": "mdi:thermometer-high",
             "area_summary": "Peninsula\n- Coast\n    - District",
@@ -448,6 +471,7 @@ def test_map_warning_list_omits_only_top_level_nulls():
         {
             "id": "IDQ00000",
             "type": "heatwave_warning",
+            "type_code": "WHW",
             "short_title": "Heatwave Warning",
             "icon": "mdi:thermometer-high",
             "issue_datetime_utc": "2026-01-01T00:00:00Z",
@@ -634,12 +658,19 @@ def test_warning_icon_for_canonical_and_unrecognised_types(warning_type, icon):
 def test_extended_warning_taxonomy(code, mapped_type, title, icon):
     source = {"id": "synthetic", "type": code, "severity_code": ["FUTURE", "CAN"]}
     result = map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")
-    expected = {**source, "type": mapped_type, "short_title": title, "icon": icon}
+    expected = {
+        **source,
+        "type": mapped_type,
+        "type_code": code,
+        "short_title": title,
+        "icon": icon,
+    }
     assert result["data"] == [expected]
     source["type"] = mapped_type
+    # A pre-normalised input has no source BoM code to carry through.
     assert map_warning_list({"warnings": [source]}, timestamp=lambda: "fixed")[
         "data"
-    ] == [expected]
+    ] == [{key: value for key, value in expected.items() if key != "type_code"}]
 
 
 @pytest.mark.parametrize(

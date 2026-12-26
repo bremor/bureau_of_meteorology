@@ -627,6 +627,7 @@ def test_warning_mapper_normalizes_known_fields_and_preserves_originals(
     warning = NewApiPayloadMapper.warnings_to_legacy({"warnings": [source]})["data"][0]
 
     assert warning["type"] == expected_type
+    assert warning["type_code"] == warning_type
     assert warning["phase"] == phase
     assert warning["issue_time"] == source["issue_datetime_utc"]
     assert warning["expiry_time"] == source["expires_datetime_utc"]
@@ -674,6 +675,7 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
             {
                 **{key: value for key, value in storm.items() if value is not None},
                 "type": "severe_thunderstorm_warning",
+                "type_code": "WST",
                 "short_title": "Severe Thunderstorm Warning",
                 "icon": "mdi:weather-lightning",
                 "issue_time": storm["issue_datetime_utc"],
@@ -682,11 +684,12 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
             {
                 **{key: value for key, value in flood.items() if value is not None},
                 "type": "flood_warning",
+                "type_code": "WFL",
                 "short_title": "Flood Warning",
                 "icon": "mdi:home-flood",
                 "phase": "update",
             },
-            {**unknown, "icon": "mdi:alert"},
+            {**unknown, "icon": "mdi:alert", "type_code": "UNKNOWN"},
         ]
     assert result == {
         "metadata": {"response_timestamp": timestamp},
