@@ -18,7 +18,6 @@ from .weather_mapping import (
     is_daytime_at,
     resolve_weather,
     resolve_weather_descriptor,
-    resolve_weather_icon,
 )
 
 API_BASE = "https://api.bom.gov.au/apikey/v1"
@@ -714,15 +713,14 @@ class NewApiPayloadMapper:
 
         for hour in hourly_forecasts_data["data"]:
             stamp = _parse_utc_timestamp(hour.get("time"))
-            descriptor = hour.get("icon_descriptor")
-            if (
-                stamp is not None
-                and stamp <= now < stamp + timedelta(hours=1)
-                and descriptor is not None
-                and resolve_weather_icon(descriptor) is not None
-            ):
-                day["icon_descriptor"] = descriptor
-                day["mdi_icon"] = resolve_weather_icon(descriptor)
+            if stamp is not None and stamp <= now < stamp + timedelta(hours=1):
+                presentation = resolve_weather(
+                    hour.get("icon_descriptor"), is_daytime=True
+                )
+                if presentation.icon is None:
+                    continue
+                day["icon_descriptor"] = presentation.descriptor
+                day["mdi_icon"] = presentation.icon
                 # The daily icon is derived, not a genuine daily current condition.
                 # Keep resolve_condition on its freshness-checked hourly path.
                 day["current_icon_descriptor"] = None
