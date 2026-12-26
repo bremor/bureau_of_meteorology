@@ -153,6 +153,9 @@ def map_warning_list(
         _normalise_display_fields(warning)
         warning_type = warning.get("type")
         if isinstance(warning_type, str):
+            # Retain BoM's original code; never reverse-map a normalised type.
+            if warning_type.strip() and warning_type not in _WARNING_BY_TYPE:
+                warning["type_code"] = warning_type
             code = _WARNING_ALIASES.get(warning_type, warning_type)
             definition = _WARNING_TYPES.get(code) or _WARNING_BY_TYPE.get(code)
             mapped_type = warning_type

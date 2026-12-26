@@ -39,6 +39,7 @@ warnings:
     issue_type: Alert
     area_state_code: SA
     type: heatwave_warning
+    type_code: WHW
     icon: mdi:thermometer-high
     short_title: Heatwave Warning
     issue_time: '2026-12-20T04:12:30Z'
@@ -64,6 +65,7 @@ The example is **historical**, not a current warning. It also illustrates why `p
 | `id` | String | BoM product identifier, for example `IDS21013`. |
 | `title`, `sub_title` | Text | Bulletin heading and geographic subtitle, cleaned for display. |
 | `type` | String | Normalised warning family, for example `heatwave_warning`; unrecognised codes may be retained. |
+| `type_code` | String, when source is a code | Original warning type from BoM's list response, for example `WHW`, `WSW`, or `WCH`. Preserved exactly, including aliases such as `STW` and unknown codes. Not inferred from an already-normalised `type`. |
 | `short_title` | Text, when mapped | Short label for recognised warning families. |
 | `icon` | MDI icon string | Warning-family icon such as `mdi:thermometer-high`, with `mdi:alert` as the fallback. This is a *warning attribute*, not a separate entity. |
 | `issue_datetime_utc` | Timestamp | Source issue time in UTC, when supplied. |
@@ -148,7 +150,7 @@ The mapper recognises these BoM codes and publishes the corresponding `type` val
 | `WSW` | `severe_weather_warning` | `WSG` | `sheep_graziers_warning` |
 | `WTC` | `tropical_cyclone_warning` | `WTW` | `tsunami_warning` |
 
-The mapper also recognises the legacy aliases `STW` and `SWW`. Use the **normalised `type`** to filter dashboard cards, and retain `severity_code` and `issue_type` when you want to show BoM's own labels.
+The mapper also recognises the legacy aliases `STW` and `SWW`. For example, `STW` remains `type_code: STW` even though `type` becomes `severe_thunderstorm_warning`. Use **`type`** for normalised-family filtering, or **`type_code`** for exact BoM-code include/exclude filters. `type_code` is not created when the incoming `type` is already a normalised family name. `severity_code` and `issue_type` remain separate fields.
 
 ### Important limitations for templates and automations
 
