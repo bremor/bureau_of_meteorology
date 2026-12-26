@@ -65,8 +65,10 @@
   `NewApiPayloadMapper.warnings_to_legacy` facade delegates to it.
 - `const.py` defines sensor descriptions and configuration keys used by the
   config flow and entity setup. `sensor.py` creates selected observation,
-  forecast and warning sensors; `weather.py` exposes daily and hourly weather
-  entities. `conditions.py` resolves current conditions from fresh daily data,
+  forecast and warning sensors; `weather.py` exposes a combined daily/hourly
+  weather entity and retains existing registered hourly entities during
+  deprecation. `weather_deprecation.py` manages the entry-scoped migration
+  notice. `conditions.py` resolves current conditions from fresh daily data,
   then fresh hourly data, otherwise marks the condition unavailable.
 - Integration source paths are rooted at
   `custom_components/bureau_of_meteorology/`; do not assume a top-level

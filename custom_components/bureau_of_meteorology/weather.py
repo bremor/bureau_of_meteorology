@@ -38,6 +38,7 @@ from .const import (
 )
 from .PyBoM.const import MAP_MDI_ICON
 from .PyBoM.new_collector import NewApiCollector
+from .weather_deprecation import async_setup_hourly_deprecation
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,20 +48,18 @@ async def async_setup_entry(
     config_entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Add sensors for passed config_entry in HA."""
+    """Add combined weather and existing compatibility entities."""
     hass_data = hass.data[DOMAIN][config_entry.entry_id]
-
-    new_entities = []
 
     location_name = config_entry.options.get(
         CONF_WEATHER_NAME, config_entry.data.get(CONF_WEATHER_NAME, "Home")
     )
 
-    new_entities.append(WeatherDaily(hass_data, location_name))
-    new_entities.append(WeatherHourly(hass_data, location_name))
+    new_entities: list[WeatherBase] = [WeatherDaily(hass_data, location_name)]
+    if async_setup_hourly_deprecation(hass, config_entry, location_name):
+        new_entities.append(WeatherHourly(hass_data, location_name))
 
-    if new_entities:
-        async_add_entities(new_entities, update_before_add=False)
+    async_add_entities(new_entities, update_before_add=False)
 
 
 class WeatherBase(WeatherEntity):
@@ -146,7 +145,7 @@ class WeatherBase(WeatherEntity):
 
     @property
     def supported_features(self) -> WeatherEntityFeature:
-        """Determine supported features based on available data sets reported by WeatherKit."""
+        """Support both daily and hourly forecasts."""
         return (
             WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
         )
@@ -274,19 +273,7 @@ class WeatherBase(WeatherEntity):
 
 
 class WeatherDaily(WeatherBase):
-    """Representation of a BOM weather entity."""
-
-    def __init__(self, hass_data, location_name):
-        """Initialize the sensor."""
-        super().__init__(hass_data, location_name)
-
-    async def async_forecast_hourly(self) -> list[Forecast]:
-        # Don't implement this feature for this entity
-        raise NotImplementedError
-
-    @property
-    def supported_features(self):
-        return WeatherEntityFeature.FORECAST_DAILY
+    """Combined weather entity retaining the original daily identity."""
 
     @property
     def name(self):
@@ -300,7 +287,7 @@ class WeatherDaily(WeatherBase):
 
 
 class WeatherHourly(WeatherBase):
-    """Representation of a BOM hourly weather entity."""
+    """Deprecated hourly-only entity retained for existing installations."""
 
     def __init__(self, hass_data, location_name):
         """Initialize the sensor."""

@@ -46,6 +46,7 @@ from .const import (
 from .PyBoM.api_client import BoMApiError, NewApiClient
 from .PyBoM.new_collector import NewApiCollector
 from .PyBoM.places import find_unambiguous_nearby_place, search_places
+from .weather_deprecation import async_clear_hourly_deprecation
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -243,8 +244,9 @@ async def _async_remove_warning_image_cache(hass: HomeAssistant, entry: ConfigEn
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove entry-owned image files when the config entry is deleted."""
+    """Remove entry-owned image files and the hourly migration notice."""
     await _async_remove_warning_image_cache(hass, entry)
+    async_clear_hourly_deprecation(hass, entry)
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry):
