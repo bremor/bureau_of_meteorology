@@ -248,8 +248,16 @@ class ObservationSensor(SensorBase):
 
     @property
     def native_value(self):
-        """Return the state of the device."""
-        return (self.coordinator.data or {}).get(self.entity_description.key)
+        """Return the BoM reading in its native unit for HA to convert."""
+        observations = (self.collector.observations_data or {}).get("data") or {}
+        if self.sensor_name == "dew_point":
+            return calculate_dew_point(
+                observations.get("temp"), observations.get("humidity")
+            )
+        value = observations.get(self.sensor_name)
+        if self.sensor_name in ("max_temp", "min_temp"):
+            value = value.get("value") if isinstance(value, dict) else None
+        return _numeric_sensor_value(value, self.native_unit_of_measurement)
 
     @property
     def extra_state_attributes(self):
@@ -302,33 +310,6 @@ class ObservationSensor(SensorBase):
         return attr
 
     @property
-    def state(self):
-        """Return the state of the sensor."""
-        if self.sensor_name == "dew_point":
-            temperature = self.collector.observations_data["data"]["temp"]
-            humidity = self.collector.observations_data["data"]["humidity"]
-            if temperature is not None and humidity is not None:
-                return calculate_dew_point(temperature, humidity)
-            else:
-                return None
-        else:
-            if self.sensor_name in self.collector.observations_data["data"]:
-                if (
-                    self.collector.observations_data["data"][self.sensor_name]
-                    is not None
-                ):
-                    if self.sensor_name == "max_temp" or self.sensor_name == "min_temp":
-                        return self.collector.observations_data["data"][
-                            self.sensor_name
-                        ]["value"]
-                    else:
-                        return self.collector.observations_data["data"][
-                            self.sensor_name
-                        ]
-            else:
-                return "unavailable"
-
-    @property
     def name(self):
         """Return the name of the sensor."""
         # capwords rather than title() so "9am" is not rendered as "9Am"
@@ -358,8 +339,12 @@ class ForecastSensor(SensorBase):
     @property
     def native_value(self):
         """Return the computed native forecast value for the selected day."""
-        forecasts = self.collector.daily_forecasts_data["data"]
-        if self.day >= len(forecasts):
+        forecasts = (self.collector.daily_forecasts_data or {}).get("data") or []
+        if (
+            not isinstance(forecasts, list)
+            or not 0 <= self.day < len(forecasts)
+            or not isinstance(forecasts[self.day], dict)
+        ):
             return None
 
         forecast = forecasts[self.day]
@@ -422,7 +407,7 @@ class ForecastSensor(SensorBase):
         if self.sensor_name == "uv_category" and value is not None:
             value = value.replace("veryhigh", "very high").title()
         self.current_state = value
-        return value
+        return _numeric_sensor_value(value, self.native_unit_of_measurement)
 
     @property
     def extra_state_attributes(self):
@@ -478,14 +463,6 @@ class ForecastSensor(SensorBase):
         return attr
 
     @property
-    def state(self):
-        """Return the native value in its existing state representation."""
-        value = self.native_value
-        if isinstance(value, datetime):
-            return value.isoformat()
-        return value
-
-    @property
     def name(self):
         """Return the name of the sensor."""
         return f"{self.location_name} {self.sensor_name.replace('_', ' ').title()} {self.day}"
@@ -516,8 +493,9 @@ class WarningsSensor(SensorBase):
 
     @property
     def native_value(self):
-        """Return the state of the device."""
-        return (self.coordinator.data or {}).get(self.entity_description.key)
+        """Return the count from the authoritative warning list."""
+        warnings = (self.collector.warnings_data or {}).get("data")
+        return len(warnings) if isinstance(warnings, list) else None
 
     @property
     def extra_state_attributes(self):
@@ -526,12 +504,6 @@ class WarningsSensor(SensorBase):
         attr[ATTR_ATTRIBUTION] = ATTRIBUTION
         attr["warnings"] = self.collector.warnings_data["data"]
         return attr
-
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-        # If there is no data for this day, return state as 'None'.
-        return len(self.collector.warnings_data["data"])
 
     @property
     def name(self):
@@ -559,8 +531,13 @@ class NowLaterSensor(SensorBase):
 
     @property
     def native_value(self):
-        """Return the state of the device."""
-        return (self.coordinator.data or {}).get(self.entity_description.key)
+        """Return the now/later field from today's forecast in its native unit."""
+        forecasts = (self.collector.daily_forecasts_data or {}).get("data") or []
+        if not forecasts or not isinstance(forecasts[0], dict):
+            return None
+        return _numeric_sensor_value(
+            forecasts[0].get(self.sensor_name), self.native_unit_of_measurement
+        )
 
     @property
     def extra_state_attributes(self):
@@ -570,26 +547,43 @@ class NowLaterSensor(SensorBase):
         return attr
 
     @property
-    def state(self):
-        """Return the state of the sensor."""
-        if not self.collector.daily_forecasts_data["data"]:
-            return None
-        self.current_state = self.collector.daily_forecasts_data["data"][0][
-            self.sensor_name
-        ]
-        return self.current_state
-
-    @property
     def name(self):
         """Return the name of the sensor."""
         return f"{self.location_name} {self.sensor_name.replace('_', ' ').title()}"
 
 
+def _numeric_sensor_value(value, native_unit):
+    """Exclude invalid readings for sensors declared with numerical units."""
+    if native_unit is not None and (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
+        return None
+    return value
+
+
 def calculate_dew_point(temperature, humidity):
-    """Calculate dew point using temperature and humidity observations"""
+    """Calculate the dew point in Celsius from a valid temperature and humidity."""
+    if (
+        isinstance(temperature, bool)
+        or not isinstance(temperature, (int, float))
+        or not math.isfinite(temperature)
+        or temperature <= -237.7
+        or isinstance(humidity, bool)
+        or not isinstance(humidity, (int, float))
+        or not math.isfinite(humidity)
+        or not 0 < humidity <= 100
+    ):
+        return None
     a, b = 17.27, 237.7  # Tetens equation constants
+    relative_humidity = humidity / 100.0
+    if relative_humidity <= 0:
+        return None
     saturation_factor = ((a * temperature) / (b + temperature)) + math.log(
-        humidity / 100.0
+        relative_humidity
     )
+    if not math.isfinite(saturation_factor) or saturation_factor == a:
+        return None
     dew_point = (b * saturation_factor) / (a - saturation_factor)
-    return round(dew_point, 1)
+    return round(dew_point, 1) if math.isfinite(dew_point) else None

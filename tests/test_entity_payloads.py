@@ -604,7 +604,7 @@ def test_weather_dew_point_does_not_override_observation_sensor(entity_class):
 
     assert weather.native_dew_point == 17.5
     assert sensor.state == 20.3
-    assert sensor.native_value is None
+    assert sensor.native_value == 20.3
     assert "dew_point" not in coordinator_data
 
 
@@ -781,7 +781,9 @@ def test_forecast_sensor_timestamp_native_value_is_localized_datetime(
     assert isinstance(value, datetime)
     assert value.tzinfo is not None
     assert value.isoformat() == expected
-    assert sensor.state == expected
+    # Home Assistant owns the final ISO 8601 state representation; the local
+    # timezone in native_value and the instant it represents are preserved.
+    assert datetime.fromisoformat(sensor.state) == value
 
 
 @pytest.mark.parametrize(
