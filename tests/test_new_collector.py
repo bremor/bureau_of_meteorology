@@ -1949,3 +1949,101 @@ async def test_collector_publishes_extended_warning_fields_from_one_details_call
     ]
     assert result["enrichment_status"] == "complete"
     client.warning_details.assert_awaited_once_with(warning["id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 403])
+async def test_fetch_does_not_retry_permanent_4xx(status, monkeypatch):
+    client = FakeApiClient()
+    sleep = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        sleep,
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    request = AsyncMock(side_effect=BoMApiError(status, "forecast"))
+
+    data, ok, invalid = await collector._fetch("daily_forecasts", request)
+
+    assert (data, ok, invalid) == (None, False, False)
+    assert request.await_count == 1
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        BoMApiError(429, "forecast"),
+        BoMApiError(503, "forecast"),
+        aiohttp.ClientConnectionError("offline"),
+    ],
+)
+async def test_fetch_retries_transient_and_rate_limit_errors_with_backoff(
+    error, monkeypatch
+):
+    client = FakeApiClient()
+    sleep = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        sleep,
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    request = AsyncMock(side_effect=error)
+
+    data, ok, invalid = await collector._fetch("daily_forecasts", request)
+
+    assert (data, ok, invalid) == (None, False, False)
+    assert request.await_count == MAX_RETRIES
+    assert sleep.await_args_list == [call(1), call(2)]
+
+
+@pytest.mark.asyncio
+async def test_rejected_primary_and_failing_fallback_are_independently_bounded(
+    monkeypatch,
+):
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"]["nearby"] = [
+        {"id": "14016", "name": "Nearby", "distance": 120}
+    ]
+    client.place_details = AsyncMock(return_value=details)
+    stale = await client.latest_observations("14015")
+    stale["obs"]["datetime_utc"] = (
+        datetime.now(UTC) - timedelta(minutes=31)
+    ).isoformat()
+    client.latest_observations = AsyncMock(return_value=stale)
+    client.latest_observations_list = AsyncMock(
+        side_effect=BoMApiError(503, "batch observations")
+    )
+    sleep = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        sleep,
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert client.latest_observations.await_count == MAX_RETRIES
+    assert client.latest_observations_list.await_count == MAX_RETRIES
+    assert sleep.await_args_list == [call(1), call(2), call(1), call(2)]
+
+
+@pytest.mark.asyncio
+async def test_retry_cancellation_propagates_without_extra_attempts(monkeypatch):
+    client = FakeApiClient()
+    sleep = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        sleep,
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    request = AsyncMock(side_effect=BoMApiError(503, "forecast"))
+
+    with pytest.raises(asyncio.CancelledError):
+        await collector._fetch("daily_forecasts", request)
+
+    assert request.await_count == 1
+    sleep.assert_awaited_once_with(1)
