@@ -29,13 +29,13 @@ from .conditions import resolve_condition
 from .const import (
     ATTRIBUTION,
     COLLECTOR,
-    CONF_WEATHER_NAME,
     COORDINATOR,
     DOMAIN,
     MAP_CONDITION,
     MODEL_NAME,
     SHORT_ATTRIBUTION,
 )
+from .entry_settings import weather_name
 from .PyBoM.const import MAP_MDI_ICON
 from .PyBoM.new_collector import NewApiCollector
 
@@ -52,9 +52,7 @@ async def async_setup_entry(
 
     new_entities = []
 
-    location_name = config_entry.options.get(
-        CONF_WEATHER_NAME, config_entry.data.get(CONF_WEATHER_NAME, "Home")
-    )
+    location_name = weather_name(config_entry)
 
     new_entities.append(WeatherDaily(hass_data, location_name))
     new_entities.append(WeatherHourly(hass_data, location_name))
