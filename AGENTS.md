@@ -66,8 +66,11 @@
 - `const.py` defines sensor descriptions and configuration keys used by the
   config flow and entity setup. `sensor.py` creates selected observation,
   forecast and warning sensors; `weather.py` exposes daily and hourly weather
-  entities. `conditions.py` resolves current conditions from fresh daily data,
-  then fresh hourly data, otherwise marks the condition unavailable.
+  entities. `conditions.py` resolves current conditions from fresh current-hour data,
+  otherwise marks the condition unavailable; daily summaries are never current
+  conditions. `PyBoM/const.py` defines weather presentation tables;
+  `PyBoM/weather_mapping.py` resolves weather presentation and daylight using
+  validated local-date astronomy.
 - Integration source paths are rooted at
   `custom_components/bureau_of_meteorology/`; do not assume a top-level
   `conditions.py`, `PyBoM/`, or `weather.py` file. Resolve branch-relative
