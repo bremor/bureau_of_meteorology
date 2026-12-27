@@ -144,11 +144,19 @@ def valid_optional_daily(payload: Any) -> bool:
 
 
 def valid_three_hourly(payload: Any) -> bool:
-    if not isinstance(payload, dict) or not isinstance(payload.get("fcst"), list):
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("fcst"), list)
+        or not payload["fcst"]
+    ):
         return False
+    has_rows = False
     for day in payload["fcst"]:
         if not isinstance(day, dict) or not isinstance(day.get("3hourly", []), list):
             return False
+        buckets = day.get("3hourly", [])
+        if buckets:
+            has_rows = True
         if not all(
             isinstance(row, dict)
             and _valid_air_fields(row)
@@ -156,7 +164,7 @@ def valid_three_hourly(payload: Any) -> bool:
                 row.get(key) is None or _parse_utc_timestamp(row[key]) is not None
                 for key in ("start_time_utc", "end_time_utc")
             )
-            for row in day.get("3hourly", [])
+            for row in buckets
         ):
             return False
-    return True
+    return has_rows
