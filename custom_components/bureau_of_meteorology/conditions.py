@@ -36,39 +36,20 @@ def select_current_condition(hourly, cache, location_timezone, valid_descriptors
     except (TypeError, ValueError, ZoneInfoNotFoundError):
         return None, "unavailable"
 
-    def fresh(key):
-        fetched = cache.get(key, {}).get("timestamp")
-        return (
-            isinstance(fetched, (int, float))
-            and math.isfinite(fetched)
-            and 0 <= now.timestamp() - fetched <= MAX_CONDITION_CACHE_AGE
-        )
+    if now.utcoffset() is None or not is_fresh(cache, "hourly_forecasts", now):
+        return None, "unavailable"
 
-    def rows(payload):
-        data = payload.get("data") if isinstance(payload, dict) else None
-        return (
-            (row for row in data if isinstance(row, dict))
-            if isinstance(data, list)
-            else ()
-        )
-
-    if fresh("daily_forecasts"):
-        for row in rows(daily):
-            stamp = _timestamp(row.get("date"))
-            descriptor = row.get("current_icon_descriptor", row.get("icon_descriptor"))
-            if (
-                stamp is not None
-                and stamp.astimezone(local_zone).date()
-                == now.astimezone(local_zone).date()
-                and isinstance(descriptor, str)
-                and descriptor in valid_descriptors
-            ):
-                return descriptor, "daily"
-
-    if fresh("hourly_forecasts") and (
-        "three_hourly_forecasts" not in cache or fresh("three_hourly_forecasts")
+    # Hourly descriptors depend on the three-hourly forecast buckets.
+    if "three_hourly_forecasts" in cache and not is_fresh(
+        cache, "three_hourly_forecasts", now
     ):
-        for row in rows(hourly):
+        return None, "unavailable"
+
+    data = hourly.get("data") if isinstance(hourly, dict) else None
+    if isinstance(data, list):
+        for row in data:
+            if not isinstance(row, dict):
+                continue
             stamp = _timestamp(row.get("time"))
             descriptor = row.get("icon_descriptor")
             if (

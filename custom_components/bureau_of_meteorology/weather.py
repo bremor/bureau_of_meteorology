@@ -35,7 +35,6 @@ from .const import (
     SHORT_ATTRIBUTION,
 )
 from .entry_settings import weather_name
-from .PyBoM.const import MAP_MDI_ICON
 from .PyBoM.new_collector import NewApiCollector
 from .PyBoM.weather_mapping import resolve_weather
 

@@ -122,9 +122,21 @@ class ConditionTests(unittest.TestCase):
         self.assertEqual(self.resolve(), ("cloudy", "hourly"))
 
     def test_stale_three_hourly_forecast_is_not_used_for_hourly_condition(self):
-        self.cache["three_hourly_forecasts"] = {
-            "timestamp": self.now.timestamp() - 901
-        }
+        self.cache["three_hourly_forecasts"] = {"timestamp": self.now.timestamp() - 901}
+        self.assertEqual(self.resolve(), (None, "unavailable"))
+
+    def test_fresh_three_hourly_forecast_preserves_hourly_condition(self):
+        self.cache["three_hourly_forecasts"] = {"timestamp": self.now.timestamp() - 900}
+        self.assertEqual(self.resolve(), ("rain", "hourly"))
+
+    def test_invalid_three_hourly_cache_timestamp_is_rejected(self):
+        for value in (True, float("nan"), float("inf"), self.now.timestamp() + 1):
+            with self.subTest(value=value):
+                self.cache["three_hourly_forecasts"] = {"timestamp": value}
+                self.assertEqual(self.resolve(), (None, "unavailable"))
+
+    def test_naive_current_time_is_rejected(self):
+        self.now = self.now.replace(tzinfo=None)
         self.assertEqual(self.resolve(), (None, "unavailable"))
 
 
