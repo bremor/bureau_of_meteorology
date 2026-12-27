@@ -27,28 +27,28 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import BomDataUpdateCoordinator
 from .const import (
-    ATTR_API_NON_NOW_LABEL,
-    ATTR_API_NON_TEMP_NOW,
-    ATTR_API_NOW_LATER_LABEL,
-    ATTR_API_NOW_TEMP_LATER,
     ATTRIBUTION,
     COLLECTOR,
     CONF_FORECASTS_BASENAME,
     CONF_FORECASTS_CREATE,
     CONF_FORECASTS_DAYS,
-    CONF_FORECASTS_MONITORED,
     CONF_OBSERVATIONS_BASENAME,
     CONF_OBSERVATIONS_CREATE,
-    CONF_OBSERVATIONS_MONITORED,
-    CONF_WARNINGS_BASENAME,
     CONF_WARNINGS_CREATE,
     COORDINATOR,
     DOMAIN,
-    FORECAST_SENSOR_TYPES,
     MODEL_NAME,
-    OBSERVATION_SENSOR_TYPES,
     SHORT_ATTRIBUTION,
-    WARNING_SENSOR_TYPES,
+)
+from .entry_settings import (
+    NOW_LATER_FORECAST_KEYS,
+    WARNING_DESCRIPTIONS,
+    configured_forecast_descriptions,
+    configured_observation_descriptions,
+    entry_setting,
+)
+from .entry_settings import (
+    warnings_basename as resolve_warnings_basename,
 )
 from .PyBoM.new_collector import NewApiCollector
 
@@ -64,70 +64,37 @@ async def async_setup_entry(
     hass_data = hass.data[DOMAIN][config_entry.entry_id]
 
     new_entities = []
-    create_observations = config_entry.options.get(
-        CONF_OBSERVATIONS_CREATE, config_entry.data.get(CONF_OBSERVATIONS_CREATE)
-    )
-    create_forecasts = config_entry.options.get(
-        CONF_FORECASTS_CREATE, config_entry.data.get(CONF_FORECASTS_CREATE)
-    )
-    create_warnings = config_entry.options.get(
-        CONF_WARNINGS_CREATE, config_entry.data.get(CONF_WARNINGS_CREATE)
-    )
+    create_observations = entry_setting(config_entry, CONF_OBSERVATIONS_CREATE)
+    create_forecasts = entry_setting(config_entry, CONF_FORECASTS_CREATE)
+    create_warnings = entry_setting(config_entry, CONF_WARNINGS_CREATE)
 
     if create_observations is True:
-        observation_basename = config_entry.options.get(
-            CONF_OBSERVATIONS_BASENAME,
-            config_entry.data.get(CONF_OBSERVATIONS_BASENAME),
-        )
-        observations = config_entry.options.get(
-            CONF_OBSERVATIONS_MONITORED,
-            config_entry.data.get(CONF_OBSERVATIONS_MONITORED, None),
-        )
-
-        for observation in observations:
+        observation_basename = entry_setting(config_entry, CONF_OBSERVATIONS_BASENAME)
+        for description in configured_observation_descriptions(config_entry):
             new_entities.append(
                 ObservationSensor(
                     hass_data,
                     observation_basename,
-                    observation,
-                    next(
-                        description
-                        for description in OBSERVATION_SENSOR_TYPES
-                        if description.key == observation
-                    ),
+                    description.key,
+                    description,
                 )
             )
 
     if create_forecasts is True:
-        forecast_basename = config_entry.options.get(
-            CONF_FORECASTS_BASENAME, config_entry.data.get(CONF_FORECASTS_BASENAME)
-        )
-        forecast_days = config_entry.options.get(
-            CONF_FORECASTS_DAYS, config_entry.data.get(CONF_FORECASTS_DAYS)
-        )
-        forecasts_monitored = config_entry.options.get(
-            CONF_FORECASTS_MONITORED, config_entry.data.get(CONF_FORECASTS_MONITORED)
-        )
+        forecast_basename = entry_setting(config_entry, CONF_FORECASTS_BASENAME)
+        forecast_days = entry_setting(config_entry, CONF_FORECASTS_DAYS, 0) or 0
+        forecast_descriptions = configured_forecast_descriptions(config_entry)
 
         for day in range(forecast_days + 1):
-            for forecast in forecasts_monitored:
-                if forecast in [
-                    ATTR_API_NON_NOW_LABEL,
-                    ATTR_API_NON_TEMP_NOW,
-                    ATTR_API_NOW_LATER_LABEL,
-                    ATTR_API_NOW_TEMP_LATER,
-                ]:
+            for description in forecast_descriptions:
+                if description.key in NOW_LATER_FORECAST_KEYS:
                     if day == 0:
                         new_entities.append(
                             NowLaterSensor(
                                 hass_data,
                                 forecast_basename,
-                                forecast,
-                                next(
-                                    description
-                                    for description in FORECAST_SENSOR_TYPES
-                                    if description.key == forecast
-                                ),
+                                description.key,
+                                description,
                             )
                         )
                 else:
@@ -136,38 +103,22 @@ async def async_setup_entry(
                             hass_data,
                             forecast_basename,
                             day,
-                            forecast,
-                            next(
-                                description
-                                for description in FORECAST_SENSOR_TYPES
-                                if description.key == forecast
-                            ),
+                            description.key,
+                            description,
                         )
                     )
 
     if create_warnings is True:
-        warnings_basename = config_entry.options.get(
-            CONF_WARNINGS_BASENAME,
-            config_entry.data.get(
-                CONF_WARNINGS_BASENAME,
-                config_entry.options.get(
-                    CONF_FORECASTS_BASENAME,
-                    config_entry.data.get(CONF_FORECASTS_BASENAME, None),
-                ),
-            ),
-        )
+        warnings_basename = resolve_warnings_basename(config_entry)
+        warning_description = WARNING_DESCRIPTIONS.get("warnings")
 
-        if warnings_basename is not None:
+        if warnings_basename is not None and warning_description is not None:
             new_entities.append(
                 WarningsSensor(
                     hass_data,
                     warnings_basename,
                     "warnings",
-                    next(
-                        description
-                        for description in WARNING_SENSOR_TYPES
-                        if description.key == "warnings"
-                    ),
+                    warning_description,
                 )
             )
 
@@ -248,8 +199,16 @@ class ObservationSensor(SensorBase):
 
     @property
     def native_value(self):
-        """Return the state of the device."""
-        return (self.coordinator.data or {}).get(self.entity_description.key)
+        """Return the BoM reading in its native unit for HA to convert."""
+        observations = (self.collector.observations_data or {}).get("data") or {}
+        if self.sensor_name == "dew_point":
+            return calculate_dew_point(
+                observations.get("temp"), observations.get("humidity")
+            )
+        value = observations.get(self.sensor_name)
+        if self.sensor_name in ("max_temp", "min_temp"):
+            value = value.get("value") if isinstance(value, dict) else None
+        return _numeric_sensor_value(value, self.native_unit_of_measurement)
 
     @property
     def extra_state_attributes(self):
@@ -302,33 +261,6 @@ class ObservationSensor(SensorBase):
         return attr
 
     @property
-    def state(self):
-        """Return the state of the sensor."""
-        if self.sensor_name == "dew_point":
-            temperature = self.collector.observations_data["data"]["temp"]
-            humidity = self.collector.observations_data["data"]["humidity"]
-            if temperature is not None and humidity is not None:
-                return calculate_dew_point(temperature, humidity)
-            else:
-                return None
-        else:
-            if self.sensor_name in self.collector.observations_data["data"]:
-                if (
-                    self.collector.observations_data["data"][self.sensor_name]
-                    is not None
-                ):
-                    if self.sensor_name == "max_temp" or self.sensor_name == "min_temp":
-                        return self.collector.observations_data["data"][
-                            self.sensor_name
-                        ]["value"]
-                    else:
-                        return self.collector.observations_data["data"][
-                            self.sensor_name
-                        ]
-            else:
-                return "unavailable"
-
-    @property
     def name(self):
         """Return the name of the sensor."""
         # capwords rather than title() so "9am" is not rendered as "9Am"
@@ -358,8 +290,12 @@ class ForecastSensor(SensorBase):
     @property
     def native_value(self):
         """Return the computed native forecast value for the selected day."""
-        forecasts = self.collector.daily_forecasts_data["data"]
-        if self.day >= len(forecasts):
+        forecasts = (self.collector.daily_forecasts_data or {}).get("data") or []
+        if (
+            not isinstance(forecasts, list)
+            or not 0 <= self.day < len(forecasts)
+            or not isinstance(forecasts[self.day], dict)
+        ):
             return None
 
         forecast = forecasts[self.day]
@@ -422,7 +358,7 @@ class ForecastSensor(SensorBase):
         if self.sensor_name == "uv_category" and value is not None:
             value = value.replace("veryhigh", "very high").title()
         self.current_state = value
-        return value
+        return _numeric_sensor_value(value, self.native_unit_of_measurement)
 
     @property
     def extra_state_attributes(self):
@@ -455,20 +391,18 @@ class ForecastSensor(SensorBase):
                 .astimezone(tzinfo)
                 .isoformat()
             )
+            forecast = self.collector.daily_forecasts_data["data"][self.day]
+            fire_danger_category = forecast.get("fire_danger_category")
             if (
                 self.sensor_name == "fire_danger"
-                and self.current_state is not None
-                and self.collector.daily_forecasts_data["data"][self.day][
-                    "fire_danger_category"
-                ]["default_colour"]
+                and forecast.get("fire_danger") is not None
+                and isinstance(fire_danger_category, dict)
+                and fire_danger_category.get("default_colour")
             ):
-                fire_danger_category = self.collector.daily_forecasts_data["data"][
-                    self.day
-                ]["fire_danger_category"]
                 attr["color_fill"] = fire_danger_category["default_colour"]
                 attr["color_text"] = (
                     "#ffffff"
-                    if fire_danger_category["text"] == "Catastrophic"
+                    if fire_danger_category.get("text") == "Catastrophic"
                     else "#000000"
                 )
             if self.sensor_name.startswith("extended"):
@@ -476,14 +410,6 @@ class ForecastSensor(SensorBase):
                     self.day
                 ]["extended_text"]
         return attr
-
-    @property
-    def state(self):
-        """Return the native value in its existing state representation."""
-        value = self.native_value
-        if isinstance(value, datetime):
-            return value.isoformat()
-        return value
 
     @property
     def name(self):
@@ -516,22 +442,17 @@ class WarningsSensor(SensorBase):
 
     @property
     def native_value(self):
-        """Return the state of the device."""
-        return (self.coordinator.data or {}).get(self.entity_description.key)
+        """Return the count from the authoritative warning list."""
+        warnings = (self.collector.warnings_data or {}).get("data")
+        return len(warnings) if isinstance(warnings, list) else None
 
     @property
     def extra_state_attributes(self):
         """Return the state attributes of the sensor."""
-        attr = self.collector.warnings_data["metadata"]
+        attr = dict(self.collector.warnings_data["metadata"])
         attr[ATTR_ATTRIBUTION] = ATTRIBUTION
         attr["warnings"] = self.collector.warnings_data["data"]
         return attr
-
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-        # If there is no data for this day, return state as 'None'.
-        return len(self.collector.warnings_data["data"])
 
     @property
     def name(self):
@@ -559,25 +480,20 @@ class NowLaterSensor(SensorBase):
 
     @property
     def native_value(self):
-        """Return the state of the device."""
-        return (self.coordinator.data or {}).get(self.entity_description.key)
+        """Return the now/later field from today's forecast in its native unit."""
+        forecasts = (self.collector.daily_forecasts_data or {}).get("data") or []
+        if not forecasts or not isinstance(forecasts[0], dict):
+            return None
+        return _numeric_sensor_value(
+            forecasts[0].get(self.sensor_name), self.native_unit_of_measurement
+        )
 
     @property
     def extra_state_attributes(self):
         """Return the state attributes of the sensor."""
-        attr = self.collector.daily_forecasts_data["metadata"]
+        attr = dict(self.collector.daily_forecasts_data["metadata"])
         attr[ATTR_ATTRIBUTION] = ATTRIBUTION
         return attr
-
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-        if not self.collector.daily_forecasts_data["data"]:
-            return None
-        self.current_state = self.collector.daily_forecasts_data["data"][0][
-            self.sensor_name
-        ]
-        return self.current_state
 
     @property
     def name(self):
@@ -585,11 +501,38 @@ class NowLaterSensor(SensorBase):
         return f"{self.location_name} {self.sensor_name.replace('_', ' ').title()}"
 
 
+def _numeric_sensor_value(value, native_unit):
+    """Exclude invalid readings for sensors declared with numerical units."""
+    if native_unit is not None and (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
+        return None
+    return value
+
+
 def calculate_dew_point(temperature, humidity):
-    """Calculate dew point using temperature and humidity observations"""
+    """Calculate the dew point in Celsius from a valid temperature and humidity."""
+    if (
+        isinstance(temperature, bool)
+        or not isinstance(temperature, (int, float))
+        or not math.isfinite(temperature)
+        or temperature <= -237.7
+        or isinstance(humidity, bool)
+        or not isinstance(humidity, (int, float))
+        or not math.isfinite(humidity)
+        or not 0 < humidity <= 100
+    ):
+        return None
     a, b = 17.27, 237.7  # Tetens equation constants
+    relative_humidity = humidity / 100.0
+    if relative_humidity <= 0:
+        return None
     saturation_factor = ((a * temperature) / (b + temperature)) + math.log(
-        humidity / 100.0
+        relative_humidity
     )
+    if not math.isfinite(saturation_factor) or saturation_factor == a:
+        return None
     dew_point = (b * saturation_factor) / (a - saturation_factor)
-    return round(dew_point, 1)
+    return round(dew_point, 1) if math.isfinite(dew_point) else None

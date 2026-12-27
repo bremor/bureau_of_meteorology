@@ -66,8 +66,11 @@
 - `const.py` defines sensor descriptions and configuration keys used by the
   config flow and entity setup. `sensor.py` creates selected observation,
   forecast and warning sensors; `weather.py` exposes daily and hourly weather
-  entities. `conditions.py` resolves current conditions from fresh daily data,
-  then fresh hourly data, otherwise marks the condition unavailable.
+  entities. `conditions.py` resolves current conditions from fresh current-hour data,
+  otherwise marks the condition unavailable; daily summaries are never current
+  conditions. `PyBoM/const.py` defines weather presentation tables;
+  `PyBoM/weather_mapping.py` resolves weather presentation and daylight using
+  validated local-date astronomy.
 - Integration source paths are rooted at
   `custom_components/bureau_of_meteorology/`; do not assume a top-level
   `conditions.py`, `PyBoM/`, or `weather.py` file. Resolve branch-relative
@@ -78,7 +81,10 @@
 
 - Preserve entity and device identifiers when changing names, configuration or
   sensor descriptions: unload/reload reconciles the entity registry using
-  configured names and monitored fields. Check both setup and cleanup paths.
+  configured names and monitored fields via `entry_settings.py`. Check both
+  setup and cleanup paths. Duplicate locations and names are allowed as
+  independent config entries; entity and device identifiers are derived from
+  each entry's configured names without banning duplicates or rewriting IDs.
 - Cached payloads do not imply a successful refresh. The collector tracks
   `last_update_success` separately, preserves it on throttled calls, and
   weather availability depends on both collector and coordinator status.

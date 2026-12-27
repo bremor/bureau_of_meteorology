@@ -2,7 +2,7 @@
 
 import sys
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -627,6 +627,7 @@ def test_warning_mapper_normalizes_known_fields_and_preserves_originals(
     warning = NewApiPayloadMapper.warnings_to_legacy({"warnings": [source]})["data"][0]
 
     assert warning["type"] == expected_type
+    assert warning["type_code"] == warning_type
     assert warning["phase"] == phase
     assert warning["issue_time"] == source["issue_datetime_utc"]
     assert warning["expiry_time"] == source["expires_datetime_utc"]
@@ -674,6 +675,7 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
             {
                 **{key: value for key, value in storm.items() if value is not None},
                 "type": "severe_thunderstorm_warning",
+                "type_code": "WST",
                 "short_title": "Severe Thunderstorm Warning",
                 "icon": "mdi:weather-lightning",
                 "issue_time": storm["issue_datetime_utc"],
@@ -682,11 +684,12 @@ def test_warning_mapper_snapshot_preserves_fields_and_timestamp(monkeypatch, emp
             {
                 **{key: value for key, value in flood.items() if value is not None},
                 "type": "flood_warning",
+                "type_code": "WFL",
                 "short_title": "Flood Warning",
                 "icon": "mdi:home-flood",
                 "phase": "update",
             },
-            {**unknown, "icon": "mdi:alert"},
+            {**unknown, "icon": "mdi:alert", "type_code": "UNKNOWN"},
         ]
     assert result == {
         "metadata": {"response_timestamp": timestamp},
@@ -1041,9 +1044,8 @@ def test_forecast_mapper_day_night_compatibility(
 
     day = result["daily_forecasts_data"]["data"][0]
     assert (day["icon_descriptor"], day["mdi_icon"]) == day_icon
-    expected_current = (
-        unknown_icon[0] if code == 2 and not with_astronomy else day_icon[0]
-    )
+    expected_current = day_icon[0] if with_astronomy else unknown_icon[0]
+    assert day["current_is_daytime"] is (True if with_astronomy else None)
     assert (
         day.get("current_icon_descriptor", day["icon_descriptor"]) == expected_current
     )
@@ -1054,6 +1056,49 @@ def test_forecast_mapper_day_night_compatibility(
     assert [(row["icon_descriptor"], row["mdi_icon"]) for row in rows] == [
         expected_icons[night] for night in expected_nights
     ]
+
+
+@pytest.mark.parametrize(
+    ("code", "current_descriptor", "daily_descriptor"),
+    [(3, "partly-cloudy-night", "partly-cloudy-day"), (4, "cloudy", "cloudy")],
+)
+def test_daily_current_icon_at_night(code, current_descriptor, daily_descriptor):
+    daily = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "atm": {"surf_air": {"weather": {"icon_code": code}}},
+                }
+            ]
+        }
+    }
+    astronomy = {
+        "fcst": {
+            "daily": [
+                {
+                    "date_utc": "2026-07-22",
+                    "astro": {
+                        "sunrise_utc": "2026-07-21T21:00:00Z",
+                        "sunset_utc": "2026-07-22T08:00:00Z",
+                    },
+                }
+            ]
+        }
+    }
+    result = NewApiPayloadMapper.forecasts_to_legacy(
+        daily,
+        None,
+        None,
+        astronomy,
+        None,
+        now=datetime.fromisoformat("2026-07-22T09:00:00Z"),
+        forecast_timezone="Australia/Brisbane",
+    )
+    row = result["daily_forecasts_data"]["data"][0]
+    assert row["current_icon_descriptor"] == current_descriptor
+    assert row["current_is_daytime"] is False
+    assert row["icon_descriptor"] == daily_descriptor
 
 
 def test_forecast_mapper_preserves_first_day_labels_and_precis_text_precedence():
@@ -2144,7 +2189,7 @@ async def test_latest_observations_list_returns_malformed_batch_unmerged():
             None,
             1,
             (12, 15, 16),
-            "clear",
+            "sunny",
             id="late-night-utc-date",
         ),
         pytest.param(
@@ -2154,7 +2199,7 @@ async def test_latest_observations_list_returns_malformed_batch_unmerged():
             None,
             1,
             (16, 15, 12),
-            "clear",
+            "sunny",
             id="date-only-unordered-hours",
         ),
         pytest.param(
@@ -2164,8 +2209,38 @@ async def test_latest_observations_list_returns_malformed_batch_unmerged():
             None,
             1,
             (14, 15, 16),
-            "clear",
+            "sunny",
             id="hour-start-inclusive",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            2,
+            (15,),
+            "sunny",
+            id="clear-night-to-daily-sunny",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            3,
+            (15,),
+            "partly-cloudy-day",
+            id="partly-cloudy-night-to-daily-day",
+        ),
+        pytest.param(
+            "2026-12-15",
+            "15:58",
+            "Australia/Perth",
+            None,
+            12,
+            (15,),
+            "rain",
+            id="rain-unchanged-at-night",
         ),
         pytest.param(
             "2026-12-15",
@@ -2204,7 +2279,7 @@ async def test_latest_observations_list_returns_malformed_batch_unmerged():
             9999,
             1,
             (15,),
-            "clear",
+            "sunny",
             id="unknown-daily-icon",
         ),
         pytest.param(
@@ -2362,6 +2437,9 @@ def test_day_zero_icon_fallback(
     expected_mdi = {
         None: None,
         "clear": "mdi:weather-night",
+        "sunny": "mdi:weather-sunny",
+        "partly-cloudy-day": "mdi:weather-partly-cloudy",
+        "partly-cloudy-night": "mdi:weather-night-partly-cloudy",
         "cloudy": "mdi:weather-cloudy",
         "rain": "mdi:weather-pouring",
     }
@@ -2372,6 +2450,23 @@ def test_day_zero_icon_fallback(
     assert (future["icon_descriptor"], future["mdi_icon"]) == (None, None)
     if expected is not None and daily_code in (None, 9999):
         instant = datetime.fromisoformat(f"2026-12-15T{now}:00Z")
+        # Daily presentation must not alter the original nighttime hourly row.
+        expected_hourly = {
+            "sunny": "clear",
+            "partly-cloudy-day": "partly-cloudy-night",
+        }.get(expected, expected)
+        current_hour = next(
+            row
+            for row in mapped["hourly_forecasts_data"]["data"]
+            if datetime.fromisoformat(row["time"])
+            <= instant
+            < datetime.fromisoformat(row["time"]) + timedelta(hours=1)
+        )
+        assert (current_hour["icon_descriptor"], current_hour["mdi_icon"]) == (
+            expected_hourly,
+            expected_mdi[expected_hourly],
+        )
+        assert today["current_icon_descriptor"] is None
         cache = {
             key: {"timestamp": instant.timestamp()}
             for key in ("daily_forecasts", "hourly_forecasts")
@@ -2383,7 +2478,7 @@ def test_day_zero_icon_fallback(
             timezone,
             expected_mdi,
             instant,
-        ) == (expected, "hourly")
+        ) == (expected_hourly, "hourly")
         # A daily fallback must never mask an expired hourly cache.
         cache.pop("hourly_forecasts")
         assert resolve_condition(
