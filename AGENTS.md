@@ -54,9 +54,9 @@
   to version 2 in `__init__.py`.
 - `async_setup_entry` creates a per-entry `NewApiCollector` and
   `BomDataUpdateCoordinator`, stores them in `hass.data[DOMAIN][entry_id]`, and
-  forwards setup to the sensor and weather platforms. Missing initial location
-  data raises `ConfigEntryNotReady`. Entities subscribe to the coordinator
-  rather than polling individually.
+  forwards setup to the sensor, weather and binary_sensor platforms. Missing
+  initial location data raises `ConfigEntryNotReady`. Entities subscribe to
+  the coordinator rather than polling individually.
 - The active `PyBoM/new_collector.py` uses `PyBoM/api_client.py` to fetch
   place, station observation, grid forecast and coordinate warning data. It
   retries and caches endpoint payloads and maps them to entity-facing fields.

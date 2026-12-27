@@ -53,6 +53,21 @@ To update an existing location or its sensors, open the integration and click
 `Configure`. Saved options are used as defaults, falling back to the original
 configuration for settings that have not been changed.
 
+### Active warnings
+
+When warning sensors are enabled, the integration also creates
+`binary_sensor.<warnings_basename>_active_warnings`. It is on when at least one
+returned warning is neither expired nor conclusively cancelled, off when the
+valid snapshot contains no active warnings, and unavailable when the warning
+refresh is unsuccessful. The existing warnings count sensor is unchanged. You can
+disable the binary sensor in the entity registry.
+
+Activity is evaluated on coordinator refreshes. Final, partially cancelled,
+unknown-severity and future-onset warnings may remain active. The sensor does
+not establish whether a hazard affects your exact location. **Do not use this
+integration as a primary emergency warning or life-safety system.** Refer to
+official BOM warnings and emergency services; unavailable is not an all-clear.
+
 ### Upgrading from v1 to v2
 
 Create a full Home Assistant backup before upgrading. Keep the existing

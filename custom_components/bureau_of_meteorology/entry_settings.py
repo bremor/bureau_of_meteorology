@@ -144,6 +144,8 @@ def expected_entity_keys(entry: Any) -> set[tuple[str, str]]:
         warn_name = warnings_basename(entry)
         if warn_name is not None and "warnings" in WARNING_DESCRIPTIONS:
             entities_to_keep.add(("sensor", f"{warn_name}_warnings"))
+        if warn_name is not None:
+            entities_to_keep.add(("binary_sensor", f"{warn_name}_active_warnings"))
 
     name = weather_name(entry)
     entities_to_keep.update({("weather", name), ("weather", f"{name}_hourly")})
