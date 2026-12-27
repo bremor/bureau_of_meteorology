@@ -25,6 +25,7 @@ from custom_components.bureau_of_meteorology.PyBoM.api_client import (
     NewApiPayloadMapper,
 )
 from custom_components.bureau_of_meteorology.PyBoM.new_collector import (
+    MAX_OPTIONAL_CACHE_AGE,
     MAX_RETRIES,
     NewApiCollector,
 )
@@ -1191,7 +1192,7 @@ async def test_forecast_texts_skipped_without_usable_forecast_codes():
 
 
 @pytest.mark.asyncio
-async def test_failed_forecast_text_refresh_clears_text_without_failing_update(
+async def test_failed_forecast_text_refresh_retains_cached_text_without_failing_update(
     monkeypatch, caplog
 ):
     client = FakeApiClient()
@@ -1207,9 +1208,9 @@ async def test_failed_forecast_text_refresh_clears_text_without_failing_update(
     await collector.async_update()
 
     assert collector.last_update_success is True
-    assert collector.daily_forecasts_data["data"][0]["extended_text"] is None
-    assert collector.daily_forecasts_data["data"][0]["short_text"] is None
-    assert collector.daily_forecasts_data["data"][0]["fire_danger"] is None
+    assert collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Darwin"
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Fine"
+    assert collector.daily_forecasts_data["data"][0]["fire_danger"] == "High"
     assert collector.daily_forecasts_data["data"][0]["temp_max"] == 31
     assert "BoM forecast_texts request failed" in caplog.text
 
@@ -1564,7 +1565,7 @@ async def test_malformed_optional_response_does_not_replace_cache_or_break_core(
     await collector.async_update()
 
     assert collector.last_update_success is True
-    assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] is None
+    assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
     assert collector._cache["three_hourly_forecasts"] == old_cache
 
 
@@ -1573,7 +1574,7 @@ async def test_malformed_optional_response_does_not_replace_cache_or_break_core(
 )
 @pytest.mark.parametrize("previous_success", [False, True])
 @pytest.mark.asyncio
-async def test_optional_failure_clears_only_affected_values_and_recovers(
+async def test_optional_failure_retains_cache_or_clears_affected_values_and_recovers(
     method, previous_success, monkeypatch
 ):
     client = FakeApiClient()
@@ -1595,21 +1596,24 @@ async def test_optional_failure_clears_only_affected_values_and_recovers(
     daily = collector.daily_forecasts_data["data"][0]
     hourly = collector.hourly_forecasts_data["data"][0]
     assert daily["temp_max"] == 31
-    if method == "forecast_texts":
+    if method == "forecast_texts" and not previous_success:
         assert daily["extended_text"] is None
         assert daily["fire_danger"] is None
     else:
         assert daily["extended_text"] == "Sunny in Darwin"
-    if method == "astronomical_forecasts":
+        assert daily["fire_danger"] == "High"
+    if method == "astronomical_forecasts" and not previous_success:
         assert daily["astronomical_sunrise_time"] is None
         assert hourly["is_night"] is None
     else:
         assert daily["astronomical_sunrise_time"] is not None
-    if method == "three_hourly_forecasts":
+        assert hourly["is_night"] is not None
+    if method == "three_hourly_forecasts" and not previous_success:
         assert hourly["icon_descriptor"] is None
         assert hourly["rain_amount_range"] is None
     else:
         assert hourly["icon_descriptor"] == "rain"
+        assert hourly["rain_amount_range"] is not None
 
     setattr(client, method, original)
     collector._last_update = 0
@@ -1619,6 +1623,81 @@ async def test_optional_failure_clears_only_affected_values_and_recovers(
         collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Darwin"
     )
     assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
+
+
+@pytest.mark.asyncio
+async def test_failed_or_malformed_forecast_texts_retains_cached_short_text(
+    monkeypatch,
+):
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"] = {
+        "nearest": {"id": "14015", "name": "Darwin Airport"},
+        "public_district": {"aac": "WA_PW001"},
+        "precis_fcst": {"aac": "WA_PT001"},
+    }
+    client.place_details = AsyncMock(return_value=details)
+    mode = "initial"
+
+    async def forecast_texts(aac, timezone):
+        assert aac == ["WA_PW001", "WA_PT001"]
+        if mode == "error":
+            raise BoMApiError(503, "forecast_texts")
+        if mode == "malformed":
+            return {"fcst": "malformed"}
+        precis_text = "Sunny." if mode == "initial" else "Mostly sunny."
+        return {
+            "fcst": {
+                "daily": [
+                    {
+                        "date_utc": "2026-07-22",
+                        "atm": {
+                            "surf_air": {
+                                "weather": {"locality_text": "Sunny in Perth"}
+                            }
+                        },
+                    },
+                    {
+                        "date_utc": "2026-07-22",
+                        "atm": {"surf_air": {"weather": {"precis_text": precis_text}}},
+                    },
+                ]
+            }
+        }
+
+    client.forecast_texts = AsyncMock(side_effect=forecast_texts)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+
+    await collector.async_update()
+    assert collector.last_update_success is True
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Sunny."
+    assert collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Perth"
+
+    # Transient API error on forecast_texts retains cached short_text and extended_text.
+    mode = "error"
+    collector._last_update = 0
+    await collector.async_update()
+    assert collector.last_update_success is True
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Sunny."
+    assert collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Perth"
+
+    # Malformed forecast_texts response also retains cached short_text.
+    mode = "malformed"
+    collector._last_update = 0
+    await collector.async_update()
+    assert collector.last_update_success is True
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Sunny."
+
+    # Subsequent valid poll updates short_text.
+    mode = "recovered"
+    collector._last_update = 0
+    await collector.async_update()
+    assert collector.last_update_success is True
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Mostly sunny."
 
 
 def _enrichment_warning(issue="2026-01-01T00:00:00Z"):
@@ -1949,3 +2028,248 @@ async def test_collector_publishes_extended_warning_fields_from_one_details_call
     ]
     assert result["enrichment_status"] == "complete"
     client.warning_details.assert_awaited_once_with(warning["id"])
+
+
+@pytest.mark.asyncio
+async def test_empty_optional_responses_do_not_overwrite_cached_values():
+    client = FakeApiClient()
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+
+    client.forecast_texts = AsyncMock(return_value={"fcst": {"daily": []}})
+    client.three_hourly_forecasts = AsyncMock(return_value={"fcst": [{"3hourly": []}]})
+    collector._last_update = 0
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Fine"
+    assert (
+        collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Darwin"
+    )
+    assert collector.hourly_forecasts_data["data"][0]["icon_descriptor"] == "rain"
+
+
+@pytest.mark.asyncio
+async def test_partial_forecast_texts_response_preserves_cached_precis_and_locality():
+    client = FakeApiClient()
+    mode = "initial"
+
+    async def forecast_texts(aac, timezone):
+        if mode == "initial":
+            return {
+                "fcst": {
+                    "daily": [
+                        {
+                            "date_utc": "2026-07-22",
+                            "atm": {
+                                "surf_air": {
+                                    "weather": {
+                                        "locality_text": "Sunny in Perth",
+                                        "precis_text": "Sunny.",
+                                    }
+                                }
+                            },
+                        }
+                    ]
+                }
+            }
+        if mode == "partial":
+            return {
+                "fcst": {
+                    "daily": [
+                        {
+                            "date_utc": "2026-07-22",
+                            "atm": {
+                                "surf_air": {
+                                    "weather": {
+                                        "public_district_text": "District fallback"
+                                    }
+                                }
+                            },
+                        }
+                    ]
+                }
+            }
+        return {
+            "fcst": {
+                "daily": [
+                    {
+                        "date_utc": "2026-07-22",
+                        "atm": {
+                            "surf_air": {
+                                "weather": {
+                                    "locality_text": "Cloudy in Perth",
+                                    "precis_text": "Mostly sunny.",
+                                }
+                            }
+                        },
+                    }
+                ]
+            }
+        }
+
+    client.forecast_texts = AsyncMock(side_effect=forecast_texts)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Sunny."
+    assert (
+        collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Perth"
+    )
+
+    mode = "partial"
+    collector._last_update = 0
+    await collector.async_update()
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Sunny."
+    assert (
+        collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Perth"
+    )
+
+    mode = "updated"
+    collector._last_update = 0
+    await collector.async_update()
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Mostly sunny."
+    assert (
+        collector.daily_forecasts_data["data"][0]["extended_text"] == "Cloudy in Perth"
+    )
+
+
+@pytest.mark.asyncio
+async def test_partial_forecast_texts_expires_omitted_field_and_clears_fire_danger(
+    monkeypatch,
+):
+    client = FakeApiClient()
+    clock = 1000.0
+    observation = await client.latest_observations("14015")
+    observation["obs"]["datetime_utc"] = datetime.fromtimestamp(clock, UTC).isoformat()
+    client.latest_observations = AsyncMock(return_value=observation)
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.time",
+        SimpleNamespace(monotonic=lambda: clock, time=lambda: clock),
+    )
+
+    mode = "initial"
+
+    async def forecast_texts(aac, timezone):
+        if mode == "initial":
+            return {
+                "fcst": {
+                    "daily": [
+                        {
+                            "date_utc": "2026-07-22",
+                            "atm": {
+                                "surf_air": {
+                                    "weather": {
+                                        "locality_text": "Sunny in Perth",
+                                        "precis_text": "Sunny.",
+                                    }
+                                }
+                            },
+                            "terr": {"surf_land": {"fire_danger": {"rating": "High"}}},
+                        }
+                    ]
+                }
+            }
+        return {
+            "fcst": {
+                "daily": [
+                    {
+                        "date_utc": "2026-07-22",
+                        "atm": {
+                            "surf_air": {
+                                "weather": {
+                                    "public_district_text": "District fallback"
+                                }
+                            }
+                        },
+                    }
+                ]
+            }
+        }
+
+    client.forecast_texts = AsyncMock(side_effect=forecast_texts)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Sunny."
+    assert collector.daily_forecasts_data["data"][0]["fire_danger"] == "High"
+
+    # Partial 200 within TTL keeps omitted precis_text/locality_text, but clears fire_danger.
+    mode = "partial"
+    clock = 1300.0
+    observation["obs"]["datetime_utc"] = datetime.fromtimestamp(clock, UTC).isoformat()
+    await collector.async_update()
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Sunny."
+    assert (
+        collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Perth"
+    )
+    assert collector.daily_forecasts_data["data"][0]["fire_danger"] is None
+
+    # Repeated partial 200s must NOT extend the original TTL indefinitely.
+    clock = 1000.0 + MAX_OPTIONAL_CACHE_AGE + 1
+    observation["obs"]["datetime_utc"] = datetime.fromtimestamp(clock, UTC).isoformat()
+    await collector.async_update()
+    assert collector.daily_forecasts_data["data"][0]["short_text"] is None
+    assert (
+        collector.daily_forecasts_data["data"][0]["extended_text"]
+        == "District fallback"
+    )
+
+
+@pytest.mark.asyncio
+async def test_stale_optional_cache_expires_after_ttl(monkeypatch):
+
+    client = FakeApiClient()
+    clock = 1000.0
+    observation = await client.latest_observations("14015")
+    observation["obs"]["datetime_utc"] = datetime.fromtimestamp(clock, UTC).isoformat()
+    client.latest_observations = AsyncMock(return_value=observation)
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.time",
+        SimpleNamespace(monotonic=lambda: clock, time=lambda: clock),
+    )
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    assert collector.daily_forecasts_data["data"][0]["short_text"] == "Fine"
+
+    client.forecast_texts = AsyncMock(side_effect=BoMApiError(503, "forecast_texts"))
+    clock += MAX_OPTIONAL_CACHE_AGE + 1
+    observation["obs"]["datetime_utc"] = datetime.fromtimestamp(clock, UTC).isoformat()
+    await collector.async_update()
+
+    assert collector.last_update_success is True
+    assert collector.daily_forecasts_data["data"][0]["short_text"] is None
+    assert collector.daily_forecasts_data["data"][0]["extended_text"] is None
+
+
+@pytest.mark.asyncio
+async def test_partial_required_forecast_failure_preserves_cache_timestamp(monkeypatch):
+    client = FakeApiClient()
+    clock = 1000.0
+    observation = await client.latest_observations("14015")
+    observation["obs"]["datetime_utc"] = datetime.fromtimestamp(clock, UTC).isoformat()
+    client.latest_observations = AsyncMock(return_value=observation)
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.time",
+        SimpleNamespace(monotonic=lambda: clock, time=lambda: clock),
+    )
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        AsyncMock(),
+    )
+
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    await collector.async_update()
+    assert collector._cache["daily_forecasts"]["timestamp"] == 1000.0
+
+    client.hourly_forecasts = AsyncMock(side_effect=BoMApiError(503, "hourly"))
+    clock = 1500.0
+    observation["obs"]["datetime_utc"] = datetime.fromtimestamp(clock, UTC).isoformat()
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector._cache["daily_forecasts"]["timestamp"] == 1000.0

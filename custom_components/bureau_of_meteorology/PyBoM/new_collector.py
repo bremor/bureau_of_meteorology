@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -33,6 +34,15 @@ _LOGGER = logging.getLogger(__name__)
 MAX_RETRIES = 3
 RETRY_DELAY_BASE = 2
 MIN_UPDATE_INTERVAL = 5 * 60
+MAX_OPTIONAL_CACHE_AGE = 60 * 60
+_TEXT_WEATHER_FIELDS = (
+    "precis_text",
+    "locality_text",
+    "metropolitan_text",
+    "public_district_text",
+    "coast_text",
+    "region_text",
+)
 
 
 class NewApiCollector:
@@ -91,6 +101,7 @@ class NewApiCollector:
             else None
         )
         self._cache: dict[str, dict[str, Any]] = {}
+        self._text_field_cache: dict[tuple[str, str], dict[str, Any]] = {}
         self._last_update = 0.0
         self._missing_station: str | None = None
 
@@ -285,6 +296,56 @@ class NewApiCollector:
         _LOGGER.error("No nearby station has usable current BoM observations")
         return {}
 
+    @staticmethod
+    def _is_optional_cache_fresh(cached: dict[str, Any] | None, now: float) -> bool:
+        if cached is None:
+            return False
+        fetched = cached.get("timestamp")
+        return (
+            isinstance(fetched, (int, float))
+            and not isinstance(fetched, bool)
+            and math.isfinite(fetched)
+            and 0 <= now - fetched <= MAX_OPTIONAL_CACHE_AGE
+        )
+
+    def _apply_cached_text_fields(
+        self, payload: dict[str, Any], now: float, *, record_fresh: bool
+    ) -> dict[str, Any]:
+        """Record fresh weather text fields and fill omitted fields within TTL."""
+        daily = (payload.get("fcst") or {}).get("daily")
+        if not isinstance(daily, list) or not daily:
+            return payload
+        self._text_field_cache = {
+            k: v
+            for k, v in self._text_field_cache.items()
+            if 0 <= now - v["timestamp"] <= MAX_OPTIONAL_CACHE_AGE
+        }
+        by_date = NewApiPayloadMapper._index_text_by_date(daily)
+        merged_daily = []
+        for date_value, item in by_date.items():
+            item_copy = copy.deepcopy(item)
+            weather = (
+                item_copy.setdefault("atm", {})
+                .setdefault("surf_air", {})
+                .setdefault("weather", {})
+            )
+            for field in _TEXT_WEATHER_FIELDS:
+                value = weather.get(field)
+                if isinstance(value, str) and value:
+                    if record_fresh:
+                        self._text_field_cache[(date_value, field)] = {
+                            "value": value,
+                            "timestamp": now,
+                        }
+                else:
+                    cached = self._text_field_cache.get((date_value, field))
+                    if cached is not None:
+                        weather[field] = cached["value"]
+            merged_daily.append(item_copy)
+        merged = copy.deepcopy(payload)
+        merged["fcst"]["daily"] = merged_daily
+        return merged
+
     async def _request_forecasts(
         self, place: dict[str, Any]
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, bool]:
@@ -331,6 +392,11 @@ class NewApiCollector:
             "forecast_texts": valid_optional_daily,
             "precis_forecast_texts": valid_optional_daily,
         }
+        prev_cache = {
+            key: copy.deepcopy(self._cache[key])
+            for key in requests
+            if key in self._cache
+        }
         results = await asyncio.gather(
             *(
                 self._fetch(key, request, validators.get(key))
@@ -342,11 +408,37 @@ class NewApiCollector:
             results_by_key[key][1] for key in ("daily_forecasts", "hourly_forecasts")
         )
         if not success:
+            for key in requests:
+                if key in prev_cache:
+                    self._cache[key] = prev_cache[key]
+                else:
+                    self._cache.pop(key, None)
             return None, None, False
-        payloads = {
-            key: data if ok else None
-            for key, (data, ok, _invalid) in results_by_key.items()
-        }
+        now = time.time()
+        payloads: dict[str, dict[str, Any] | None] = {}
+        for key, (data, ok, _invalid) in results_by_key.items():
+            if ok:
+                if (
+                    key in ("astronomical_forecasts", "forecast_texts", "precis_forecast_texts")
+                    and not ((data or {}).get("fcst") or {}).get("daily")
+                    and self._is_optional_cache_fresh(prev_cache.get(key), now)
+                ):
+                    self._cache[key] = prev_cache[key]
+                    data = copy.deepcopy(prev_cache[key]["data"])
+                    ok = False
+                if key in ("forecast_texts", "precis_forecast_texts") and data is not None:
+                    data = self._apply_cached_text_fields(
+                        data, now, record_fresh=ok
+                    )
+                payloads[key] = data
+            elif self._is_optional_cache_fresh(prev_cache.get(key), now):
+                if key in ("forecast_texts", "precis_forecast_texts") and data is not None:
+                    data = self._apply_cached_text_fields(
+                        data, now, record_fresh=False
+                    )
+                payloads[key] = data
+            else:
+                payloads[key] = None
         mapped = NewApiPayloadMapper.forecasts_to_legacy(
             payloads.get("daily_forecasts"),
             payloads.get("hourly_forecasts"),
