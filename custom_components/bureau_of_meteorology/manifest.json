@@ -9,7 +9,9 @@
     "@makin-things"
   ],
   "config_flow": true,
-  "connectivity": ["cloud"],
+  "connectivity": [
+    "cloud"
+  ],
   "dependencies": [],
   "documentation": "https://github.com/bremor/bureau_of_meteorology",
   "homekit": {},
@@ -20,6 +22,6 @@
     "iso8601"
   ],
   "ssdp": [],
-  "version": "2.3.1",
+  "version": "2.4.0",
   "zeroconf": []
 }
