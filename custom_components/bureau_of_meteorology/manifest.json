@@ -1,11 +1,15 @@
 {
   "domain": "bureau_of_meteorology",
   "name": "Bureau of Meteorology",
+  "categories": [
+    "weather_alerts.forecasts"
+  ],
   "codeowners": [
     "@bremor",
     "@makin-things"
   ],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "dependencies": [],
   "documentation": "https://github.com/bremor/bureau_of_meteorology",
   "homekit": {},
