@@ -196,3 +196,21 @@ def map_warning_to_cap(warning: dict[str, Any]) -> dict[str, Any]:
 def map_warnings_to_cap(active: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Transform a validated active snapshot in source order, including duplicates."""
     return [map_warning_to_cap(warning) for warning in active]
+
+
+def representative_alert_attributes(alerts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Select one alert for presentation without changing the canonical array.
+
+    Highest known CAP severity wins, with source order breaking ties. Unknown
+    severity is unclassified, not safe; if all are unknown, use the first.
+    Only scalar presentation fields are copied, never the full alert array.
+    """
+    attributes: dict[str, Any] = {"synthetic": True, "warning_count": len(alerts)}
+    if not alerts:
+        return attributes
+    rank = {"Minor": 1, "Moderate": 2, "Severe": 3, "Extreme": 4}
+    selected = max(alerts, key=lambda alert: rank.get(alert["severity"], 0))
+    for field in ("event", "headline", "severity", "expires", "awareness_level"):
+        if field in selected:
+            attributes[field] = selected[field]
+    return attributes

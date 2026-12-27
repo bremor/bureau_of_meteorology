@@ -19,6 +19,7 @@ from .const import (
     CONF_OBSERVATIONS_BASENAME,
     CONF_OBSERVATIONS_CREATE,
     CONF_OBSERVATIONS_MONITORED,
+    CONF_SYNTHETIC_CAP_ALERTS_CREATE,
     CONF_WARNING_ENRICHMENT,
     CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_BASENAME,
@@ -61,6 +62,14 @@ def warnings_basename(entry: Any) -> str | None:
                 entry.data.get(CONF_FORECASTS_BASENAME, None),
             ),
         ),
+    )
+
+
+def synthetic_cap_enabled(entry: Any) -> bool:
+    """Require warnings, not enrichment or images, for Synthetic-CAP."""
+    return (
+        entry_setting(entry, CONF_WARNINGS_CREATE) is True
+        and entry_setting(entry, CONF_SYNTHETIC_CAP_ALERTS_CREATE, False) is True
     )
 
 
@@ -146,6 +155,8 @@ def expected_entity_keys(entry: Any) -> set[tuple[str, str]]:
             entities_to_keep.add(("sensor", f"{warn_name}_warnings"))
         if warn_name is not None:
             entities_to_keep.add(("binary_sensor", f"{warn_name}_active_warnings"))
+            if synthetic_cap_enabled(entry):
+                entities_to_keep.add(("sensor", f"{warn_name}_synthetic_cap_alerts"))
 
     name = weather_name(entry)
     entities_to_keep.update({("weather", name), ("weather", f"{name}_hourly")})

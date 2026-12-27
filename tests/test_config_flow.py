@@ -31,6 +31,7 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     CONF_PLACE_SEARCH,
+    CONF_SYNTHETIC_CAP_ALERTS_CREATE,
     CONF_WARNING_ENRICHMENT,
     CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_BASENAME,
@@ -60,6 +61,7 @@ def entry_data():
         CONF_FORECASTS_MONITORED: ["temp_max"],
         CONF_FORECASTS_DAYS: 5,
         CONF_WARNINGS_BASENAME: "Warnings",
+        CONF_SYNTHETIC_CAP_ALERTS_CREATE: False,
         CONF_WARNING_ENRICHMENT: False,
         CONF_WARNING_IMAGE_CACHE: False,
     }
@@ -126,7 +128,14 @@ def test_cloud_polling_is_declared_in_manifest():
             "forecasts_monitored",
             [CONF_FORECASTS_BASENAME, CONF_FORECASTS_MONITORED, CONF_FORECASTS_DAYS],
         ),
-        ("warnings_basename", [CONF_WARNINGS_BASENAME, CONF_WARNING_ENRICHMENT]),
+        (
+            "warnings_basename",
+            [
+                CONF_WARNINGS_BASENAME,
+                CONF_WARNING_ENRICHMENT,
+                CONF_SYNTHETIC_CAP_ALERTS_CREATE,
+            ],
+        ),
     ],
 )
 async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
@@ -144,6 +153,7 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_FORECASTS_MONITORED: ["temp_min"],
         CONF_FORECASTS_DAYS: 3,
         CONF_WARNINGS_BASENAME: "Updated warnings",
+        CONF_SYNTHETIC_CAP_ALERTS_CREATE: True,
         CONF_WARNING_ENRICHMENT: True,
         CONF_WARNING_IMAGE_CACHE: True,
         CONF_PLACE_NAME: "Updated location",
@@ -163,6 +173,7 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
         CONF_FORECASTS_MONITORED: None,
         CONF_FORECASTS_DAYS: 0,
         CONF_WARNINGS_BASENAME: "Location",
+        CONF_SYNTHETIC_CAP_ALERTS_CREATE: False,
         CONF_WARNING_ENRICHMENT: False,
         CONF_WARNING_IMAGE_CACHE: False,
     }
@@ -217,7 +228,14 @@ async def test_options_flow_completes_without_changing_entry_data(
             "forecasts_monitored",
             [CONF_FORECASTS_BASENAME, CONF_FORECASTS_MONITORED, CONF_FORECASTS_DAYS],
         ),
-        ("warnings_basename", [CONF_WARNINGS_BASENAME, CONF_WARNING_ENRICHMENT]),
+        (
+            "warnings_basename",
+            [
+                CONF_WARNINGS_BASENAME,
+                CONF_WARNING_ENRICHMENT,
+                CONF_SYNTHETIC_CAP_ALERTS_CREATE,
+            ],
+        ),
     ]:
         user_input = {
             key: (
@@ -676,7 +694,11 @@ async def test_no_warning_sensor_disables_enrichment(entry_data, is_options):
     flow = options if is_options else ConfigFlow()
     flow.hass = options.hass
     flow.location = options.location
-    flow.data = {CONF_WARNING_ENRICHMENT: True, CONF_WARNING_IMAGE_CACHE: True}
+    flow.data = {
+        CONF_WARNING_ENRICHMENT: True,
+        CONF_WARNING_IMAGE_CACHE: True,
+        CONF_SYNTHETIC_CAP_ALERTS_CREATE: True,
+    }
     result = await flow.async_step_sensors_create(
         {
             CONF_OBSERVATIONS_CREATE: False,
@@ -687,6 +709,7 @@ async def test_no_warning_sensor_disables_enrichment(entry_data, is_options):
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_WARNING_ENRICHMENT] is False
     assert result["data"][CONF_WARNING_IMAGE_CACHE] is False
+    assert result["data"][CONF_SYNTHETIC_CAP_ALERTS_CREATE] is False
 
 
 def test_warning_enrichment_translations():
@@ -801,3 +824,68 @@ async def test_warning_image_cache_options_default(entry_data, override):
     )
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_WARNING_IMAGE_CACHE] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_options", [False, True])
+@pytest.mark.parametrize("enrichment", [False, True])
+async def test_synthetic_cap_independent_of_enrichment(
+    entry_data, is_options, enrichment
+):
+    entry_data.pop(CONF_SYNTHETIC_CAP_ALERTS_CREATE)
+    options = make_flow(entry_data, {})
+    flow = options if is_options else ConfigFlow()
+    flow.hass = options.hass
+    flow.location = options.location
+    flow.data = {}
+    result = await flow.async_step_sensors_create(
+        {
+            CONF_OBSERVATIONS_CREATE: False,
+            CONF_FORECASTS_CREATE: False,
+            CONF_WARNINGS_CREATE: True,
+        }
+    )
+    assert result["step_id"] == "warnings_basename"
+    values = result["data_schema"]({CONF_WARNINGS_BASENAME: "Home"})
+    assert values[CONF_SYNTHETIC_CAP_ALERTS_CREATE] is False
+    assert CONF_WARNING_IMAGE_CACHE not in values
+    values[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = True
+    values[CONF_WARNING_ENRICHMENT] = enrichment
+    result = await flow.async_step_warnings_basename(values)
+    if enrichment:
+        assert result["step_id"] == "warning_images"
+        result = await flow.async_step_warning_images({CONF_WARNING_IMAGE_CACHE: False})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SYNTHETIC_CAP_ALERTS_CREATE] is True
+    assert result["data"][CONF_WARNING_ENRICHMENT] is enrichment
+    assert result["data"][CONF_WARNING_IMAGE_CACHE] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("override", [None, False, True])
+async def test_synthetic_cap_options_precedence(entry_data, override):
+    entry_data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = True
+    options = {} if override is None else {CONF_SYNTHETIC_CAP_ALERTS_CREATE: override}
+    flow = make_flow(entry_data, options)
+    form = await flow.async_step_warnings_basename()
+    values = form["data_schema"]({})
+    assert values[CONF_SYNTHETIC_CAP_ALERTS_CREATE] is (override is not False)
+    values[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = False
+    result = await flow.async_step_warnings_basename(values)
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SYNTHETIC_CAP_ALERTS_CREATE] is False
+    assert entry_data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] is True
+
+
+def test_synthetic_cap_translations():
+    root = ROOT / "custom_components" / "bureau_of_meteorology"
+    source = json.loads((root / "strings.json").read_text())
+    english = json.loads((root / "translations/en.json").read_text())
+    for section in ("config", "options"):
+        step = source[section]["step"]["warnings_basename"]
+        translated = english[section]["step"]["warnings_basename"]
+        assert (
+            step["data"][CONF_SYNTHETIC_CAP_ALERTS_CREATE]
+            == (translated["data"][CONF_SYNTHETIC_CAP_ALERTS_CREATE])
+        )
+        assert step["description"] == translated["description"]

@@ -19,6 +19,7 @@ from .const import (
     SHORT_ATTRIBUTION,
 )
 from .entry_settings import entry_setting, warnings_basename
+from .PyBoM.warning_cap import representative_alert_attributes
 
 
 async def async_setup_entry(
@@ -78,3 +79,13 @@ class ActiveWarningsBinarySensor(
         if not self.available:
             return None
         return bool(self.coordinator.active_warning_snapshot)
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        """Expose one flat alert for cards only when Synthetic-CAP is enabled."""
+        if not self.available:
+            return None
+        snapshot = self.coordinator.synthetic_cap_snapshot
+        if snapshot is None:
+            return None
+        return representative_alert_attributes(snapshot)

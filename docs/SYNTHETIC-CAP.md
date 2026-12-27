@@ -7,14 +7,44 @@
 > emergency warning or life-safety notification system. Consult official BOM
 > warnings and relevant emergency services. Unavailable data is not an all-clear.
 
+## Configuration
+
+In setup or Configure, enable warning sensors on the sensor selection screen.
+On the **warnings sensor** screen (`warnings_basename`), set the basename and
+select **Enable Synthetic-CAP alerts**. The option defaults to off, including
+for existing entries. Warning Enrichment is an independent checkbox on this
+same screen. Leave enrichment off for base-only alerts; the optional warning
+image screen is shown only when enrichment is enabled. Synthetic-CAP never
+requires or initiates additional API requests.
+
+For a warnings basename of `Home`:
+
+| Entity | State | Enablement |
+| --- | --- | --- |
+| `sensor.home_warnings` | Existing list count | Warnings enabled; unchanged |
+| `binary_sensor.home_active_warnings` | On/off | Warnings enabled |
+| `sensor.home_synthetic_cap_alerts` | Active record count | Warnings and Synthetic-CAP enabled |
+
+Actual entity IDs depend on Home Assistant's registry. Disabling Synthetic-CAP
+removes the optional sensor and its binary-sensor presentation attributes on
+reload. Disabling warnings clears the Synthetic-CAP setting. Registry entries
+explicitly disabled by the user are preserved under the existing cleanup policy.
+No config-entry migration is required.
+
 ## Mapping contract
 
 The mapper consumes the existing normalised, active-warning snapshot. It adds
 no requests, polling or dependencies. It returns one flat record per active
-warning, preserving order and duplicates. The planned optional sensor will use
-an `alerts` array and a state equal to its length, similar to the existing
-warnings sensor. This stage implements the mapper only; the optional entity,
-configuration and card projection are not yet available.
+warning, preserving order and duplicates. The optional sensor exposes an
+`alerts` array and a state equal to its length, similar to the existing
+warnings sensor. The coordinator transforms the shared active snapshot once
+per refresh, only when Synthetic-CAP is enabled. Valid clear yields state `0`
+and `alerts: []`. Failed/unavailable data yields an unavailable state and no
+`alerts` attribute, not a valid zero. Snapshot attributes are copied on read.
+Metadata includes `schema_version: "1.0"`, `cap_version: "1.2"` (reference only),
+`synthetic: true`, `derived: true`, `source_format: bom_api` and attribution.
+With enrichment off, only available base-list fields are mapped. Enrichment
+may add description and instruction without changing the activity count.
 
 Illustrative record (not a live warning):
 
@@ -122,10 +152,32 @@ never assigned green or a fabricated level.
 
 `awareness_type` is deliberately not emitted. Use the standard CAP `event`
 field for the human-readable hazard label, and `eventCode` for the raw BOM
-classification. No European hazard-code lookup is maintained. Card support
-requires separate runtime validation of the planned flat binary-sensor
-projection, including the event fallback, unknown severity and missing event;
-this array alone is not a MeteoAlarm-compatible binary sensor.
+classification. No European hazard-code lookup is maintained.
+
+## Platinum Weather Card Plus Charts
+
+When Synthetic-CAP is enabled, the active warnings binary sensor also exposes
+`synthetic`, `warning_count`, and the available `event`, `headline`, `severity`,
+`expires` and `awareness_level` fields for one representative alert. It does
+not duplicate the alert array or enriched description. The highest known CAP
+severity is selected; ties retain source order. If all are unknown, the first
+record is selected without a fabricated awareness level. This is a presentation
+choice, not a risk assessment. Other alerts remain in the numeric sensor.
+When clear, only `synthetic: true` and `warning_count: 0` remain. When unavailable
+or disabled, no presentation attributes are exposed.
+
+Example card configuration (validate with your installed card version):
+
+```yaml
+type: custom:platinum-weather-card-plus-charts
+entity_warning: binary_sensor.home_active_warnings
+```
+
+This is a compatibility projection, not full MeteoAlarm support. The card must
+handle `event` without `awareness_type` and must not interpret omitted
+`awareness_level` as an all-clear. Runtime rendering, particularly for unknown
+severity and missing titles, remains unverified. Use the full alerts sensor
+or official warnings to inspect all returned hazards.
 
 ## Size and limitations
 
@@ -134,8 +186,20 @@ Compact UTF-8 JSON measurements for synthetic `alerts` arrays (including the
 one enriched record with four text fields of 50 short repeated phrases each
 4,645 bytes; five such enriched records 23,177 bytes. These are sample sizes,
 not maximum payload sizes or Recorder limits. No arbitrary alert truncation is
-implemented. Recorder behaviour and card rendering are release gates for the
-entity integration stage.
+implemented. Recorder may store repeated attribute payloads. If history of
+these alerts is not required, consider excluding the optional entity from
+Recorder via Home Assistant configuration:
+
+```yaml
+recorder:
+  exclude:
+    entities:
+      - sensor.home_synthetic_cap_alerts
+```
+
+Merge this into any existing Recorder configuration. This does not affect live
+state, but removes Recorder history for that entity. Recorder runtime behaviour
+and card rendering remain release validation gates; no size ceiling is claimed.
 
 ## References
 

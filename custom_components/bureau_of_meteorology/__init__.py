@@ -35,12 +35,14 @@ from .const import (
 from .entry_settings import (
     entry_setting,
     expected_entity_keys,
+    synthetic_cap_enabled,
     warning_image_cache_enabled,
 )
 from .PyBoM.api_client import BoMApiError, NewApiClient
 from .PyBoM.new_collector import NewApiCollector
 from .PyBoM.places import find_unambiguous_nearby_place, search_places
 from .PyBoM.warning_activity import active_warnings
+from .PyBoM.warning_cap import map_warnings_to_cap
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -186,6 +188,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "Invalid saved BoM forecast location; select a location in Configure"
         ) from err
     coordinator = BomDataUpdateCoordinator(hass=hass, collector=collector)
+    coordinator.synthetic_cap_enabled = synthetic_cap_enabled(entry)
     try:
         await coordinator.async_refresh()
     except (BoMApiError, aiohttp.ClientError, TimeoutError) as ex:
@@ -272,6 +275,8 @@ class BomDataUpdateCoordinator(DataUpdateCoordinator):
         """Initialise the data update coordinator."""
         self.collector = collector
         self.active_warning_snapshot: list[dict] | None = None
+        self.synthetic_cap_enabled = False
+        self.synthetic_cap_snapshot: list[dict] | None = None
         super().__init__(
             hass=hass,
             logger=_LOGGER,
@@ -300,6 +305,11 @@ class BomDataUpdateCoordinator(DataUpdateCoordinator):
                 self.active_warning_snapshot = active_warnings(
                     envelope.get("data"), time()
                 )
+        self.synthetic_cap_snapshot = None
+        if self.synthetic_cap_enabled and self.active_warning_snapshot is not None:
+            self.synthetic_cap_snapshot = map_warnings_to_cap(
+                self.active_warning_snapshot
+            )
         return data
 
     @callback

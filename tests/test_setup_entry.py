@@ -22,9 +22,11 @@ from custom_components.bureau_of_meteorology.const import (
     CONF_OBSERVATION_STATION,
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
+    CONF_SYNTHETIC_CAP_ALERTS_CREATE,
     CONF_WARNING_ENRICHMENT,
     CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_CREATE,
+    COORDINATOR,
     DOMAIN,
     UPDATE_LISTENER,
 )
@@ -690,3 +692,23 @@ async def test_setup_with_cache_disabled_removes_previous_images(
     assert not cache.root.exists()
     collector = hass.data[DOMAIN][entry.entry_id][COLLECTOR]
     assert collector._warning_enrichment._image_cache is None
+
+
+@pytest.mark.asyncio
+async def test_synthetic_cap_setup_without_enrichment(setup_env, monkeypatch):
+    hass, entry = setup_env
+    entry.options = {
+        CONF_WARNINGS_CREATE: True,
+        CONF_SYNTHETIC_CAP_ALERTS_CREATE: True,
+        CONF_WARNING_ENRICHMENT: False,
+        CONF_WARNING_IMAGE_CACHE: False,
+    }
+
+    async def fake_update(self):
+        self.locations_data = {"data": {"timezone": "Australia/Adelaide"}}
+
+    monkeypatch.setattr(collector_module.NewApiCollector, "async_update", fake_update)
+    assert await integration.async_setup_entry(hass, entry)
+    data = hass.data[DOMAIN][entry.entry_id]
+    assert data[COORDINATOR].synthetic_cap_enabled is True
+    assert data[COLLECTOR]._warning_enrichment is None

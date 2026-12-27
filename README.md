@@ -68,6 +68,20 @@ not establish whether a hazard affects your exact location. **Do not use this
 integration as a primary emergency warning or life-safety system.** Refer to
 official BOM warnings and emergency services; unavailable is not an all-clear.
 
+### Synthetic-CAP alerts
+
+When creating or configuring a location with warnings enabled, select
+**Enable Synthetic-CAP alerts** on the warnings sensor configuration screen.
+This is optional (off by default) and works without Warning Enrichment or
+Warning Image Caching. It creates `sensor.<warnings_basename>_synthetic_cap_alerts`
+and adds flat presentation attributes to the existing active warnings binary
+sensor. It makes no additional BOM API requests.
+
+**Synthetic-CAP is locally generated, not official BOM CAP XML distributed
+via FTP.** It is not CAP-conformant and must not be used as a primary emergency
+warning system. See [Synthetic-CAP alerts](docs/SYNTHETIC-CAP.md) for the data
+contract, mapping limitations, and dashboard configuration.
+
 ### Upgrading from v1 to v2
 
 Create a full Home Assistant backup before upgrading. Keep the existing

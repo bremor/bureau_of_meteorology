@@ -29,6 +29,8 @@ def _data():
         collector=collector,
         last_update_success=True,
         active_warning_snapshot=[{"id": "synthetic-1"}],
+        synthetic_cap_enabled=False,
+        synthetic_cap_snapshot=None,
     )
     return {COLLECTOR: collector, COORDINATOR: coordinator}
 

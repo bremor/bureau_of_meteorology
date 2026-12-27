@@ -15,7 +15,11 @@ if str(PYBOM_ROOT) not in sys.path:
     sys.path.insert(0, str(PYBOM_ROOT))
 
 from PyBoM.warning_activity import active_warnings
-from PyBoM.warning_cap import map_warning_to_cap, map_warnings_to_cap
+from PyBoM.warning_cap import (
+    map_warning_to_cap,
+    map_warnings_to_cap,
+    representative_alert_attributes,
+)
 from PyBoM.warning_mapper import map_warning_list
 
 
@@ -363,3 +367,61 @@ def test_shared_snapshot_order_duplicates_and_missing_metadata():
     copies = map_warnings_to_cap([warnings[0], warnings[0]])
     copies[0]["parameter"][0]["value"] = "mutated"
     assert copies[1]["parameter"][0]["value"] == "same"
+
+
+@pytest.mark.parametrize(
+    ("severities", "selected"),
+    [
+        (["Minor", "Severe", "Extreme"], 2),
+        (["Unknown", "Moderate", "Moderate"], 1),
+        (["Unknown", "Unknown"], 0),
+        (["Severe", "Unknown"], 0),
+    ],
+)
+def test_representative_alert_severity_and_source_order(severities, selected):
+    alerts = [
+        {"severity": severity, "event": f"Warning {index}", "description": "Long text"}
+        for index, severity in enumerate(severities)
+    ]
+    original = deepcopy(alerts)
+    attributes = representative_alert_attributes(alerts)
+    assert attributes == {
+        "synthetic": True,
+        "warning_count": len(alerts),
+        "event": f"Warning {selected}",
+        "severity": severities[selected],
+    }
+    assert alerts == original
+
+
+def test_representative_alert_flat_card_attributes():
+    alert = map_warning_to_cap(
+        {
+            "type_code": "WFL",
+            "severity_code": "MAJ",
+            "short_title": "Flood Warning",
+            "title": "Major flood warning",
+            "expiry_time": "2026-12-28T05:00:00Z",
+        }
+    )
+    assert representative_alert_attributes([alert]) == {
+        "synthetic": True,
+        "warning_count": 1,
+        "event": "Flood Warning",
+        "headline": "Major flood warning",
+        "severity": "Severe",
+        "expires": "2026-12-28T05:00:00+00:00",
+        "awareness_level": "3; orange; Severe",
+    }
+    assert representative_alert_attributes([]) == {
+        "synthetic": True,
+        "warning_count": 0,
+    }
+
+
+def test_representative_alert_missing_title_and_unknown_severity():
+    assert representative_alert_attributes([map_warning_to_cap({})]) == {
+        "synthetic": True,
+        "warning_count": 1,
+        "severity": "Unknown",
+    }
