@@ -55,9 +55,7 @@ _TIMESTAMP = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
     r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
 )
-_WARNING_URL = re.compile(
-    r"https://www\.bom\.gov\.au/warning/[a-z-]+/ID[A-Z][0-9]{5}"
-)
+_WARNING_URL = re.compile(r"https://www\.bom\.gov\.au/warning/[a-z-]+/ID[A-Z][0-9]{5}")
 
 
 def _text(value: object) -> str:
@@ -96,7 +94,9 @@ def _severity(warning: dict[str, Any], code: str) -> str:
     if code in ("WFL", "WFT") and (
         _text(warning.get("phase")).casefold() in {"final", "fin"}
         or re.match(
-            r"final flood (?:warning|watch)\b", _text(warning.get("title")), re.I
+            r"final flood (?:warning|watch)\b",
+            _text(warning.get("title")),
+            re.IGNORECASE,
         )
     ):
         return "Unknown"
@@ -166,7 +166,11 @@ def map_warning_to_cap(warning: dict[str, Any]) -> dict[str, Any]:
     issue_type = _text(warning.get("issue_type")).casefold()
     phase = _text(warning.get("phase")).casefold()
     if issue_type in {"alert", "update"} and phase not in {
-        "can", "cancel", "cancelled", "canceled", "cancellation"
+        "can",
+        "cancel",
+        "cancelled",
+        "canceled",
+        "cancellation",
     }:
         alert["msgType"] = issue_type.title()
     for source, target in (("title", "headline"), ("safety_advice", "instruction")):

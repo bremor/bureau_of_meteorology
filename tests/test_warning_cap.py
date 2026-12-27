@@ -321,24 +321,25 @@ def test_normalised_enriched_record_flat_contract_and_copy_boundary():
     assert alert["web"] == warning["warning_url"]
     assert [
         p["value"] for p in alert["parameter"] if p["valueName"] == "BOM:SeverityCode"
-    ] == [
-        "STR", "CAN", "GALE"
-    ]
-    assert not {
-        "awareness_type",
-        "info",
-        "sender",
-        "status",
-        "scope",
-        "references",
-        "images",
-        "river_heights",
-        "resource",
-        "polygon",
-        "onset",
-        "effective",
-        "category",
-    } & alert.keys()
+    ] == ["STR", "CAN", "GALE"]
+    assert (
+        not {
+            "awareness_type",
+            "info",
+            "sender",
+            "status",
+            "scope",
+            "references",
+            "images",
+            "river_heights",
+            "resource",
+            "polygon",
+            "onset",
+            "effective",
+            "category",
+        }
+        & alert.keys()
+    )
     assert json.loads(json.dumps(alert, allow_nan=False)) == alert
     alert["parameter"][0]["value"] = "mutated"
     assert warning == original
