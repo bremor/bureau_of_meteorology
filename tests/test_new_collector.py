@@ -2387,3 +2387,30 @@ async def test_partial_required_forecast_failure_preserves_cache_timestamp(monke
 
     assert collector.last_update_success is False
     assert collector._cache["daily_forecasts"]["timestamp"] == 1000.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "details",
+    [
+        {},
+        {"place": None},
+        {"place": []},
+        {"place": {"coordinate": []}},
+        {"place": {"location_hierarchy": ["nearest"]}},
+        {"place": {"location_hierarchy": {"nearest": ["x"]}}},
+        {"place": {"gridcells": ["x"]}},
+        {"place": {"gridcells": {"forecast": ["x"]}}},
+    ],
+)
+async def test_malformed_place_details_fail_the_update_without_raising(details):
+    client = FakeApiClient()
+    client.place_details = AsyncMock(return_value=details)
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    state = await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert collector.locations_data is None
+    assert state["warnings"] == 0
+    assert state.get("temp") is None
