@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "apm-p-04db2e03": {
+      "source": {
+        "source": "directory",
+        "path": "./.agents/plugins"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "home-assistant-skills@apm-p-04db2e03": true
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "apm-p-04db2e03",
+  "owner": {
+    "name": "APM"
+  },
+  "plugins": [
+    {
+      "name": "home-assistant-skills",
+      "source": "./home-assistant-skills"
+    }
+  ]
+}
