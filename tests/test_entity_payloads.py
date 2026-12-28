@@ -903,7 +903,7 @@ async def test_sensor_registers_coordinator_listener_once(monkeypatch):
     listeners = []
     collector = _collector()
 
-    def async_add_listener(callback):
+    def async_add_listener(callback, context=None):
         listeners.append(callback)
         return lambda: None
 
@@ -1220,3 +1220,84 @@ def test_forecast_fire_danger_colours_independent_of_state_reads(
     cleared = sensor.extra_state_attributes
     assert "color_fill" not in cleared
     assert "color_text" not in cleared
+
+
+@pytest.mark.asyncio
+async def test_sensor_manual_update_requests_coordinator_refresh():
+    collector = _collector()
+    collector.async_update = AsyncMock()
+    coordinator = SimpleNamespace(
+        data={},
+        last_update_success=True,
+        async_add_listener=lambda *_args, **_kwargs: None,
+        async_request_refresh=AsyncMock(),
+    )
+    sensor = ObservationSensor(
+        {"collector": collector, "coordinator": coordinator},
+        "Home",
+        "temp",
+        SensorEntityDescription(key="temp"),
+    )
+
+    await sensor.async_update()
+
+    coordinator.async_request_refresh.assert_awaited_once_with()
+    collector.async_update.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_sensor_uses_shared_coordinator_subscription(monkeypatch):
+    listeners = []
+    unsubscribes = []
+
+    def async_add_listener(callback, context=None):
+        listeners.append(callback)
+
+        def unsubscribe():
+            listeners.remove(callback)
+
+        unsubscribes.append(unsubscribe)
+        return unsubscribe
+
+    collector = _collector(observations_data={"metadata": {}, "data": {"temp": 21}})
+    coordinator = SimpleNamespace(
+        data={"temp": 21},
+        last_update_success=True,
+        async_add_listener=async_add_listener,
+    )
+    hass_data = {"collector": collector, "coordinator": coordinator}
+    first = ObservationSensor(
+        hass_data, "Home", "temp", SensorEntityDescription(key="temp")
+    )
+    second = ObservationSensor(
+        hass_data, "Home", "temp", SensorEntityDescription(key="temp")
+    )
+    writes = {"first": 0, "second": 0}
+    monkeypatch.setattr(
+        first,
+        "async_write_ha_state",
+        lambda: writes.__setitem__("first", writes["first"] + 1),
+    )
+    monkeypatch.setattr(
+        second,
+        "async_write_ha_state",
+        lambda: writes.__setitem__("second", writes["second"] + 1),
+    )
+
+    await first.async_added_to_hass()
+    await second.async_added_to_hass()
+
+    assert len(listeners) == 2
+    assert writes == {"first": 1, "second": 1}
+
+    collector.observations_data = {"metadata": {}, "data": {"temp": 22}}
+    for listener in listeners:
+        listener()
+
+    assert writes == {"first": 2, "second": 2}
+
+    unsubscribes[0]()
+    collector.observations_data = {"metadata": {}, "data": {"temp": 23}}
+    listeners[0]()
+
+    assert writes == {"first": 2, "second": 3}

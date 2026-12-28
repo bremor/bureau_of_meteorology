@@ -162,8 +162,13 @@ class SensorBase(CoordinatorEntity[BomDataUpdateCoordinator], SensorEntity):
         )
 
     async def async_added_to_hass(self) -> None:
-        """Set up a listener and load data."""
-        self.async_on_remove(self.coordinator.async_add_listener(self._update_callback))
+        """Subscribe through the coordinator and publish the initial state."""
+        await super().async_added_to_hass()
+        self._update_callback()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Write state only when the coordinator snapshot changes."""
         self._update_callback()
 
     @callback
@@ -188,10 +193,6 @@ class SensorBase(CoordinatorEntity[BomDataUpdateCoordinator], SensorEntity):
         return (
             self.coordinator.last_update_success and self.collector.last_update_success
         )
-
-    async def async_update(self):
-        """Refresh the data on the collector object."""
-        await self.collector.async_update()
 
 
 class ObservationSensor(SensorBase):
