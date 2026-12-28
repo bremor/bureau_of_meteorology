@@ -1,0 +1,184 @@
+name: Auto-bump skill version
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'skills/**'
+
+permissions:
+  contents: read
+
+# Prevent overlapping runs if multiple skill PRs merge in quick succession
+concurrency:
+  group: auto-bump-version
+  cancel-in-progress: false
+
+jobs:
+  auto-bump:
+    # Skip commits made by this workflow to prevent infinite loops.
+    # Needed because App token pushes (unlike GITHUB_TOKEN) re-trigger workflows.
+    if: github.actor != 'ha-mcp-release-bot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        continue-on-error: true
+
+      - name: Warn if app token unavailable
+        if: steps.app-token.outcome == 'failure'
+        run: |
+          echo "::warning::GitHub App token generation failed — falling back to GITHUB_TOKEN. If branch protection requires the app identity, the commit-and-push step will fail; check the RELEASE_APP_ID / RELEASE_APP_PRIVATE_KEY secrets."
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # Use app token to bypass branch protection ruleset
+          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+
+      - name: Detect changed skills
+        id: changes
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "::warning::First push or force-push to branch — cannot diff against before SHA, skipping version bump."
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BEFORE_SHA" HEAD -- 'skills/' \
+            | cut -d'/' -f1-2 | sort -u | tr '\n' ' ')
+          if [ -n "$changed" ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "skills=${changed}" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump versions
+        if: steps.changes.outputs.has_changes == 'true'
+        id: bump
+        env:
+          SKILLS: ${{ steps.changes.outputs.skills }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          any_bumped=false
+          bumped_skills=""
+          for skill_dir in $SKILLS; do
+            skill_md="${skill_dir}/SKILL.md"
+            [ -f "$skill_md" ] || continue
+
+            # Skip if the only diff is the version field itself (e.g. a standalone format migration).
+            # Anchor the version filter to the frontmatter field so substrings like `min_version:`
+            # in skill content aren't mistaken for the version line and dropped from the diff.
+            content_diff=$(git diff "$BEFORE_SHA" HEAD -- "$skill_dir" \
+              | grep '^[+-]' | grep -v '^[+-][+-][+-]' | grep -vE '^[+-][[:space:]]*version:' || true)
+            if [ -z "$content_diff" ]; then
+              echo "Skipping ${skill_dir}: no content changes beyond version field"
+              continue
+            fi
+
+            current=$(awk '
+              /^---/{fd++; next}
+              fd==1 && /^metadata:/{m=1; next}
+              fd==1 && m && /^[[:space:]]+version:/{match($0,/[0-9]+/); print substr($0,RSTART,RLENGTH)+0; exit}
+            ' "$skill_md")
+
+            if [ -z "$current" ]; then
+              echo "::error file=${skill_md}::No integer version found in frontmatter — fix metadata.version before merging."
+              exit 1
+            fi
+
+            new_version=$((current + 1))
+
+            trap 'rm -f "${skill_md}.tmp"' EXIT
+            awk -v new_ver="$new_version" '
+              /^---/{fd++; print; next}
+              fd==1 && /^metadata:/{m=1; print; next}
+              fd==1 && m && /^[[:space:]]+version:/{
+                # The spec requires metadata values to be strings, so the integer
+                # is written quoted. Handles both the quoted steady state and any
+                # remaining unquoted value.
+                sub(/version:.*/, "version: \"" new_ver "\"")
+                m=0
+              }
+              {print}
+            ' "$skill_md" > "${skill_md}.tmp"
+            # Separate statement (not `awk && mv`) so a failing awk trips `set -e`
+            # instead of silently skipping the mv and reporting a false "Bumped".
+            mv "${skill_md}.tmp" "$skill_md"
+
+            echo "Bumped ${skill_md}: ${current} -> ${new_version}"
+            any_bumped=true
+            bumped_skills="${bumped_skills} ${skill_md}"
+          done
+          echo "any_bumped=${any_bumped}" >> "$GITHUB_OUTPUT"
+          echo "bumped_skills=${bumped_skills}" >> "$GITHUB_OUTPUT"
+
+      - name: Sync plugin and marketplace version to skill version
+        if: steps.bump.outputs.any_bumped == 'true'
+        run: |
+          set -euo pipefail
+
+          # Plugin version tracks the highest metadata.version across all bundled
+          # skills, as 0.<max skill version>.0, so `/plugin update` in Claude Code
+          # actually picks up content changes instead of silently no-op'ing.
+          max_version=0
+          for skill_md in skills/*/SKILL.md; do
+            [ -f "$skill_md" ] || continue
+            v=$(awk '
+              /^---/{fd++; next}
+              fd==1 && /^metadata:/{m=1; next}
+              fd==1 && m && /^[[:space:]]+version:/{match($0,/[0-9]+/); print substr($0,RSTART,RLENGTH)+0; exit}
+            ' "$skill_md")
+            [ -n "$v" ] || continue
+            [ "$v" -gt "$max_version" ] && max_version="$v"
+          done
+          new_version="0.${max_version}.0"
+
+          sync_version() {
+            local file="$1" jq_path="$2" current
+            current=$(jq -r "$jq_path" "$file")
+            if [ "$current" != "$new_version" ]; then
+              jq --indent 2 "${jq_path} = \$v" --arg v "$new_version" "$file" > "${file}.tmp" && mv "${file}.tmp" "$file"
+              echo "Synced ${file} (${jq_path}): ${current} -> ${new_version}"
+            fi
+          }
+
+          sync_version ".claude-plugin/plugin.json" ".version"
+          sync_version ".claude-plugin/marketplace.json" ".metadata.version"
+
+      - name: Commit and push
+        if: steps.bump.outputs.any_bumped == 'true'
+        env:
+          BUMPED: ${{ steps.bump.outputs.bumped_skills }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          read -ra files <<< "$BUMPED"
+          git add -- "${files[@]}" .claude-plugin/plugin.json .claude-plugin/marketplace.json
+          git commit -m "chore: auto-bump skill versions [skip ci]"
+          git push
+
+      # Runs last so that a failure here cannot block the version bump.
+      - name: Publish release
+        if: steps.bump.outputs.any_bumped == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          tag="v$(jq -r .version .claude-plugin/plugin.json)"
+          notes="${RUNNER_TEMP}/release-notes.md"
+          # HEAD is the bump commit; HEAD~1 is the last commit of the push.
+          git log --reverse --format='- %s' "${BEFORE_SHA}..HEAD~1" -- skills/ > "$notes"
+          gh release create "$tag" --target "$(git rev-parse HEAD)" --title "$tag" --notes-file "$notes"

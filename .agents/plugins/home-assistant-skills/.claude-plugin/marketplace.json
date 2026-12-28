@@ -1,0 +1,18 @@
+{
+  "name": "home-assistant-skills",
+  "owner": {
+    "name": "homeassistant-ai",
+    "email": "homeassistant-mcp@qc-h.net"
+  },
+  "metadata": {
+    "description": "Agent skills for Home Assistant: best practices for automations, helpers, templates, scenes, blueprints, device control, dashboards, AppDaemon, and backups",
+    "version": "0.67.0"
+  },
+  "plugins": [
+    {
+      "name": "home-assistant-skills",
+      "description": "Best practices for Home Assistant automations, helpers, scripts, scenes, blueprints, device control, dashboards, AppDaemon apps, and backups",
+      "source": "./"
+    }
+  ]
+}

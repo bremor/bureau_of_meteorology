@@ -7,12 +7,13 @@ author: David Gardiner
 # > auto-detect from filesystem.
 # Accepted values: agent-skills, antigravity, claude, codex, copilot, cursor, gemini, grok-bot, grok-build, hermes, kiro, opencode, pi, windsurf
 targets:
-- claude
-- codex
-- copilot
-- cursor
+  - claude
+  - codex
+  - copilot
+  - cursor
 dependencies:
-  apm: []
+  apm:
+    - homeassistant-ai/skills
   mcp: []
 includes: auto
 scripts: {}
