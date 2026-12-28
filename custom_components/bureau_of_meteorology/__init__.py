@@ -184,6 +184,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "Invalid saved BoM forecast location; select a location in Configure"
         ) from err
     coordinator = BomDataUpdateCoordinator(hass=hass, collector=collector)
+    if getattr(coordinator, "config_entry", None) is None:
+        coordinator.config_entry = entry
     try:
         await coordinator.async_refresh()
     except (BoMApiError, aiohttp.ClientError, TimeoutError) as ex:
@@ -198,8 +200,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         COORDINATOR: coordinator,
     }
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except Exception:
+        hass_data.pop(entry.entry_id, None)
+        raise
 
+    if hasattr(coordinator, "async_register_entity_registry_listener"):
+        coordinator.async_register_entity_registry_listener()
     update_listener = entry.add_update_listener(async_update_options)
     hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER] = update_listener
 
@@ -255,7 +263,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
             entity_registry.async_remove(entity_id=entity.entity_id)
             _LOGGER.debug("Removing %s from entity registry", entity.entity_id)
 
-    update_listener = hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER]
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry_data.get(COORDINATOR)
+    if coordinator is not None:
+        if hasattr(coordinator, "async_unregister_entity_registry_listener"):
+            coordinator.async_unregister_entity_registry_listener()
+        elif getattr(coordinator, "entity_registry_updated_unsub", None) is not None:
+            coordinator.entity_registry_updated_unsub()
+            coordinator.entity_registry_updated_unsub = None
+    update_listener = entry_data[UPDATE_LISTENER]
     update_listener()
     hass.data[DOMAIN].pop(entry.entry_id)
     if not warning_image_cache_enabled(entry):
@@ -266,7 +282,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
 class BomDataUpdateCoordinator(DataUpdateCoordinator):
     """Data update coordinator for Bureau of Meteorology."""
 
-    def __init__(self, hass: HomeAssistant, collector: NewApiCollector) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        collector: NewApiCollector,
+        config_entry: ConfigEntry | None = None,
+    ) -> None:
         """Initialise the data update coordinator."""
         self.collector = collector
         super().__init__(
@@ -279,10 +300,24 @@ class BomDataUpdateCoordinator(DataUpdateCoordinator):
                 hass, _LOGGER, cooldown=DEBOUNCE_TIME, immediate=True
             ),
         )
+        if config_entry is not None and getattr(self, "config_entry", None) is None:
+            self.config_entry = config_entry
+        self.entity_registry_updated_unsub = None
 
+    def async_register_entity_registry_listener(self) -> None:
+        """Subscribe to entity-registry updates for this coordinator's entry."""
+        if self.entity_registry_updated_unsub is not None:
+            return
         self.entity_registry_updated_unsub = self.hass.bus.async_listen(
             er.EVENT_ENTITY_REGISTRY_UPDATED, self.entity_registry_updated
         )
+
+    def async_unregister_entity_registry_listener(self) -> None:
+        """Unsubscribe from entity-registry updates if currently subscribed."""
+        unsub = self.entity_registry_updated_unsub
+        self.entity_registry_updated_unsub = None
+        if unsub is not None:
+            unsub()
 
     @callback
     def entity_registry_updated(self, event):
@@ -292,6 +327,8 @@ class BomDataUpdateCoordinator(DataUpdateCoordinator):
 
     def remove_empty_devices(self):
         """Remove devices with no entities."""
+        if self.config_entry is None:
+            return
         entity_registry = er.async_get(self.hass)
         device_registry = dr.async_get(self.hass)
         device_list = dr.async_entries_for_config_entry(
