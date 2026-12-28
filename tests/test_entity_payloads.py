@@ -5,7 +5,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -23,6 +23,7 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.util import slugify
+from homeassistant.util.unit_system import METRIC_SYSTEM
 
 from custom_components.bureau_of_meteorology import weather as weather_platform
 from custom_components.bureau_of_meteorology.conditions import resolve_condition
@@ -139,6 +140,117 @@ def test_sensor_coordinator_callback_ignores_response_timestamp_only_changes():
     sensor.issue_time = "2026-01-20T12:00:12+11:00"
     sensor._update_callback()
     assert sensor.writes == 2
+
+
+@pytest.fixture(params=[WeatherDaily, WeatherHourly])
+def weather_callback_context(request, monkeypatch):
+    clock = SimpleNamespace(now=datetime(2026, 10, 22, 15, 30, tzinfo=UTC))
+    collector = _collector(
+        observations_data={
+            "metadata": {},
+            "data": {
+                "temp": 23,
+                "humidity": 70,
+                "wind_speed_kilometre": 10,
+                "wind_direction": "N",
+            },
+        },
+        hourly_forecasts_data={
+            "data": [{"time": "2026-10-22T15:00:00+00:00", "icon_descriptor": "rain"}]
+        },
+        _cache={
+            key: {"timestamp": clock.now.timestamp()}
+            for key in ("daily_forecasts", "hourly_forecasts")
+        },
+    )
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.now.astimezone(tz) if tz else clock.now.replace(tzinfo=None)
+
+    monkeypatch.setattr(weather_platform, "datetime", FrozenDateTime)
+    weather = request.param(_hass_data(collector), "Home")
+    weather.hass = SimpleNamespace(config=SimpleNamespace(units=METRIC_SYSTEM))
+    monkeypatch.setattr(weather, "async_write_ha_state", Mock())
+    return weather, collector, clock
+
+
+def test_weather_callback_writes_changed_standard_attributes(weather_callback_context):
+    weather, collector, _ = weather_callback_context
+    weather._update_callback()
+    weather._update_callback()
+    assert weather.async_write_ha_state.call_count == 1
+
+    collector.observations_data["data"]["temp"] = 25
+    assert weather.state == "rainy"
+    assert weather.state_attributes["temperature"] == 25
+    weather._update_callback()
+    assert weather.async_write_ha_state.call_count == 2
+
+    collector.observations_data["data"]["humidity"] = 80
+    assert weather.state_attributes["humidity"] == 80
+    weather._update_callback()
+    assert weather.async_write_ha_state.call_count == 3
+
+    weather._update_callback()
+    assert weather.async_write_ha_state.call_count == 3
+
+
+def test_weather_callback_tracks_condition_icon_freshness_and_availability(
+    weather_callback_context,
+):
+    weather, collector, clock = weather_callback_context
+    weather._update_callback()
+    assert weather.state == "rainy"
+    assert weather.icon == "mdi:weather-pouring"
+    assert weather.extra_state_attributes["condition_source"] == "hourly"
+    assert weather.async_write_ha_state.call_count == 1
+
+    collector.hourly_forecasts_data["data"][0]["icon_descriptor"] = "shower"
+    assert weather.state == "rainy"
+    assert weather.icon == "mdi:weather-rainy"
+    weather._update_callback()
+    assert weather.async_write_ha_state.call_count == 2
+
+    collector.hourly_forecasts_data["data"][0]["icon_descriptor"] = "cloudy"
+    assert weather.state == "cloudy"
+    weather._update_callback()
+    assert weather.async_write_ha_state.call_count == 3
+
+    clock.now = clock.now.replace(minute=46)
+    assert weather.state is None
+    assert weather.extra_state_attributes["condition_source"] == "unavailable"
+    weather._update_callback()
+    assert weather.async_write_ha_state.call_count == 4
+    weather._update_callback()
+    assert weather.async_write_ha_state.call_count == 4
+
+    for source, unavailable_count in ((collector, 5), (weather.coordinator, 7)):
+        source.last_update_success = False
+        weather._update_callback()
+        assert weather.async_write_ha_state.call_count == unavailable_count
+        source.last_update_success = True
+        weather._update_callback()
+        assert weather.async_write_ha_state.call_count == unavailable_count + 1
+    assert weather.async_write_ha_state.call_count == 8
+
+
+def test_weather_callback_handles_missing_observations_when_unavailable(
+    weather_callback_context,
+):
+    weather, collector, _ = weather_callback_context
+    weather._update_callback()
+    observations = collector.observations_data
+    collector.last_update_success = False
+    collector.observations_data = None
+    weather._update_callback()
+    assert weather.async_write_ha_state.call_count == 2
+
+    collector.observations_data = observations
+    collector.last_update_success = True
+    weather._update_callback()
+    assert weather.async_write_ha_state.call_count == 3
 
 
 @pytest.mark.parametrize("entity_class", [WeatherDaily, WeatherHourly])

@@ -153,10 +153,12 @@ class WeatherBase(WeatherEntity):
     @callback
     def _update_callback(self) -> None:
         """Load data from integration."""
+        available = self.available
         state = self.state
         attributes = deepcopy(self.extra_state_attributes or {})
         attributes.pop("response_timestamp", None)
-        signature = (self.available, state, attributes)
+        weather_attributes = deepcopy(self.state_attributes) if available else None
+        signature = (available, state, self.icon, weather_attributes, attributes)
         if signature == self._last_state_signature:
             return
         self._last_state_signature = signature
