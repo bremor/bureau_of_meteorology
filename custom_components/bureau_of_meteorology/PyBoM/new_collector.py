@@ -45,6 +45,13 @@ _TEXT_WEATHER_FIELDS = (
 )
 
 
+def _is_retryable_error(err: Exception) -> bool:
+    """Return whether a request error should be retried."""
+    if isinstance(err, BoMApiError):
+        return err.status in (408, 429) or err.status >= 500
+    return isinstance(err, (aiohttp.ClientError, TimeoutError))
+
+
 class NewApiCollector:
     """Fetch BoM data for a selected canonical place."""
 
@@ -112,12 +119,14 @@ class NewApiCollector:
         validator: Callable[[Any], bool] | None = None,
         *,
         invalid_message: str = "response is malformed or incomplete",
+        retry: bool = True,
     ) -> tuple[dict[str, Any] | None, bool, bool]:
-        for attempt in range(MAX_RETRIES):
+        max_attempts = MAX_RETRIES if retry else 1
+        for attempt in range(max_attempts):
             try:
                 data = await request()
             except (aiohttp.ClientError, TimeoutError, BoMApiError) as err:
-                if attempt < MAX_RETRIES - 1:
+                if retry and _is_retryable_error(err) and attempt < MAX_RETRIES - 1:
                     delay = RETRY_DELAY_BASE**attempt
                     _LOGGER.warning(
                         "BoM %s request failed (%s/%s): %s; retrying in %s seconds",
@@ -191,19 +200,31 @@ class NewApiCollector:
         for attempt in range(MAX_RETRIES):
             try:
                 observation = await self.client.latest_observations(station_id)
-            except BoMApiError as err:
-                if err.status != 404:
-                    raise
-                # Warn once per missing station; repeats every poll are noise.
-                _LOGGER.log(
-                    logging.DEBUG
-                    if self._missing_station == station_id
-                    else logging.WARNING,
-                    "BoM observations for station %s returned 404",
-                    station_id,
-                )
-                self._missing_station = station_id
-                break
+            except (aiohttp.ClientError, TimeoutError, BoMApiError) as err:
+                if isinstance(err, BoMApiError) and err.status == 404:
+                    # Warn once per missing station; repeats every poll are noise.
+                    _LOGGER.log(
+                        logging.DEBUG
+                        if self._missing_station == station_id
+                        else logging.WARNING,
+                        "BoM observations for station %s returned 404",
+                        station_id,
+                    )
+                    self._missing_station = station_id
+                    break
+                if _is_retryable_error(err) and attempt < MAX_RETRIES - 1:
+                    delay = RETRY_DELAY_BASE**attempt
+                    _LOGGER.warning(
+                        "BoM observations_%s request failed (%s/%s): %s; retrying in %s seconds",
+                        station_id,
+                        attempt + 1,
+                        MAX_RETRIES,
+                        err,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                raise
             else:
                 # The station answered, so its next 404 starts a new outage.
                 self._missing_station = None
@@ -267,9 +288,27 @@ class NewApiCollector:
             )
             return {}
 
-        batch = await self.client.latest_observations_list(
-            [str(candidate["id"]).strip() for candidate in candidates.values()]
-        )
+        station_ids = [
+            str(candidate["id"]).strip() for candidate in candidates.values()
+        ]
+        batch = None
+        for attempt in range(MAX_RETRIES):
+            try:
+                batch = await self.client.latest_observations_list(station_ids)
+                break
+            except (aiohttp.ClientError, TimeoutError, BoMApiError) as err:
+                if _is_retryable_error(err) and attempt < MAX_RETRIES - 1:
+                    delay = RETRY_DELAY_BASE**attempt
+                    _LOGGER.warning(
+                        "BoM nearby observations request failed (%s/%s): %s; retrying in %s seconds",
+                        attempt + 1,
+                        MAX_RETRIES,
+                        err,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                raise
         rows = batch.get("obs_list") if isinstance(batch, dict) else None
         if not isinstance(rows, list):
             _LOGGER.error("BoM nearby observations response is malformed")
@@ -419,23 +458,30 @@ class NewApiCollector:
         for key, (data, ok, _invalid) in results_by_key.items():
             if ok:
                 if (
-                    key in ("astronomical_forecasts", "forecast_texts", "precis_forecast_texts")
+                    key
+                    in (
+                        "astronomical_forecasts",
+                        "forecast_texts",
+                        "precis_forecast_texts",
+                    )
                     and not ((data or {}).get("fcst") or {}).get("daily")
                     and self._is_optional_cache_fresh(prev_cache.get(key), now)
                 ):
                     self._cache[key] = prev_cache[key]
                     data = copy.deepcopy(prev_cache[key]["data"])
                     ok = False
-                if key in ("forecast_texts", "precis_forecast_texts") and data is not None:
-                    data = self._apply_cached_text_fields(
-                        data, now, record_fresh=ok
-                    )
+                if (
+                    key in ("forecast_texts", "precis_forecast_texts")
+                    and data is not None
+                ):
+                    data = self._apply_cached_text_fields(data, now, record_fresh=ok)
                 payloads[key] = data
             elif self._is_optional_cache_fresh(prev_cache.get(key), now):
-                if key in ("forecast_texts", "precis_forecast_texts") and data is not None:
-                    data = self._apply_cached_text_fields(
-                        data, now, record_fresh=False
-                    )
+                if (
+                    key in ("forecast_texts", "precis_forecast_texts")
+                    and data is not None
+                ):
+                    data = self._apply_cached_text_fields(data, now, record_fresh=False)
                 payloads[key] = data
             else:
                 payloads[key] = None
@@ -534,6 +580,7 @@ class NewApiCollector:
                     and isinstance(data.get("station"), dict)
                 ),
                 invalid_message="no usable observation was selected",
+                retry=False,
             ),
             self._fetch(
                 "warnings",

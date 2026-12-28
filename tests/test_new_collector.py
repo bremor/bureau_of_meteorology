@@ -1208,7 +1208,9 @@ async def test_failed_forecast_text_refresh_retains_cached_text_without_failing_
     await collector.async_update()
 
     assert collector.last_update_success is True
-    assert collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Darwin"
+    assert (
+        collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Darwin"
+    )
     assert collector.daily_forecasts_data["data"][0]["short_text"] == "Fine"
     assert collector.daily_forecasts_data["data"][0]["fire_danger"] == "High"
     assert collector.daily_forecasts_data["data"][0]["temp_max"] == 31
@@ -1665,9 +1667,7 @@ async def test_failed_or_malformed_forecast_texts_retains_cached_short_text(
                     {
                         "date_utc": "2026-07-22",
                         "atm": {
-                            "surf_air": {
-                                "weather": {"locality_text": "Sunny in Perth"}
-                            }
+                            "surf_air": {"weather": {"locality_text": "Sunny in Perth"}}
                         },
                     },
                     {
@@ -1688,7 +1688,9 @@ async def test_failed_or_malformed_forecast_texts_retains_cached_short_text(
     await collector.async_update()
     assert collector.last_update_success is True
     assert collector.daily_forecasts_data["data"][0]["short_text"] == "Sunny."
-    assert collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Perth"
+    assert (
+        collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Perth"
+    )
 
     # Transient API error on forecast_texts retains cached short_text and extended_text.
     mode = "error"
@@ -1696,7 +1698,9 @@ async def test_failed_or_malformed_forecast_texts_retains_cached_short_text(
     await collector.async_update()
     assert collector.last_update_success is True
     assert collector.daily_forecasts_data["data"][0]["short_text"] == "Sunny."
-    assert collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Perth"
+    assert (
+        collector.daily_forecasts_data["data"][0]["extended_text"] == "Sunny in Perth"
+    )
 
     # Malformed forecast_texts response also retains cached short_text.
     mode = "malformed"
@@ -2045,6 +2049,104 @@ async def test_collector_publishes_extended_warning_fields_from_one_details_call
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 403])
+async def test_fetch_does_not_retry_permanent_4xx(status, monkeypatch):
+    client = FakeApiClient()
+    sleep = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        sleep,
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    request = AsyncMock(side_effect=BoMApiError(status, "forecast"))
+
+    data, ok, invalid = await collector._fetch("daily_forecasts", request)
+
+    assert (data, ok, invalid) == (None, False, False)
+    assert request.await_count == 1
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        BoMApiError(429, "forecast"),
+        BoMApiError(503, "forecast"),
+        aiohttp.ClientConnectionError("offline"),
+    ],
+)
+async def test_fetch_retries_transient_and_rate_limit_errors_with_backoff(
+    error, monkeypatch
+):
+    client = FakeApiClient()
+    sleep = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        sleep,
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    request = AsyncMock(side_effect=error)
+
+    data, ok, invalid = await collector._fetch("daily_forecasts", request)
+
+    assert (data, ok, invalid) == (None, False, False)
+    assert request.await_count == MAX_RETRIES
+    assert sleep.await_args_list == [call(1), call(2)]
+
+
+@pytest.mark.asyncio
+async def test_rejected_primary_and_failing_fallback_are_independently_bounded(
+    monkeypatch,
+):
+    client = FakeApiClient()
+    details = await client.place_details("p1")
+    details["place"]["location_hierarchy"]["nearby"] = [
+        {"id": "14016", "name": "Nearby", "distance": 120}
+    ]
+    client.place_details = AsyncMock(return_value=details)
+    stale = await client.latest_observations("14015")
+    stale["obs"]["datetime_utc"] = (
+        datetime.now(UTC) - timedelta(minutes=31)
+    ).isoformat()
+    client.latest_observations = AsyncMock(return_value=stale)
+    client.latest_observations_list = AsyncMock(
+        side_effect=BoMApiError(503, "batch observations")
+    )
+    sleep = AsyncMock()
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        sleep,
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+
+    await collector.async_update()
+
+    assert collector.last_update_success is False
+    assert client.latest_observations.await_count == MAX_RETRIES
+    assert client.latest_observations_list.await_count == MAX_RETRIES
+    assert sleep.await_args_list == [call(1), call(2), call(1), call(2)]
+
+
+@pytest.mark.asyncio
+async def test_retry_cancellation_propagates_without_extra_attempts(monkeypatch):
+    client = FakeApiClient()
+    sleep = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(
+        "custom_components.bureau_of_meteorology.PyBoM.new_collector.asyncio.sleep",
+        sleep,
+    )
+    collector = NewApiCollector(client, "p1", -12.46, 130.84)
+    request = AsyncMock(side_effect=BoMApiError(503, "forecast"))
+
+    with pytest.raises(asyncio.CancelledError):
+        await collector._fetch("daily_forecasts", request)
+
+    assert request.await_count == 1
+    sleep.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
 async def test_empty_optional_responses_do_not_overwrite_cached_values():
     client = FakeApiClient()
     collector = NewApiCollector(client, "p1", -12.46, 130.84)
@@ -2191,9 +2293,7 @@ async def test_partial_forecast_texts_expires_omitted_field_and_clears_fire_dang
                         "date_utc": "2026-07-22",
                         "atm": {
                             "surf_air": {
-                                "weather": {
-                                    "public_district_text": "District fallback"
-                                }
+                                "weather": {"public_district_text": "District fallback"}
                             }
                         },
                     }
