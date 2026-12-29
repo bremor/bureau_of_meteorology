@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -52,6 +53,7 @@ def _make_hass():
     hass = SimpleNamespace(
         data={},
         loop=asyncio.get_running_loop(),
+        loop_thread_id=threading.get_ident(),
         is_stopping=False,
         verify_event_loop_thread=lambda _what: None,
         async_add_hass_job=lambda job, *args: job.target(*args),
