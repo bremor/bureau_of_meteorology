@@ -83,17 +83,12 @@ class _FakeTimer:
 
 
 def _coordinator_hass():
-    loop = SimpleNamespace(
-        time=lambda: 0.0,
-        call_at=lambda *_args: _FakeTimer(),
-        call_later=lambda *_args: _FakeTimer(),
-    )
     return SimpleNamespace(
-        loop=loop,
+        loop=asyncio.get_running_loop(),
         bus=SimpleNamespace(async_listen=lambda *_args, **_kwargs: lambda: None),
         states=SimpleNamespace(async_remove=lambda *_args, **_kwargs: None),
         is_stopping=False,
-        async_run_hass_job=lambda job, *args: job.target(*args),
+        async_run_hass_job=lambda job, *args, **kwargs: job.target(*args),
     )
 
 
@@ -1333,6 +1328,11 @@ async def test_two_entities_share_one_manual_refresh_and_removal(monkeypatch):
     collector = _collector(observations_data={"metadata": {}, "data": {"temp": 21}})
     collector.async_update = AsyncMock(return_value={"temp": 22})
     hass = _coordinator_hass()
+    monkeypatch.setattr(
+        "homeassistant.helpers.frame.report_usage",
+        lambda *args, **kwargs: None,
+        raising=False,
+    )
     coordinator = BomDataUpdateCoordinator(hass, collector)
     hass_data = {"collector": collector, "coordinator": coordinator}
     first = ObservationSensor(
