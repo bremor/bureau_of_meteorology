@@ -44,6 +44,7 @@ def _make_entry(entry_id: str = "entry-1"):
         options={},
         title="Melbourne",
         add_update_listener=MagicMock(return_value=MagicMock()),
+        async_on_unload=MagicMock(),
     )
 
 
