@@ -75,7 +75,9 @@ When creating or configuring a location with warnings enabled, select
 This is optional (off by default) and works without Warning Enrichment or
 Warning Image Caching. It creates `sensor.<warnings_basename>_synthetic_cap_alerts`
 and adds flat presentation attributes to the existing active warnings binary
-sensor. It makes no additional BOM API requests.
+sensor. It makes no additional BOM API requests. Enable Warning Enrichment for
+detailed warning descriptions, including the selected alert's description on
+the binary sensor for compatible dashboard tooltips.
 
 **Synthetic-CAP is locally generated, not official BOM CAP XML distributed
 via FTP.** It is not CAP-conformant and must not be used as a primary emergency

@@ -380,7 +380,11 @@ def test_shared_snapshot_order_duplicates_and_missing_metadata():
 )
 def test_representative_alert_severity_and_source_order(severities, selected):
     alerts = [
-        {"severity": severity, "event": f"Warning {index}", "description": "Long text"}
+        {
+            "severity": severity,
+            "event": f"Warning {index}",
+            "description": f"Warning {index} details",
+        }
         for index, severity in enumerate(severities)
     ]
     original = deepcopy(alerts)
@@ -390,6 +394,7 @@ def test_representative_alert_severity_and_source_order(severities, selected):
         "warning_count": len(alerts),
         "event": f"Warning {selected}",
         "severity": severities[selected],
+        "description": f"Warning {selected} details",
     }
     assert alerts == original
 
@@ -425,3 +430,45 @@ def test_representative_alert_missing_title_and_unknown_severity():
         "warning_count": 1,
         "severity": "Unknown",
     }
+
+
+@pytest.mark.parametrize(
+    ("enriched_fields", "expected"),
+    [
+        ({}, None),
+        ({"summary": " ", "weather_situation": None, "details": []}, None),
+        ({"weather_situation": "Weather situation"}, "Weather situation"),
+        (
+            {
+                "summary": "Summary",
+                "weather_situation": "Summary",
+                "details": ["Details", "More details"],
+            },
+            "Summary\n\nDetails\n\nMore details",
+        ),
+    ],
+)
+def test_representative_alert_description(enriched_fields, expected):
+    alerts = map_warnings_to_cap(
+        [
+            {
+                "type_code": "WFL",
+                "severity_code": "MIN",
+                "title": "Minor flood warning",
+                "weather_situation": "Other warning text",
+            },
+            {
+                "type_code": "WFW",
+                "severity_code": "CAT",
+                "title": "Fire weather warning",
+                **enriched_fields,
+            },
+        ]
+    )
+    attributes = representative_alert_attributes(alerts)
+    assert attributes["event"] == "Fire weather warning"
+    assert attributes["severity"] == "Extreme"
+    if expected is None:
+        assert "description" not in attributes
+    else:
+        assert attributes["description"] == expected == alerts[1]["description"]

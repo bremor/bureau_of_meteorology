@@ -158,13 +158,21 @@ classification. No European hazard-code lookup is maintained.
 
 When Synthetic-CAP is enabled, the active warnings binary sensor also exposes
 `synthetic`, `warning_count`, and the available `event`, `headline`, `severity`,
-`expires` and `awareness_level` fields for one representative alert. It does
-not duplicate the alert array or enriched description. The highest known CAP
-severity is selected; ties retain source order. If all are unknown, the first
+`expires`, `awareness_level` and `description` fields for one representative
+alert. It does not duplicate the alert array. The highest known CAP severity
+is selected; ties retain source order. If all are unknown, the first
 record is selected without a fabricated awareness level. This is a presentation
 choice, not a risk assessment. Other alerts remain in the numeric sensor.
 When clear, only `synthetic: true` and `warning_count: 0` remain. When unavailable
 or disabled, no presentation attributes are exposed.
+
+The `description` attribute provides detailed warning text for the card tooltip.
+Enable **Warning Enrichment** to retrieve the summary, weather situation and
+warning details used by this field. The same combined, deduplicated description
+from the selected Synthetic-CAP alert is exposed on the binary sensor. If no
+usable text is available, the attribute is omitted rather than using text from
+another warning. Synthetic-CAP itself remains independent of enrichment and
+adds no API requests beyond the existing enrichment process.
 
 Example card configuration (validate with your installed card version):
 
@@ -197,9 +205,15 @@ recorder:
       - sensor.home_synthetic_cap_alerts
 ```
 
+The binary sensor now also exposes the selected alert description when
+available. This duplicates only one text field, but the additional attribute
+size depends on the warning. If needed, also exclude the binary sensor from
+Recorder (this removes its on/off history).
+
 Merge this into any existing Recorder configuration. This does not affect live
-state, but removes Recorder history for that entity. Recorder runtime behaviour
-and card rendering remain release validation gates; no size ceiling is claimed.
+state, but removes Recorder history for excluded entities. Recorder runtime
+behaviour and card rendering remain release validation gates; no size ceiling
+is claimed.
 
 ## References
 

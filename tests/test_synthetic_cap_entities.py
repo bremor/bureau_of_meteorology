@@ -102,8 +102,22 @@ async def test_shared_snapshot_count_failure_recovery_and_copy(monkeypatch):
     cap = sensor.SyntheticCapAlertsSensor(hass_data, "Home")
     active = binary_sensor.ActiveWarningsBinarySensor(hass_data, "Home")
     collector.warnings_data["data"] = [
-        {"id": "one", "type_code": "WST", "title": "Storm", "severity_code": "STD"},
-        {"id": "two", "type_code": "WFL", "title": "Flood", "severity_code": "MAJ"},
+        {
+            "id": "one",
+            "type_code": "WST",
+            "title": "Storm",
+            "severity_code": "STD",
+            "weather_situation": "Other warning text",
+        },
+        {
+            "id": "two",
+            "type_code": "WFL",
+            "title": "Flood",
+            "severity_code": "MAJ",
+            "summary": "Flood summary",
+            "weather_situation": "Flood situation",
+            "details": "Flood details",
+        },
         {"id": "cancelled", "severity_code": "CAN"},
     ]
     mapper = Mock(wraps=integration.map_warnings_to_cap)
@@ -126,6 +140,13 @@ async def test_shared_snapshot_count_failure_recovery_and_copy(monkeypatch):
     assert active.extra_state_attributes["awareness_level"] == "3; orange; Severe"
     assert "awareness_type" not in active.extra_state_attributes
     assert "alerts" not in active.extra_state_attributes
+    assert active.extra_state_attributes["description"] == (
+        "Flood summary\n\nFlood situation\n\nFlood details"
+    )
+    assert (
+        active.extra_state_attributes["description"]
+        == cap.extra_state_attributes["alerts"][1]["description"]
+    )
     copied = cap.extra_state_attributes["alerts"]
     copied[0]["parameter"][0]["value"] = "changed"
     assert cap.extra_state_attributes["alerts"][0]["parameter"][0]["value"] == "one"
@@ -140,6 +161,14 @@ async def test_shared_snapshot_count_failure_recovery_and_copy(monkeypatch):
     assert not active.available and active.is_on is None
     assert active.extra_state_attributes is None
     collector.warnings_update_success = True
+    # A successful base-only refresh must not retain a previous description.
+    collector.warnings_data["data"] = [
+        {"id": "two", "type_code": "WFL", "title": "Flood", "severity_code": "MAJ"}
+    ]
+    await refresh()
+    assert active.is_on is True
+    assert "description" not in active.extra_state_attributes
+    assert "description" not in cap.extra_state_attributes["alerts"][0]
     collector.warnings_data["data"] = [{}]
     await refresh()
     assert not cap.available and cap.native_value is None
@@ -160,7 +189,9 @@ async def test_shared_snapshot_count_failure_recovery_and_copy(monkeypatch):
 async def test_disabled_cap_never_maps_even_when_warnings_are_active(monkeypatch):
     hass_data = _hass_data(False)
     coordinator = hass_data[COORDINATOR]
-    coordinator.collector.warnings_data["data"] = [{"id": "one"}]
+    coordinator.collector.warnings_data["data"] = [
+        {"id": "one", "weather_situation": "Enriched warning text"}
+    ]
     mapper = Mock()
     monkeypatch.setattr(integration, "map_warnings_to_cap", mapper)
     await integration.BomDataUpdateCoordinator._async_refresh_data(coordinator)

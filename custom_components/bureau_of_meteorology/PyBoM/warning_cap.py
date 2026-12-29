@@ -210,7 +210,14 @@ def representative_alert_attributes(alerts: list[dict[str, Any]]) -> dict[str, A
         return attributes
     rank = {"Minor": 1, "Moderate": 2, "Severe": 3, "Extreme": 4}
     selected = max(alerts, key=lambda alert: rank.get(alert["severity"], 0))
-    for field in ("event", "headline", "severity", "expires", "awareness_level"):
+    for field in (
+        "event",
+        "headline",
+        "severity",
+        "expires",
+        "awareness_level",
+        "description",
+    ):
         if field in selected:
             attributes[field] = selected[field]
     return attributes
