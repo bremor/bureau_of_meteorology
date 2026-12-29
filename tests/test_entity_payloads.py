@@ -26,6 +26,7 @@ from homeassistant.const import (
 from homeassistant.util import slugify
 from homeassistant.util.unit_system import METRIC_SYSTEM
 
+from custom_components.bureau_of_meteorology import BomDataUpdateCoordinator
 from custom_components.bureau_of_meteorology import weather as weather_platform
 from custom_components.bureau_of_meteorology.conditions import resolve_condition
 from custom_components.bureau_of_meteorology.const import (
@@ -74,6 +75,26 @@ def _hass_data(collector, data=None, add_listener=None):
         async_add_listener=add_listener or (lambda *_args, **_kwargs: None),
     )
     return {"collector": collector, "coordinator": coordinator}
+
+
+class _FakeTimer:
+    def cancel(self):
+        pass
+
+
+def _coordinator_hass():
+    loop = SimpleNamespace(
+        time=lambda: 0.0,
+        call_at=lambda *_args: _FakeTimer(),
+        call_later=lambda *_args: _FakeTimer(),
+    )
+    return SimpleNamespace(
+        loop=loop,
+        bus=SimpleNamespace(async_listen=lambda *_args, **_kwargs: lambda: None),
+        states=SimpleNamespace(async_remove=lambda *_args, **_kwargs: None),
+        is_stopping=False,
+        async_run_hass_job=lambda job, *args: job.target(*args),
+    )
 
 
 @pytest.mark.asyncio
@@ -1296,8 +1317,62 @@ async def test_sensor_uses_shared_coordinator_subscription(monkeypatch):
 
     assert writes == {"first": 2, "second": 2}
 
-    unsubscribes[0]()
+    assert len(first._on_remove) == 1
+    first.hass = _coordinator_hass()
+    await first.async_remove()
+    assert len(listeners) == 1
+
     collector.observations_data = {"metadata": {}, "data": {"temp": 23}}
     listeners[0]()
 
+    assert writes == {"first": 2, "second": 3}
+
+
+@pytest.mark.asyncio
+async def test_two_entities_share_one_manual_refresh_and_removal(monkeypatch):
+    collector = _collector(observations_data={"metadata": {}, "data": {"temp": 21}})
+    collector.async_update = AsyncMock(return_value={"temp": 22})
+    hass = _coordinator_hass()
+    coordinator = BomDataUpdateCoordinator(hass, collector)
+    hass_data = {"collector": collector, "coordinator": coordinator}
+    first = ObservationSensor(
+        hass_data, "Home", "temp", SensorEntityDescription(key="temp")
+    )
+    second = ObservationSensor(
+        hass_data, "Home", "temp", SensorEntityDescription(key="temp")
+    )
+    writes = {"first": 0, "second": 0}
+    monkeypatch.setattr(
+        first,
+        "async_write_ha_state",
+        lambda: writes.__setitem__("first", writes["first"] + 1),
+    )
+    monkeypatch.setattr(
+        second,
+        "async_write_ha_state",
+        lambda: writes.__setitem__("second", writes["second"] + 1),
+    )
+
+    await first.async_added_to_hass()
+    await second.async_added_to_hass()
+
+    assert len(coordinator._listeners) == 2
+    assert writes == {"first": 1, "second": 1}
+
+    await first.async_update()
+    assert collector.async_update.await_count == 1
+
+    await first.async_update()
+    assert collector.async_update.await_count == 1
+
+    collector.observations_data = {"metadata": {}, "data": {"temp": 22}}
+    coordinator.async_update_listeners()
+    assert writes == {"first": 2, "second": 2}
+
+    first.hass = hass
+    await first.async_remove()
+    assert len(coordinator._listeners) == 1
+
+    collector.observations_data = {"metadata": {}, "data": {"temp": 23}}
+    coordinator.async_update_listeners()
     assert writes == {"first": 2, "second": 3}
