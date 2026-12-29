@@ -249,3 +249,53 @@ async def test_unloading_one_entry_does_not_affect_other_entry(
     hass.bus.async_fire(er.EVENT_ENTITY_REGISTRY_UPDATED, {"action": "remove"})
     spy_a.assert_not_called()
     device_registry.async_remove_device.assert_called_once_with("dev-b")
+
+
+@pytest.mark.asyncio
+async def test_coordinator_forwards_config_entry_only_when_supported(monkeypatch):
+    seen: list[dict] = []
+    entry = _make_entry("entry-cfg")
+    hass = _make_hass()
+    collector = SimpleNamespace(async_update=AsyncMock())
+
+    def modern_init(
+        self,
+        hass,
+        logger,
+        *,
+        name,
+        config_entry=None,
+        update_interval=None,
+        update_method=None,
+        request_refresh_debouncer=None,
+    ):
+        seen.append({"config_entry": config_entry, "name": name})
+        self.hass = hass
+        self.config_entry = config_entry
+
+    def legacy_init(
+        self,
+        hass,
+        logger,
+        *,
+        name,
+        update_interval=None,
+        update_method=None,
+        request_refresh_debouncer=None,
+    ):
+        seen.append({"name": name})
+        self.hass = hass
+
+    monkeypatch.setattr(integration.DataUpdateCoordinator, "__init__", modern_init)
+    modern_coord = integration.BomDataUpdateCoordinator(
+        hass=hass, collector=collector, config_entry=entry
+    )
+    assert seen[-1] == {"config_entry": entry, "name": DOMAIN}
+    assert modern_coord.config_entry is entry
+
+    monkeypatch.setattr(integration.DataUpdateCoordinator, "__init__", legacy_init)
+    legacy_coord = integration.BomDataUpdateCoordinator(
+        hass=hass, collector=collector, config_entry=entry
+    )
+    assert seen[-1] == {"name": DOMAIN}
+    assert legacy_coord.config_entry is entry

@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime
+import inspect
 import logging
 
 import aiohttp
@@ -183,7 +184,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise ConfigEntryNotReady(
             "Invalid saved BoM forecast location; select a location in Configure"
         ) from err
-    coordinator = BomDataUpdateCoordinator(hass=hass, collector=collector)
+    coordinator = BomDataUpdateCoordinator(
+        hass=hass, collector=collector, config_entry=entry
+    )
     if getattr(coordinator, "config_entry", None) is None:
         coordinator.config_entry = entry
     try:
@@ -290,6 +293,12 @@ class BomDataUpdateCoordinator(DataUpdateCoordinator):
     ) -> None:
         """Initialise the data update coordinator."""
         self.collector = collector
+        coordinator_kwargs = {}
+        if (
+            "config_entry"
+            in inspect.signature(DataUpdateCoordinator.__init__).parameters
+        ):
+            coordinator_kwargs["config_entry"] = config_entry
         super().__init__(
             hass=hass,
             logger=_LOGGER,
@@ -299,6 +308,7 @@ class BomDataUpdateCoordinator(DataUpdateCoordinator):
             request_refresh_debouncer=debounce.Debouncer(
                 hass, _LOGGER, cooldown=DEBOUNCE_TIME, immediate=True
             ),
+            **coordinator_kwargs,
         )
         if config_entry is not None and getattr(self, "config_entry", None) is None:
             self.config_entry = config_entry

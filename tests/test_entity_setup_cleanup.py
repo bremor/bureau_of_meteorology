@@ -231,8 +231,9 @@ async def test_setup_entry_does_not_merge_partial_location_records(monkeypatch):
             return None
 
     class FakeCoord:
-        def __init__(self, _hass, collector):
+        def __init__(self, _hass, collector, config_entry=None):
             self.collector = collector
+            self.config_entry = config_entry
 
         async def async_refresh(self):
             await self.collector.async_update()
