@@ -44,9 +44,10 @@ def update_entry(entry, *, data=None, options=None):
 
 
 class FakeCoordinator:
-    def __init__(self, hass, collector):
+    def __init__(self, hass, collector, config_entry=None):
         self.hass = hass
         self.collector = collector
+        self.config_entry = config_entry
 
     async def async_refresh(self):
         await self.collector.async_update()
