@@ -33,7 +33,7 @@ jobs:
         run: echo "number=$(cat pr_number.txt)" >> "$GITHUB_OUTPUT"
 
       - name: Publish coverage summary
-        uses: MishaKav/pytest-coverage-comment@d53394554e0efd725797e51f94621a8fddac72ad #v1.13.2
+        uses: MishaKav/pytest-coverage-comment@a255dd87cfff6302226bd9fc87f2bee34666817d #v1.13.3
         with:
           pytest-xml-coverage-path: coverage.xml
           title: Coverage Report
