@@ -57,6 +57,7 @@ from custom_components.bureau_of_meteorology.weather import WeatherDaily, Weathe
 def _collector(**overrides):
     fields = {
         "last_update_success": True,
+        "warnings_update_success": True,
         "locations_data": {"data": {"timezone": "Australia/Darwin"}},
         "observations_data": {"metadata": {}, "data": {}},
         "daily_forecasts_data": {"metadata": {}, "data": []},
