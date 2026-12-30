@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from custom_components import bureau_of_meteorology as integration
+from custom_components.bureau_of_meteorology import binary_sensor as binary_platform
 from custom_components.bureau_of_meteorology import sensor as sensor_platform
 from custom_components.bureau_of_meteorology import weather as weather_platform
 from custom_components.bureau_of_meteorology.const import (
@@ -142,6 +143,13 @@ async def test_unload_syncs_registry_preserves_disabled_and_other_entry(monkeypa
         _registry_entry("sensor.day1", f"NewHome_1_{ATTR_API_TEMP_MAX}"),
         _registry_entry("sensor.alerts", "Alerts_warnings"),
         _registry_entry("sensor.old_warn", "OldHome_warnings"),
+        _registry_entry("binary_sensor.active", "Alerts_active_warnings"),
+        _registry_entry("binary_sensor.old_active", "OldHome_active_warnings"),
+        _registry_entry(
+            "binary_sensor.disabled_active",
+            "Disabled_active_warnings",
+            disabled_by=er.RegistryEntryDisabler.USER,
+        ),
         _registry_entry("weather.new", "NewWeather"),
         _registry_entry("weather.new_h", "NewWeather_hourly"),
         _registry_entry("weather.old", "OldWeather"),
@@ -179,8 +187,12 @@ async def test_unload_syncs_registry_preserves_disabled_and_other_entry(monkeypa
         "sensor.old_temp",
         "sensor.day1",
         "sensor.old_warn",
+        "binary_sensor.old_active",
         "weather.old",
     }
+    hass.config_entries.async_unload_platforms.assert_awaited_once_with(
+        entry, ["sensor", "weather", "binary_sensor"]
+    )
     assert "sensor.user_disabled" not in removed
     assert "sensor.other" not in removed
     assert "entry-2" in hass.data[DOMAIN]
@@ -205,6 +217,7 @@ async def test_setup_and_cleanup_agree_for_weather_and_warnings_fallback():
     hass = SimpleNamespace(data={DOMAIN: {"entry-migrated": _fake_hass_data()}})
     sensors = []
     weathers = []
+    binaries = []
 
     await sensor_platform.async_setup_entry(
         hass, entry, lambda entities, **_kw: sensors.extend(entities)
@@ -213,9 +226,15 @@ async def test_setup_and_cleanup_agree_for_weather_and_warnings_fallback():
         hass, entry, lambda entities, **_kw: weathers.extend(entities)
     )
 
-    created = {("sensor", s.unique_id) for s in sensors} | {
-        ("weather", w.unique_id) for w in weathers
-    }
+    await binary_platform.async_setup_entry(
+        hass, entry, lambda entities, **_kw: binaries.extend(entities)
+    )
+
+    created = (
+        {("sensor", s.unique_id) for s in sensors}
+        | {("weather", w.unique_id) for w in weathers}
+        | {("binary_sensor", b.unique_id) for b in binaries}
+    )
     assert created == expected_entity_keys(entry)
 
 

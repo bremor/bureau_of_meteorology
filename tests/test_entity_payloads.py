@@ -1,5 +1,6 @@
 """Tests for entity behavior consuming the new API collector's mapped payloads."""
 
+import asyncio
 import sys
 from copy import deepcopy
 from datetime import UTC, datetime
@@ -174,6 +175,93 @@ def weather_callback_context(request, monkeypatch):
     weather.hass = SimpleNamespace(config=SimpleNamespace(units=METRIC_SYSTEM))
     monkeypatch.setattr(weather, "async_write_ha_state", Mock())
     return weather, collector, clock
+
+
+@pytest.mark.asyncio
+async def test_weather_refreshes_forecast_subscriptions(weather_callback_context):
+    weather, collector, _ = weather_callback_context
+    listeners = []
+
+    def add_listener(listener):
+        listeners.append(listener)
+        return lambda: listeners.remove(listener)
+
+    weather.coordinator.async_add_listener = add_listener
+    weather.hass.loop = asyncio.get_running_loop()
+    weather.hass.async_create_task = asyncio.create_task
+    weather.hass.states = Mock()
+    weather.entity_id = "weather.home"
+
+    if isinstance(weather, WeatherDaily):
+        forecast_type, field = "daily", "temp_max"
+        future = {
+            "date": "2026-10-24T00:00:00Z",
+            "temp_max": 30,
+            "temp_min": 18,
+            "icon_descriptor": "sunny",
+            "rain_amount_max": 0,
+            "rain_chance": 0,
+        }
+        collector.daily_forecasts_data["data"].append(future)
+    else:
+        forecast_type, field = "hourly", "temp"
+        current = collector.hourly_forecasts_data["data"][0]
+        current.update(
+            temp=23,
+            rain_amount_max=2,
+            rain_chance=30,
+            wind_direction=150,
+            wind_speed_kilometre=18,
+            wind_gust_speed_kilometre=28,
+            relative_humidity=55,
+            uv=4,
+            is_night=True,
+        )
+        future = {**current, "time": "2026-10-22T16:00:00Z", "temp": 30}
+        collector.hourly_forecasts_data["data"].append(future)
+
+    await weather.async_added_to_hass()
+    (refresh,) = listeners
+    messages = []
+    # Home Assistant's websocket handler subscribes and requests the first forecast.
+    unsubscribe = weather.async_subscribe_forecast(forecast_type, messages.append)
+    await weather.async_update_listeners({forecast_type})
+    assert messages[-1][-1]["temperature"] == 30
+
+    future[field] = 35
+    refresh()
+    await asyncio.sleep(0)
+    assert [message[-1]["temperature"] for message in messages] == [30, 35]
+    weather.async_write_ha_state.assert_called_once()
+
+    for source in (collector, weather.coordinator):
+        # A failed refresh must also invalidate any delivery still in the queue.
+        refresh()
+        source.last_update_success = False
+        refresh()
+        await asyncio.sleep(0)
+        assert len(messages) == 2
+        source.last_update_success = True
+
+    future[field] = 32
+    refresh()
+    await asyncio.sleep(0)
+    assert [message[-1]["temperature"] for message in messages] == [30, 35, 32]
+
+    refresh()
+    unsubscribe()
+    await asyncio.sleep(0)
+    refresh()
+    await asyncio.sleep(0)
+    assert len(messages) == 3
+
+    unsubscribe = weather.async_subscribe_forecast(forecast_type, messages.append)
+    refresh()
+    await weather.async_remove(force_remove=True)
+    await asyncio.sleep(0)
+    assert not listeners
+    assert len(messages) == 3
+    unsubscribe()
 
 
 def test_weather_callback_writes_changed_standard_attributes(weather_callback_context):

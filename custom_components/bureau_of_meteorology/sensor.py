@@ -47,6 +47,7 @@ from .entry_settings import (
     configured_forecast_descriptions,
     configured_observation_descriptions,
     entry_setting,
+    synthetic_cap_enabled,
 )
 from .entry_settings import (
     warnings_basename as resolve_warnings_basename,
@@ -122,6 +123,11 @@ async def async_setup_entry(
                     warning_description,
                 )
             )
+
+    if synthetic_cap_enabled(config_entry):
+        basename = resolve_warnings_basename(config_entry)
+        if basename is not None:
+            new_entities.append(SyntheticCapAlertsSensor(hass_data, basename))
 
     if new_entities:
         async_add_entities(new_entities, update_before_add=False)
@@ -467,6 +473,55 @@ class WarningsSensor(SensorBase):
     def name(self):
         """Return the name of the sensor."""
         return f"{self.location_name} {self.sensor_name.replace('_', ' ').title()}"
+
+
+class SyntheticCapAlertsSensor(SensorBase):
+    """Optional locally derived alert count and flat alert records."""
+
+    def __init__(self, hass_data, basename: str) -> None:
+        """Share the warning device and coordinator snapshot."""
+        super().__init__(
+            hass_data,
+            basename,
+            "synthetic_cap_alerts",
+            SensorEntityDescription(key="synthetic_cap_alerts", icon="mdi:alert"),
+        )
+        self._attr_unique_id = f"{basename}_synthetic_cap_alerts"
+        self._attr_name = f"{basename} Synthetic-CAP Alerts"
+
+    @property
+    def available(self) -> bool:
+        """Distinguish failed or missing snapshots from a valid empty list."""
+        return (
+            super().available
+            and self.collector.warnings_update_success
+            and self.coordinator.synthetic_cap_snapshot is not None
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Count active records, not distinct product identifiers."""
+        snapshot = self.coordinator.synthetic_cap_snapshot
+        return len(snapshot) if self.available and snapshot is not None else None
+
+    async def async_update(self) -> None:
+        """Manual updates must refresh the coordinator, not just the collector."""
+        await self.coordinator.async_request_refresh()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Publish an independent copy, never stale alert records on failure."""
+        attributes: dict[str, Any] = {
+            ATTR_ATTRIBUTION: ATTRIBUTION,
+            "schema_version": "1.0",
+            "cap_version": "1.2",
+            "synthetic": True,
+            "derived": True,
+            "source_format": "bom_api",
+        }
+        if self.available:
+            attributes["alerts"] = deepcopy(self.coordinator.synthetic_cap_snapshot)
+        return attributes
 
 
 class NowLaterSensor(SensorBase):

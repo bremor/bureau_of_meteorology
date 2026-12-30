@@ -4,6 +4,7 @@ import asyncio
 import datetime
 import inspect
 import logging
+from time import time
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
@@ -35,15 +36,18 @@ from .const import (
 from .entry_settings import (
     entry_setting,
     expected_entity_keys,
+    synthetic_cap_enabled,
     warning_image_cache_enabled,
 )
 from .PyBoM.api_client import BoMApiError, NewApiClient
 from .PyBoM.new_collector import NewApiCollector
 from .PyBoM.places import find_unambiguous_nearby_place, search_places
+from .PyBoM.warning_activity import active_warnings
+from .PyBoM.warning_cap import map_warnings_to_cap
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ["sensor", "weather"]
+PLATFORMS = ["sensor", "weather", "binary_sensor"]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -187,6 +191,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = BomDataUpdateCoordinator(
         hass=hass, collector=collector, config_entry=entry
     )
+    coordinator.synthetic_cap_enabled = synthetic_cap_enabled(entry)
     if getattr(coordinator, "config_entry", None) is None:
         coordinator.config_entry = entry
     try:
@@ -293,6 +298,9 @@ class BomDataUpdateCoordinator(DataUpdateCoordinator):
     ) -> None:
         """Initialise the data update coordinator."""
         self.collector = collector
+        self.active_warning_snapshot: list[dict] | None = None
+        self.synthetic_cap_enabled = False
+        self.synthetic_cap_snapshot: list[dict] | None = None
         coordinator_kwargs = {}
         if (
             "config_entry"
@@ -303,7 +311,7 @@ class BomDataUpdateCoordinator(DataUpdateCoordinator):
             hass=hass,
             logger=_LOGGER,
             name=DOMAIN,
-            update_method=self.collector.async_update,
+            update_method=self._async_refresh_data,
             update_interval=DEFAULT_SCAN_INTERVAL,
             request_refresh_debouncer=debounce.Debouncer(
                 hass, _LOGGER, cooldown=DEBOUNCE_TIME, immediate=True
@@ -328,6 +336,26 @@ class BomDataUpdateCoordinator(DataUpdateCoordinator):
         self.entity_registry_updated_unsub = None
         if unsub is not None:
             unsub()
+
+    async def _async_refresh_data(self):
+        """Refresh once and share the active warning selection for this update."""
+        data = await self.collector.async_update()
+        self.active_warning_snapshot = None
+        if (
+            self.collector.last_update_success
+            and self.collector.warnings_update_success
+        ):
+            envelope = self.collector.warnings_data
+            if isinstance(envelope, dict):
+                self.active_warning_snapshot = active_warnings(
+                    envelope.get("data"), time()
+                )
+        self.synthetic_cap_snapshot = None
+        if self.synthetic_cap_enabled and self.active_warning_snapshot is not None:
+            self.synthetic_cap_snapshot = map_warnings_to_cap(
+                self.active_warning_snapshot
+            )
+        return data
 
     @callback
     def entity_registry_updated(self, event):

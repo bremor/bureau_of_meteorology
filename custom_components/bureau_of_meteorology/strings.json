@@ -53,10 +53,11 @@
       },
       "warnings_basename": {
         "title": "[%key:common::config_flow::title%]",
-        "description": "Choose the warnings sensor basename (e.g. Cairns for sensor.cairns_warnings). Warning enrichment makes additional BoM API requests.",
+        "description": "Choose the warnings sensor basename (e.g. Cairns for sensor.cairns_warnings). Warning enrichment makes additional BoM API requests.\n\nWarning: Do not rely on this integration as your sole or primary source of emergency information. Always refer to official BoM warnings and emergency services.",
         "data": {
           "warnings_basename": "[%key:common::config_flow::data::warnings_basename%]",
-          "warning_enrichment": "Enable Warning Enrichment (this will poll the BoM for additional information related to the warning)"
+          "warning_enrichment": "Enable Warning Enrichment (this will poll the BoM for additional information related to the warning)",
+          "synthetic_cap_alerts_create": "Enable Synthetic-CAP alerts (no additional BoM API requests)"
         }
       },
       "warning_images": {
@@ -156,10 +157,11 @@
       },
       "warnings_basename": {
         "title": "[%key:common::config_flow::title%]",
-        "description": "Choose the warnings sensor basename (e.g. Cairns for sensor.cairns_warnings). Warning enrichment makes additional BoM API requests. Enable only if you are authorised to use the warning details API.",
+        "description": "Choose the warnings sensor basename (e.g. Cairns for sensor.cairns_warnings). Warning enrichment makes additional BoM API requests.\n\nWarning: Do not rely on this integration as your sole or primary source of emergency information. Always refer to official BoM warnings and emergency services.",
         "data": {
           "warnings_basename": "[%key:common::config_flow::data::warnings_basename%]",
-          "warning_enrichment": "Enable Warning Enrichment (this will poll the BoM for additional information related to the warning)"
+          "warning_enrichment": "Enable Warning Enrichment (this will poll the BoM for additional information related to the warning)",
+          "synthetic_cap_alerts_create": "Enable Synthetic-CAP alerts (no additional BoM API requests)"
         }
       },
       "warning_images": {

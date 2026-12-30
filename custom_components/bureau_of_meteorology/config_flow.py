@@ -27,6 +27,7 @@ from .const import (
     CONF_PLACE_ID,
     CONF_PLACE_NAME,
     CONF_PLACE_SEARCH,
+    CONF_SYNTHETIC_CAP_ALERTS_CREATE,
     CONF_WARNING_ENRICHMENT,
     CONF_WARNING_IMAGE_CACHE,
     CONF_WARNINGS_BASENAME,
@@ -485,6 +486,7 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
                 # Save the user input into self.data so it's retained
                 self.data.update(user_input)
                 if not self.data[CONF_WARNINGS_CREATE]:
+                    self.data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = False
                     self.data[CONF_WARNING_ENRICHMENT] = False
                     self.data[CONF_WARNING_IMAGE_CACHE] = False
 
@@ -605,6 +607,7 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
                     default=self.location["name"],
                 ): str,
                 vol.Required(CONF_WARNING_ENRICHMENT, default=False): bool,  # pyright: ignore[reportArgumentType]
+                vol.Required(CONF_SYNTHETIC_CAP_ALERTS_CREATE, default=False): bool,
             }
         )
 
@@ -612,6 +615,9 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             try:
                 self.data.update(user_input)
+                self.data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = (
+                    user_input.get(CONF_SYNTHETIC_CAP_ALERTS_CREATE) is True
+                )
                 self.data[CONF_WARNING_IMAGE_CACHE] = False
                 if self.data.get(CONF_WARNING_ENRICHMENT) is True:
                     return await self.async_step_warning_images()
@@ -713,6 +719,7 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
                 # Save the user input into self.data so it's retained
                 self.data.update(user_input)
                 if not self.data[CONF_WARNINGS_CREATE]:
+                    self.data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = False
                     self.data[CONF_WARNING_ENRICHMENT] = False
                     self.data[CONF_WARNING_IMAGE_CACHE] = False
 
@@ -865,6 +872,15 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
                         self._config_entry.data.get(CONF_WARNING_ENRICHMENT, False),
                     ),
                 ): bool,
+                vol.Required(
+                    CONF_SYNTHETIC_CAP_ALERTS_CREATE,
+                    default=self._config_entry.options.get(
+                        CONF_SYNTHETIC_CAP_ALERTS_CREATE,
+                        self._config_entry.data.get(
+                            CONF_SYNTHETIC_CAP_ALERTS_CREATE, False
+                        ),
+                    ),
+                ): bool,
             }
         )
 
@@ -872,6 +888,9 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
         if user_input is not None:
             try:
                 self.data.update(user_input)
+                self.data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = (
+                    user_input.get(CONF_SYNTHETIC_CAP_ALERTS_CREATE) is True
+                )
                 self.data[CONF_WARNING_IMAGE_CACHE] = False
                 if self.data.get(CONF_WARNING_ENRICHMENT) is True:
                     return await self.async_step_warning_images()

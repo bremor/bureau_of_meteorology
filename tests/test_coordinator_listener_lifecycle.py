@@ -57,6 +57,7 @@ def _make_hass():
         is_stopping=False,
         verify_event_loop_thread=lambda _what: None,
         async_add_hass_job=lambda job, *args: job.target(*args),
+        async_run_hass_job=lambda job, *args: job.target(*args),
         config_entries=SimpleNamespace(
             async_forward_entry_setups=AsyncMock(),
             async_unload_platforms=AsyncMock(return_value=True),
@@ -186,6 +187,7 @@ async def test_failed_platform_unload_keeps_listener_active(lifecycle_env, monke
     assert _listener_count(hass) == 1
 
     hass.bus.async_fire(er.EVENT_ENTITY_REGISTRY_UPDATED, {"action": "remove"})
+    await asyncio.sleep(0)
     device_registry.async_remove_device.assert_called_once_with("dev-1")
 
 
@@ -219,6 +221,7 @@ async def test_unload_and_repeated_reloads_keep_only_latest_listener(
         spies.append(spy)
 
     hass.bus.async_fire(er.EVENT_ENTITY_REGISTRY_UPDATED, {"action": "remove"})
+    await asyncio.sleep(0)
     for old_spy in spies[:-1]:
         old_spy.assert_not_called()
     spies[-1].assert_called_once()
@@ -250,6 +253,7 @@ async def test_unloading_one_entry_does_not_affect_other_entry(
     assert _listener_count(hass) == 1
 
     hass.bus.async_fire(er.EVENT_ENTITY_REGISTRY_UPDATED, {"action": "remove"})
+    await asyncio.sleep(0)
     spy_a.assert_not_called()
     device_registry.async_remove_device.assert_called_once_with("dev-b")
 
