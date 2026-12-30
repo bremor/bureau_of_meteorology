@@ -1,0 +1,68 @@
+name: "Copilot Setup Steps"
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+  pull_request:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            uv.lock
+
+      - name: Install supported Python runtimes
+        run: |
+          uv python install 3.11
+          uv python install 3.14
+
+      - name: Install minimum supported environment
+        run: uv sync --locked --python 3.11 --group dev
+
+      - name: Install modern compatibility environment
+        run: |
+          uv venv --no-project --python 3.14 .venv-modern
+          uv pip install --python .venv-modern/bin/python \
+            "homeassistant==2026.11.0" \
+            "iso8601>=2.1.0" \
+            "python-dateutil>=2.9.0,<3.0.0" \
+            "mutagen>=1.47.0" \
+            "numpy>=1.26.0" \
+            "pytest>=9.2.0" \
+            "pytest-asyncio>=1.5.0" \
+            "pytest-cov>=7.1.0"
+
+      - name: Verify test environments
+        run: |
+          .venv/bin/python - <<'PY'
+          import sys
+          from importlib.metadata import version
+
+          assert sys.version_info[:2] == (3, 11)
+          assert version("homeassistant") == "2023.9.0"
+          PY
+
+          .venv-modern/bin/python - <<'PY'
+          import sys
+          from importlib.metadata import version
+
+          assert sys.version_info[:2] == (3, 14)
+          assert version("homeassistant") == "2026.11.0"
+          PY
