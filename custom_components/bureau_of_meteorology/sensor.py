@@ -52,6 +52,7 @@ from .entry_settings import (
 from .entry_settings import (
     warnings_basename as resolve_warnings_basename,
 )
+from .PyBoM.mapping_utils import format_uv_category
 from .PyBoM.new_collector import NewApiCollector
 
 _LOGGER = logging.getLogger(__name__)
@@ -334,7 +335,7 @@ class ForecastSensor(SensorBase):
             category = forecast.get("uv_category")
             if category is None or "uv_start_time" not in forecast:
                 return None
-            category = category.replace("veryhigh", "very high").title()
+            category = format_uv_category(category)
             max_index = forecast.get("uv_max_index")
             start = forecast.get("uv_start_time")
             end = forecast.get("uv_end_time")
@@ -372,7 +373,7 @@ class ForecastSensor(SensorBase):
         if isinstance(value, str) and len(value) > 251:
             value = value[:251] + "..."
         if self.sensor_name == "uv_category" and value is not None:
-            value = value.replace("veryhigh", "very high").title()
+            value = format_uv_category(value)
         self.current_state = value
         return _numeric_sensor_value(value, self.native_unit_of_measurement)
 

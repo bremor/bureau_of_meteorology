@@ -6,11 +6,11 @@ import math
 from datetime import date
 from typing import Any
 
-from .api_client import _parse_utc_timestamp
+from .mapping_utils import parse_utc_timestamp
 
 
 def valid_date(value: Any) -> bool:
-    if _parse_utc_timestamp(value) is not None:
+    if parse_utc_timestamp(value) is not None:
         return True
     try:
         date.fromisoformat(value)
@@ -127,7 +127,7 @@ def valid_hourly(payload: Any) -> bool:
     rows = [item for day in days for item in day.get("1hourly", [])]
     return bool(rows) and all(
         isinstance(item, dict)
-        and _parse_utc_timestamp(item.get("time_utc")) is not None
+        and parse_utc_timestamp(item.get("time_utc")) is not None
         and _valid_air_fields(item)
         for item in rows
     )
@@ -178,7 +178,7 @@ def valid_three_hourly(payload: Any) -> bool:
             isinstance(row, dict)
             and _valid_air_fields(row)
             and all(
-                row.get(key) is None or _parse_utc_timestamp(row[key]) is not None
+                row.get(key) is None or parse_utc_timestamp(row[key]) is not None
                 for key in ("start_time_utc", "end_time_utc")
             )
             for row in buckets
