@@ -63,6 +63,10 @@
   Both the coordinator and collector enforce five-minute update behavior.
   `PyBoM/warning_mapper.py` owns warning list validation and mapping; the
   `NewApiPayloadMapper.warnings_to_legacy` facade delegates to it.
+  `PyBoM/observation_mapper.py` and `PyBoM/forecast_mapper.py` own observation
+  and forecast transformations; the existing mapper facade delegates to them.
+  `PyBoM/mapping_utils.py` holds shared conversions and strict UTC parsing;
+  `PyBoM/api_common.py` holds the shared HTTP constants and exception.
 - `const.py` defines sensor descriptions and configuration keys used by the
   config flow and entity setup. `sensor.py` creates selected observation,
   forecast and warning sensors; `weather.py` exposes daily and hourly weather

@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from .api_client import API_BASE, DEFAULT_HEADERS, BoMApiError
+from .api_common import API_BASE, DEFAULT_HEADERS, BoMApiError
 from .warning_images import IMAGE_DOWNLOAD_TIMEOUT_SECONDS, MAX_IMAGE_BYTES
 
 WARNING_DETAILS_TIMEOUT = aiohttp.ClientTimeout(total=15)
