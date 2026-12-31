@@ -8,10 +8,9 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
-from datetime import UTC
-from email.utils import parsedate_to_datetime
 from typing import Any
 
+from .warning_common import parse_retry_after_delay
 from .warning_details_api import WarningDetailsApiError
 from .warning_mapper import (
     WarningRevision,
@@ -32,18 +31,9 @@ FAILURE_COOLDOWN = 900
 
 def _retry_delay(value: str | None, now: float) -> float:
     """Respect Retry-After without retrying sooner than the default cooldown."""
-    if value is not None:
-        value = value.strip()
-        if value.isascii() and value.isdecimal():
-            return max(FAILURE_COOLDOWN, float(value))
-        try:
-            date = parsedate_to_datetime(value)
-            if date.tzinfo is None:
-                date = date.replace(tzinfo=UTC)
-            return max(FAILURE_COOLDOWN, date.timestamp() - now)
-        except (TypeError, ValueError, OverflowError, OSError):
-            pass
-    return FAILURE_COOLDOWN
+    return parse_retry_after_delay(
+        value, now, minimum_seconds=FAILURE_COOLDOWN, allow_infinite=True
+    )
 
 
 def _content_size(fields: WarningFields) -> int:

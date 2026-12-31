@@ -4,6 +4,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from .warning_common import WARNING_PRODUCT_ID_PATTERN
 from .warning_mapper import warning_revision
 
 # BOM Warning Products User Guide, Appendix A, Table 23. Cancellation-only
@@ -55,7 +56,9 @@ _TIMESTAMP = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
     r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
 )
-_WARNING_URL = re.compile(r"https://www\.bom\.gov\.au/warning/[a-z-]+/ID[A-Z][0-9]{5}")
+_WARNING_URL = re.compile(
+    rf"https://www\.bom\.gov\.au/warning/[a-z-]+/{WARNING_PRODUCT_ID_PATTERN}"
+)
 
 
 def _text(value: object) -> str:

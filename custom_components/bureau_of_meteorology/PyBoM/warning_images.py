@@ -2,16 +2,15 @@
 
 import asyncio
 import hashlib
-import math
 import os
 import re
 import shutil
 import tempfile
 import time
-from datetime import UTC
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote
+
+from .warning_common import parse_retry_after_delay
 
 # Image policy: tune here to keep parsing, transport and storage consistent.
 MAX_IMAGES_PER_WARNING = 8
@@ -25,23 +24,9 @@ IMAGE_RETRY_COOLDOWN_SECONDS = 900
 
 def _retry_delay(value: str | None, now: float) -> float:
     """Respect an HTTP Retry-After value without shortening the cooldown."""
-    if isinstance(value, str):
-        value = value.strip()
-        if value.isascii() and value.isdecimal():
-            try:
-                seconds = float(value)
-                if math.isfinite(seconds):
-                    return max(IMAGE_RETRY_COOLDOWN_SECONDS, seconds)
-            except (ValueError, OverflowError):
-                pass
-        try:
-            date = parsedate_to_datetime(value)
-            if date.tzinfo is None:
-                date = date.replace(tzinfo=UTC)
-            return max(IMAGE_RETRY_COOLDOWN_SECONDS, date.timestamp() - now)
-        except (TypeError, ValueError, OverflowError, OSError):
-            pass
-    return IMAGE_RETRY_COOLDOWN_SECONDS
+    return parse_retry_after_delay(
+        value, now, minimum_seconds=IMAGE_RETRY_COOLDOWN_SECONDS
+    )
 
 
 class WarningImageCache:

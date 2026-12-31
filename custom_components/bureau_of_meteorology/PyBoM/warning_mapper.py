@@ -1,10 +1,10 @@
 """Validate and map coordinate warnings to the existing legacy envelope."""
 
-import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from .warning_common import is_valid_warning_product_id
 from .warning_parser import normalise_warning_text
 
 # Documented product families; unknown codes remain valid.
@@ -166,11 +166,7 @@ def map_warning_list(
                 warning.setdefault("short_title", title)
             slug = _PUBLIC_WARNING_SLUGS.get(mapped_type)
             product_id = warning.get("id")
-            if (
-                slug
-                and isinstance(product_id, str)
-                and re.fullmatch(r"ID[A-Z][0-9]{5}", product_id)
-            ):
+            if slug and is_valid_warning_product_id(product_id):
                 warning["warning_url"] = (
                     f"https://www.bom.gov.au/warning/{slug}/{product_id}"
                 )
@@ -223,9 +219,7 @@ def warning_revision(warning: object) -> WarningRevision | None:
     if not isinstance(warning, dict):
         return None
     product_id = warning.get("id")
-    if not isinstance(product_id, str) or not re.fullmatch(
-        r"ID[A-Z][0-9]{5}", product_id
-    ):
+    if not is_valid_warning_product_id(product_id):
         return None
     issue = _warning_timestamp(
         warning.get("issue_time", warning.get("issue_datetime_utc"))
