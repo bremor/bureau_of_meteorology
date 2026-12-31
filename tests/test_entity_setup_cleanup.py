@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -201,7 +202,10 @@ async def test_unload_syncs_registry_preserves_disabled_and_other_entry(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_setup_and_cleanup_agree_for_weather_and_warnings_fallback():
+@pytest.mark.parametrize("legacy_hourly", [False, True])
+async def test_setup_and_cleanup_agree_for_weather_and_warnings_fallback(
+    monkeypatch, legacy_hourly
+):
     entry = SimpleNamespace(
         entry_id="entry-migrated",
         data={
@@ -213,8 +217,34 @@ async def test_setup_and_cleanup_agree_for_weather_and_warnings_fallback():
             CONF_WEATHER_NAME: "MigratedWeather",
         },
         options={},
+        async_on_unload=MagicMock(),
     )
-    hass = SimpleNamespace(data={DOMAIN: {"entry-migrated": _fake_hass_data()}})
+    hourly_key = ("weather", "MigratedWeather_hourly")
+    registry = MagicMock()
+    registered = []
+    if legacy_hourly:
+        registered = [
+            SimpleNamespace(
+                entity_id="weather.migrated_custom",
+                unique_id="MigratedWeather",
+                platform=DOMAIN,
+            ),
+            SimpleNamespace(
+                entity_id="weather.migrated_hourly_custom",
+                unique_id=hourly_key[1],
+                platform=DOMAIN,
+            ),
+        ]
+    monkeypatch.setattr(er, "async_get", lambda _hass: registry)
+    monkeypatch.setattr(
+        er, "async_entries_for_config_entry", lambda _reg, _eid: registered
+    )
+    monkeypatch.setattr(ir, "async_create_issue", MagicMock())
+    monkeypatch.setattr(ir, "async_delete_issue", MagicMock())
+    hass = SimpleNamespace(
+        data={DOMAIN: {"entry-migrated": _fake_hass_data()}},
+        bus=SimpleNamespace(async_listen=MagicMock()),
+    )
     sensors = []
     weathers = []
     binaries = []
@@ -235,7 +265,11 @@ async def test_setup_and_cleanup_agree_for_weather_and_warnings_fallback():
         | {("weather", w.unique_id) for w in weathers}
         | {("binary_sensor", b.unique_id) for b in binaries}
     )
-    assert created == expected_entity_keys(entry)
+    # Cleanup may retain a legacy hourly entity but setup must not create
+    # one for an entry without a matching registry record.
+    retained = expected_entity_keys(entry)
+    assert hourly_key in retained
+    assert created == (retained if legacy_hourly else retained - {hourly_key})
 
 
 @pytest.mark.asyncio
