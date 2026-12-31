@@ -69,8 +69,10 @@
   `PyBoM/api_common.py` holds the shared HTTP constants and exception.
 - `const.py` defines sensor descriptions and configuration keys used by the
   config flow and entity setup. `sensor.py` creates selected observation,
-  forecast and warning sensors; `weather.py` exposes daily and hourly weather
-  entities. `conditions.py` resolves current conditions from fresh current-hour data,
+  forecast and warning sensors; `weather.py` exposes a combined daily/hourly
+  weather entity and retains existing registered hourly entities during
+  deprecation. `weather_deprecation.py` detects affected entities and delegates
+  publishing to `user_notices.py`. `conditions.py` resolves current conditions from fresh current-hour data,
   otherwise marks the condition unavailable; daily summaries are never current
   conditions. `PyBoM/const.py` defines weather presentation tables;
   `PyBoM/weather_mapping.py` resolves weather presentation and daylight using
@@ -82,6 +84,15 @@
   than an assumed upstream layout.
 
 ## Integration conventions
+
+- Use `user_notices.py` for maintenance notices requiring user attention, not
+  meteorological warnings. Add stable notice IDs and corresponding `issues`
+  translations in both `strings.json` and `translations/en.json`. For an
+  integration-wide notice add its ID and severity to `GLOBAL_NOTICES`; move
+  resolved IDs to `RETIRED_GLOBAL_NOTICES`. Entry-specific callers publish and
+  clear their own notices using `entry_id`, including on entry removal. Do not
+  reuse IDs for unrelated notices or add remote polling without a separately
+  reviewed announcement source and lifecycle policy.
 
 - Preserve entity and device identifiers when changing names, configuration or
   sensor descriptions: unload/reload reconciles the entity registry using

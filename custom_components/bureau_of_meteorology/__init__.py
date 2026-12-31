@@ -44,6 +44,8 @@ from .PyBoM.new_collector import NewApiCollector
 from .PyBoM.places import find_unambiguous_nearby_place, search_places
 from .PyBoM.warning_activity import active_warnings
 from .PyBoM.warning_cap import map_warnings_to_cap
+from .user_notices import async_setup_global_notices
+from .weather_deprecation import async_clear_hourly_deprecation
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +60,7 @@ DEBOUNCE_TIME = 60  # in seconds
 async def async_setup(hass: HomeAssistant, config: dict):
     """Set up the BOM component."""
     hass.data.setdefault(DOMAIN, {})
+    async_setup_global_notices(hass)
     return True
 
 
@@ -241,8 +244,9 @@ async def _async_remove_warning_image_cache(hass: HomeAssistant, entry: ConfigEn
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove entry-owned image files when the config entry is deleted."""
+    """Remove entry-owned image files and the migration notice."""
     await _async_remove_warning_image_cache(hass, entry)
+    async_clear_hourly_deprecation(hass, entry)
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry):
