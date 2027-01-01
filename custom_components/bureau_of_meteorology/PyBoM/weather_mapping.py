@@ -28,7 +28,7 @@ def resolve_weather(
         descriptor = ICON_CODE_MAP.get(condition)
     elif isinstance(condition, str) and condition in WEATHER_PRESENTATIONS:
         descriptor = condition
-    variants = DAY_NIGHT_DESCRIPTORS.get(descriptor)
+    variants = DAY_NIGHT_DESCRIPTORS.get(descriptor) if descriptor is not None else None
     if variants:
         if is_daytime is True:
             descriptor = variants[0]

@@ -4,7 +4,9 @@ import asyncio
 import datetime
 import inspect
 import logging
+from collections.abc import Mapping
 from time import time
+from typing import Any, Protocol, cast
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
@@ -61,6 +63,14 @@ async def async_setup(hass: HomeAssistant, config: dict):
     return True
 
 
+class _VersionedEntryUpdater(Protocol):
+    """The config entry update interface on newer Home Assistant releases."""
+
+    def __call__(
+        self, entry: ConfigEntry, /, *, data: Mapping[str, Any], version: int
+    ) -> bool: ...
+
+
 @callback
 def _async_update_entry_version(
     hass: HomeAssistant, config_entry: ConfigEntry, data, version: int
@@ -71,11 +81,15 @@ def _async_update_entry_version(
     takes the version through ``async_update_entry``. Older releases (such as
     2023.9) have no ``version`` argument there, so set it directly on those.
     """
-    try:
-        hass.config_entries.async_update_entry(config_entry, data=data, version=version)
-    except TypeError:
+    update_entry = hass.config_entries.async_update_entry
+    if "version" in inspect.signature(update_entry).parameters:
+        # Narrow the API type only after checking the runtime signature.
+        cast(_VersionedEntryUpdater, update_entry)(
+            config_entry, data=data, version=version
+        )
+    else:
         config_entry.version = version
-        hass.config_entries.async_update_entry(config_entry, data=data)
+        update_entry(config_entry, data=data)
 
 
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry):

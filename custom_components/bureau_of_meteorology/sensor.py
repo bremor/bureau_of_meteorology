@@ -175,7 +175,7 @@ class SensorBase(CoordinatorEntity[BomDataUpdateCoordinator], SensorEntity):
     @callback
     def _update_callback(self) -> None:
         state = self.state
-        attributes = deepcopy(self.extra_state_attributes or {})
+        attributes = deepcopy(dict(self.extra_state_attributes or {}))
         attributes.pop("response_timestamp", None)
         signature = (self.available, state, attributes)
         if signature == self._last_state_signature:

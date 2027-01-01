@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
 
@@ -151,13 +151,35 @@ async def test_migrate_entry_passes_version_to_update_entry_on_current_ha(
         if version is not None:
             entry.__dict__["version"] = version
 
-    hass.config_entries.async_update_entry = MagicMock(side_effect=modern_update_entry)
+    hass.config_entries.async_update_entry = create_autospec(
+        modern_update_entry, side_effect=modern_update_entry
+    )
 
     assert await integration.async_migrate_entry(hass, entry) is True
 
     assert entry.version == 3
     assert entry.data["weather_name"] == "Home"
     assert entry.data["observations_basename"] == "Station"
+    assert hass.config_entries.async_update_entry.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_migrate_entry_propagates_modern_update_type_error(setup_env):
+    hass, _ = setup_env
+    entry = ModernConfigEntry(version=2, data={})
+
+    def modern_update_entry(entry, *, data=None, version=None):
+        raise TypeError("unexpected migration error")
+
+    hass.config_entries.async_update_entry = create_autospec(
+        modern_update_entry, side_effect=modern_update_entry
+    )
+
+    with pytest.raises(TypeError, match="unexpected migration error"):
+        await integration.async_migrate_entry(hass, entry)
+
+    assert entry.version == 2
+    hass.config_entries.async_update_entry.assert_called_once()
 
 
 @pytest.mark.asyncio
