@@ -17,7 +17,7 @@
   2023.9.0; `uv sync --locked --group dev` installs it. `./scripts/setup`
   bootstraps `uv` if needed and syncs dependencies.
 - Run all tests with `./scripts/test`, or a single test with
-  `uv run --locked pytest -q tests/test_setup_entry.py::test_setup_entry_raises_not_ready_when_bom_unreachable`.
+  `uv run --locked python -m pytest -q tests/test_setup_entry.py::test_setup_entry_raises_not_ready_when_bom_unreachable`.
   Tests use pytest, pytest-asyncio, and mocked Home Assistant objects and HTTP
   responses; they do not require a live BoM service.
 - Prefer targeted pytest invocations for the files being changed. Also run
@@ -63,6 +63,10 @@
   Both the coordinator and collector enforce five-minute update behavior.
   `PyBoM/warning_mapper.py` owns warning list validation and mapping; the
   `NewApiPayloadMapper.warnings_to_legacy` facade delegates to it.
+  `PyBoM/observation_mapper.py` and `PyBoM/forecast_mapper.py` own observation
+  and forecast transformations; the existing mapper facade delegates to them.
+  `PyBoM/mapping_utils.py` holds shared conversions and strict UTC parsing;
+  `PyBoM/api_common.py` holds the shared HTTP constants and exception.
 - `const.py` defines sensor descriptions and configuration keys used by the
   config flow and entity setup. `sensor.py` creates selected observation,
   forecast and warning sensors; `weather.py` exposes daily and hourly weather

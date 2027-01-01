@@ -6,7 +6,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from .api_client import BoMApiError, NewApiClient, _parse_utc_timestamp
+from .api_client import BoMApiError, NewApiClient
+from .mapping_utils import parse_utc_timestamp
 from .payload_validation import mapping_or_none, valid_numbers
 
 MAX_OBSERVATION_AGE = 30 * 60
@@ -26,7 +27,7 @@ def observation_rejection(
     if not isinstance(payload.get("obs"), dict):
         return "obs is missing or not an object", None
     observation = payload["obs"]
-    timestamp = _parse_utc_timestamp(observation.get("datetime_utc"))
+    timestamp = parse_utc_timestamp(observation.get("datetime_utc"))
     age = now - timestamp.timestamp() if timestamp is not None else None
     for key in ("wind", "temp", "precip"):
         if not mapping_or_none(observation.get(key)):

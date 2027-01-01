@@ -6,6 +6,7 @@ from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
+from .api_common import API_BASE
 from .warning_common import is_valid_warning_product_path
 from .warning_images import MAX_IMAGES_PER_WARNING
 from .warning_river_heights import RiverHeight, parse_river_heights
@@ -367,8 +368,6 @@ def parse_warning_details(payload: object) -> WarningFields:
             result[target] = text
     if links:
         result["reference_links"] = links
-    from .api_client import API_BASE
-
     images = []
     seen = set()
     for section in sections:

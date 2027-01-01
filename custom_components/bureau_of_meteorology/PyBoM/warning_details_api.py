@@ -6,7 +6,7 @@ import json
 
 import aiohttp
 
-from .api_client import API_BASE, DEFAULT_HEADERS, BoMApiError
+from .api_common import API_BASE, DEFAULT_HEADERS, BoMApiError
 from .warning_common import (
     is_valid_warning_image_url,
     is_valid_warning_product_id,

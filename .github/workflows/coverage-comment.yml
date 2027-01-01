@@ -38,10 +38,3 @@ jobs:
           pytest-xml-coverage-path: coverage.xml
           title: Coverage Report
           issue-number: ${{ steps.pr.outputs.number }}
-
-      - name: Upload coverage report
-        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 #v1.4.4
-        with:
-          file: coverage.xml
-          language: Python
-          label: coverage
