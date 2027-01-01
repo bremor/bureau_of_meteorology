@@ -17,7 +17,7 @@
   2023.9.0; `uv sync --locked --group dev` installs it. `./scripts/setup`
   bootstraps `uv` if needed and syncs dependencies.
 - Run all tests with `./scripts/test`, or a single test with
-  `uv run --locked pytest -q tests/test_setup_entry.py::test_setup_entry_raises_not_ready_when_bom_unreachable`.
+  `uv run --locked python -m pytest -q tests/test_setup_entry.py::test_setup_entry_raises_not_ready_when_bom_unreachable`.
   Tests use pytest, pytest-asyncio, and mocked Home Assistant objects and HTTP
   responses; they do not require a live BoM service.
 - Prefer targeted pytest invocations for the files being changed. Also run

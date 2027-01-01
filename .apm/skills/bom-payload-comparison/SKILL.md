@@ -34,5 +34,5 @@ description: Compare Bureau of Meteorology API payloads or HAR captures with int
    timestamps or stations. If a fix is requested, add focused mocked cases to
    the existing `tests/test_api_client.py`, `tests/test_new_collector.py`, or
    entity tests as appropriate. Run the affected tests with
-   `uv run --locked pytest -q <test paths>` and changed-file Ruff checks per
+   `uv run --locked python -m pytest -q <test paths>` and changed-file Ruff checks per
    `AGENTS.md`. Never include sensitive capture contents in fixtures or output.
