@@ -129,10 +129,6 @@ response_variable: bom_forecast
 > The existing daily weather entity now supports both daily and hourly forecasts.
 > Update your dashboards, automations, scripts, templates and external integrations to use the combined weather entity before this date.
 
-Maintenance notices are separate from BoM weather warnings. Future releases
-may publish integration-wide notices about upcoming changes or known issues
-that require attention via Repairs. Notices are generated locally by the
-installed integration; there is no remote announcement feed.
 
 ## Troubleshooting
 
