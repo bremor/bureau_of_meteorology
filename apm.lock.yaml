@@ -9,8 +9,8 @@ dependencies:
 - repo_url: homeassistant-ai/skills
   name: home-assistant-skills
   host: github.com
-  resolved_commit: 8ef001ece48c9cddc79fe037a31bdf8233ec5afc
-  version: 0.67.0
+  resolved_commit: ee944c39b10a1eb04b8056f7ec8eaeaf89b9e8fa
+  version: 0.71.0
   package_type: marketplace_plugin
   deployed_files:
   - .agents/skills/home-assistant-best-practices
@@ -34,24 +34,24 @@ dependencies:
   - .agents/skills/home-assistant-best-practices/references/yaml-only-integrations.md
   deployed_file_hashes:
     .agents/skills/home-assistant-best-practices/LICENSE: sha256:68eaf9eb28babab65015e2194e32f43ad96ca1a9539c8b6613e9822cfbd61205
-    .agents/skills/home-assistant-best-practices/SKILL.md: sha256:40f276862d6a51cf55b1f5a344458167b551ec5476f008866ee570aa45aee503
-    .agents/skills/home-assistant-best-practices/references/appdaemon.md: sha256:cafd134ff6c90f7aa9bc2f56e7f02836466d33405091ac33b02ebd80c42b1eb4
-    .agents/skills/home-assistant-best-practices/references/automation-actions.md: sha256:b07d1a2895a89aa17ac6a56f7565401946b5d2b927f762c55a633f96c23a3138
+    .agents/skills/home-assistant-best-practices/SKILL.md: sha256:fe82e8c4e52c7c26da06ebf392c60102ed6a32db6488ea8c01ea0691666b7e6f
+    .agents/skills/home-assistant-best-practices/references/appdaemon.md: sha256:c165ca899f9a26cd8cedcaab4361e4aa5acb93a0afe835192c21cf719f1fdfa5
+    .agents/skills/home-assistant-best-practices/references/automation-actions.md: sha256:5c10fb7365037663e0634c76e7d14bf03381eb0865bc207db0bad41730133f0f
     .agents/skills/home-assistant-best-practices/references/backups.md: sha256:fd130e2e239e20578596ebfbf12f85a487e8466432920a4a70e05de3d82a6afe
-    .agents/skills/home-assistant-best-practices/references/blueprint-guide.md: sha256:72904598254cc2ae776ea5c48dbd74124e3180175403bdab855da69416990411
+    .agents/skills/home-assistant-best-practices/references/blueprint-guide.md: sha256:adb472f31f0dc342a2bdbe07cf1a4e563e3d5968cf40e536cd702c343db0f107
     .agents/skills/home-assistant-best-practices/references/dashboard-cards.md: sha256:6cff075455d71d1c0e3a125026ca6c71b0cbcc3e4e1a80b545da9c339da06537
-    .agents/skills/home-assistant-best-practices/references/dashboard-guide.md: sha256:5b66fef7e5f1e2ae115100b06ad5959429ce5d07e95f1246049b5f8ee89836a5
-    .agents/skills/home-assistant-best-practices/references/device-control.md: sha256:26c0f01aec28b0d455251c337915bf707890c5883896d7ef5bd33fe7fc19e00d
-    .agents/skills/home-assistant-best-practices/references/domain-docs.md: sha256:8207a5b50aaeae4d510614e9cbdad6c10ef7b0028a4dc50c716a096c2c5f5d31
+    .agents/skills/home-assistant-best-practices/references/dashboard-guide.md: sha256:aedcbce1eefd918e7e46daf69cff3a502a8ee22721377d787b86f0db16d00ffe
+    .agents/skills/home-assistant-best-practices/references/device-control.md: sha256:b9ef8bf806ffc9f671297a224902bf7b8ddadaace744b20f2e5aceb2025f4d2d
+    .agents/skills/home-assistant-best-practices/references/domain-docs.md: sha256:5518cb1a43b7edc05a956627444309c4fa3c014679bb2c7207622ab11b833153
     .agents/skills/home-assistant-best-practices/references/examples.yaml: sha256:955ea85e4d118baa4870130dcc67d642c9afb78cacdb62bf1a84c2806c845df0
-    .agents/skills/home-assistant-best-practices/references/helper-selection.md: sha256:82fcda3414b43a6b62ed1fba03aca4801cb3e9fa1fc3bdb79d1e57aa2f685a70
+    .agents/skills/home-assistant-best-practices/references/helper-selection.md: sha256:d2049c4fd6e71cc75ee4b59dcaf39fd496e7a314e0fa96bb379ec66ef8cbd282
     .agents/skills/home-assistant-best-practices/references/matter.md: sha256:02cc87cb076ae6459381dbadf325dac309f6b47dc57488187110303f9ae5760e
-    .agents/skills/home-assistant-best-practices/references/safe-refactoring.md: sha256:457f8b5cd1d08cf4a701d9bd5371f70ec93cfdb8671a4bf0b7ce658e4a6e4616
-    .agents/skills/home-assistant-best-practices/references/scenes.md: sha256:829d7e02f69ac7cbba8d05df19d4ae2de9dfe5c1ce085cc130d72ba0a074ab70
-    .agents/skills/home-assistant-best-practices/references/template-guidelines.md: sha256:76b48514ecc034b187a7fb8d127e9055e292795fe968094856115d5cb7c61e6f
+    .agents/skills/home-assistant-best-practices/references/safe-refactoring.md: sha256:b969a8d01d398c8918597a076b7fdc60d7dbce2aa6c689691bf76963b5e0d6b0
+    .agents/skills/home-assistant-best-practices/references/scenes.md: sha256:b6f5ae2a02948b17af4377e344e9a17ad0574272ef206632c69ef2ce595b1ec6
+    .agents/skills/home-assistant-best-practices/references/template-guidelines.md: sha256:dadd47083ef9a207aceb27a4dbf3fb1f7e285ecf298b32d875c4d547a97ce4d9
     .agents/skills/home-assistant-best-practices/references/triggers-and-conditions.md: sha256:d549adb66108b2b9725b52c36ce5092d5365c20d4c0999bf880ebc6f360cbe4b
-    .agents/skills/home-assistant-best-practices/references/yaml-only-integrations.md: sha256:3b740e27c0810c0ad5a5546ed3abe2e3d60103cfed441aeb1a0d739f0e3dfcca
-  content_hash: sha256:a19574443ee51ba4723f6dcad0fd6f8de47304ed8092a4a05ed8ac67d3526ce6
+    .agents/skills/home-assistant-best-practices/references/yaml-only-integrations.md: sha256:7ae3839afe7c317b7ec0300d7e2101293a10fa5f7a912b30069a7b82557e49ac
+  content_hash: sha256:73d195f8e3bf05edd6b67be50f9ec09201668603be2344e21bda00ac9ab12ae6
   declared_license: MIT
   carried_licenses:
   - path: .apm/skills/home-assistant-best-practices/LICENSE
@@ -69,7 +69,7 @@ dependencies:
   native_plugin:
     name: home-assistant-skills
     root: .agents/plugins/home-assistant-skills
-    fingerprint: sha256:a7442df10033d2cde7613b00698d3cc43f38e74048d9e498dfd648fb19c0a87e
+    fingerprint: sha256:e24c2646d0925fdcac8236a35926b602426fdc03bbaeb13a4001306e28b1b391
     marketplace:
       name: apm-p-04db2e03
       path: ./.agents/plugins
@@ -94,7 +94,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:45a85d229121de43014f6632665c7fd6fdafd27c5398937ed02e7c3d28dc5211
+  content_hash: sha256:7f6a0d837d8fa89c9c28d6812e9e6a3eb4edd7daeeefd28656acc1303409d206
 - kind: project-relative
   target: claude
   value: .claude/skills/home-assistant-compatibility-review
@@ -112,7 +112,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:38fb91fb240f56b66556030ebd46d943e55f86cd60cc230e4b8f7faef3329f0c
+  content_hash: sha256:e033534317e8e539c239d979ef4c221309f1b33a6aad8e20747477a90d31d2ac
 - kind: project-relative
   target: claude
   value: .claude/skills/release-preflight
@@ -148,7 +148,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:45a85d229121de43014f6632665c7fd6fdafd27c5398937ed02e7c3d28dc5211
+  content_hash: sha256:7f6a0d837d8fa89c9c28d6812e9e6a3eb4edd7daeeefd28656acc1303409d206
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices
@@ -175,7 +175,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:40f276862d6a51cf55b1f5a344458167b551ec5476f008866ee570aa45aee503
+  content_hash: sha256:fe82e8c4e52c7c26da06ebf392c60102ed6a32db6488ea8c01ea0691666b7e6f
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/appdaemon.md
@@ -184,7 +184,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:cafd134ff6c90f7aa9bc2f56e7f02836466d33405091ac33b02ebd80c42b1eb4
+  content_hash: sha256:c165ca899f9a26cd8cedcaab4361e4aa5acb93a0afe835192c21cf719f1fdfa5
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/automation-actions.md
@@ -193,7 +193,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:b07d1a2895a89aa17ac6a56f7565401946b5d2b927f762c55a633f96c23a3138
+  content_hash: sha256:5c10fb7365037663e0634c76e7d14bf03381eb0865bc207db0bad41730133f0f
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/backups.md
@@ -211,7 +211,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:72904598254cc2ae776ea5c48dbd74124e3180175403bdab855da69416990411
+  content_hash: sha256:adb472f31f0dc342a2bdbe07cf1a4e563e3d5968cf40e536cd702c343db0f107
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/dashboard-cards.md
@@ -229,7 +229,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:5b66fef7e5f1e2ae115100b06ad5959429ce5d07e95f1246049b5f8ee89836a5
+  content_hash: sha256:aedcbce1eefd918e7e46daf69cff3a502a8ee22721377d787b86f0db16d00ffe
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/device-control.md
@@ -238,7 +238,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:26c0f01aec28b0d455251c337915bf707890c5883896d7ef5bd33fe7fc19e00d
+  content_hash: sha256:b9ef8bf806ffc9f671297a224902bf7b8ddadaace744b20f2e5aceb2025f4d2d
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/domain-docs.md
@@ -247,7 +247,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:8207a5b50aaeae4d510614e9cbdad6c10ef7b0028a4dc50c716a096c2c5f5d31
+  content_hash: sha256:5518cb1a43b7edc05a956627444309c4fa3c014679bb2c7207622ab11b833153
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/examples.yaml
@@ -265,7 +265,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:82fcda3414b43a6b62ed1fba03aca4801cb3e9fa1fc3bdb79d1e57aa2f685a70
+  content_hash: sha256:d2049c4fd6e71cc75ee4b59dcaf39fd496e7a314e0fa96bb379ec66ef8cbd282
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/matter.md
@@ -283,7 +283,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:457f8b5cd1d08cf4a701d9bd5371f70ec93cfdb8671a4bf0b7ce658e4a6e4616
+  content_hash: sha256:b969a8d01d398c8918597a076b7fdc60d7dbce2aa6c689691bf76963b5e0d6b0
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/scenes.md
@@ -292,7 +292,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:829d7e02f69ac7cbba8d05df19d4ae2de9dfe5c1ce085cc130d72ba0a074ab70
+  content_hash: sha256:b6f5ae2a02948b17af4377e344e9a17ad0574272ef206632c69ef2ce595b1ec6
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/template-guidelines.md
@@ -301,7 +301,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:76b48514ecc034b187a7fb8d127e9055e292795fe968094856115d5cb7c61e6f
+  content_hash: sha256:dadd47083ef9a207aceb27a4dbf3fb1f7e285ecf298b32d875c4d547a97ce4d9
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-best-practices/references/triggers-and-conditions.md
@@ -319,7 +319,7 @@ deployments:
   owners:
   - homeassistant-ai/skills
   active_owner: homeassistant-ai/skills
-  content_hash: sha256:3b740e27c0810c0ad5a5546ed3abe2e3d60103cfed441aeb1a0d739f0e3dfcca
+  content_hash: sha256:7ae3839afe7c317b7ec0300d7e2101293a10fa5f7a912b30069a7b82557e49ac
 - kind: project-relative
   target: codex
   value: .agents/skills/home-assistant-compatibility-review
@@ -337,7 +337,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:38fb91fb240f56b66556030ebd46d943e55f86cd60cc230e4b8f7faef3329f0c
+  content_hash: sha256:e033534317e8e539c239d979ef4c221309f1b33a6aad8e20747477a90d31d2ac
 - kind: project-relative
   target: codex
   value: .agents/skills/release-preflight
@@ -370,9 +370,9 @@ local_deployed_files:
 - .claude/skills/release-preflight
 - .claude/skills/release-preflight/SKILL.md
 local_deployed_file_hashes:
-  .agents/skills/bom-payload-comparison/SKILL.md: sha256:45a85d229121de43014f6632665c7fd6fdafd27c5398937ed02e7c3d28dc5211
-  .agents/skills/home-assistant-compatibility-review/SKILL.md: sha256:38fb91fb240f56b66556030ebd46d943e55f86cd60cc230e4b8f7faef3329f0c
+  .agents/skills/bom-payload-comparison/SKILL.md: sha256:7f6a0d837d8fa89c9c28d6812e9e6a3eb4edd7daeeefd28656acc1303409d206
+  .agents/skills/home-assistant-compatibility-review/SKILL.md: sha256:e033534317e8e539c239d979ef4c221309f1b33a6aad8e20747477a90d31d2ac
   .agents/skills/release-preflight/SKILL.md: sha256:94c4e9c00539774ed5ae1960a83c1f5b31340e0835597588a49e8612c7faf636
-  .claude/skills/bom-payload-comparison/SKILL.md: sha256:45a85d229121de43014f6632665c7fd6fdafd27c5398937ed02e7c3d28dc5211
-  .claude/skills/home-assistant-compatibility-review/SKILL.md: sha256:38fb91fb240f56b66556030ebd46d943e55f86cd60cc230e4b8f7faef3329f0c
+  .claude/skills/bom-payload-comparison/SKILL.md: sha256:7f6a0d837d8fa89c9c28d6812e9e6a3eb4edd7daeeefd28656acc1303409d206
+  .claude/skills/home-assistant-compatibility-review/SKILL.md: sha256:e033534317e8e539c239d979ef4c221309f1b33a6aad8e20747477a90d31d2ac
   .claude/skills/release-preflight/SKILL.md: sha256:94c4e9c00539774ed5ae1960a83c1f5b31340e0835597588a49e8612c7faf636

@@ -4,4 +4,4 @@ set -e
 
 cd "$(dirname "$0")/.."
 
-uv run pytest -q || { status=$?; [[ $status -eq 5 ]] || exit $status; }
+uv run --locked python -m pytest -q || { status=$?; [[ $status -eq 5 ]] || exit $status; }
