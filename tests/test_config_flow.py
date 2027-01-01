@@ -5,17 +5,24 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import aiohttp
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigEntryState,
+    OptionsFlowManager,
+)
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResult, FlowResultType
+from voluptuous import Invalid, Schema
 
+from custom_components.bureau_of_meteorology import async_update_options
 from custom_components.bureau_of_meteorology.config_flow import ConfigFlow
 from custom_components.bureau_of_meteorology.const import (
     CONF_AUTOMATIC_STATION,
@@ -96,6 +103,21 @@ def make_flow(data, options):
         }
     ]
     return flow
+
+
+def form_schema(result: FlowResult) -> Schema:
+    """Require a form with a schema before checking its fields."""
+    assert result.get("type") == FlowResultType.FORM
+    schema = result.get("data_schema")
+    assert schema is not None
+    return schema
+
+
+def form_values(schema: Schema, values: dict) -> dict:
+    """Validate form input, including defaults, as Home Assistant would."""
+    submitted = schema(values)
+    assert isinstance(submitted, dict)
+    return submitted
 
 
 def test_cloud_polling_is_declared_in_manifest():
@@ -184,11 +206,11 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
 
     result = await getattr(flow, f"async_step_{step}")()
 
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == step
+    assert result.get("type") == FlowResultType.FORM
+    assert result.get("step_id") == step
     expected = {"data": entry_data, "options": options, "fallback": fallback}[source]
     if step == "place":
-        assert [key.schema for key in result["data_schema"].schema] == keys
+        assert [key.schema for key in form_schema(result).schema] == keys
         return
     if source == "data":
         expected = {
@@ -196,7 +218,7 @@ async def test_options_forms_use_entry_defaults(entry_data, source, step, keys):
             CONF_PLACE_SEARCH: entry_data[CONF_PLACE_NAME],
             CONF_OBSERVATION_STATION: "auto",
         }
-    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    defaults = {key.schema: key.default() for key in form_schema(result).schema}
     assert defaults == {key: expected[key] for key in keys}
 
 
@@ -254,8 +276,8 @@ async def test_options_flow_completes_without_changing_entry_data(
         result = await getattr(flow, f"async_step_{step}")(user_input)
         assert not result.get("errors")
 
-    assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert result["data"] == {
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert result.get("data") == {
         **submitted,
         CONF_WARNING_IMAGE_CACHE: False,
         CONF_PLACE_ID: "new-place",
@@ -287,6 +309,7 @@ async def test_options_flow_reloads_entry_that_is_not_loaded(
     entry_data, state, reloads
 ):
     flow = make_flow(entry_data, {})
+    assert flow._config_entry is not None
     flow._config_entry.state = state
     flow.hass.config_entries = MagicMock()
     flow.data = {**entry_data, CONF_WARNINGS_CREATE: False}
@@ -299,10 +322,12 @@ async def test_options_flow_reloads_entry_that_is_not_loaded(
         }
     )
 
-    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert isinstance(flow._config_entry.async_cancel_retry_setup, MagicMock)
+    assert isinstance(flow.hass.async_create_task, MagicMock)
     if reloads:
         flow.hass.config_entries.async_update_entry.assert_called_once_with(
-            flow._config_entry, options=result["data"]
+            flow._config_entry, options=result.get("data")
         )
         flow._config_entry.async_cancel_retry_setup.assert_called_once_with()
         flow.hass.config_entries.async_reload.assert_called_once_with("entry")
@@ -381,7 +406,8 @@ async def test_location_menu(entry_data, monkeypatch, existing):
     flow = make_flow(entry_data if existing else {}, {})
     client = mock_location_client(flow, monkeypatch)
     result = await flow.async_step_init()
-    assert result["type"] == FlowResultType.MENU
+    assert result.get("type") == FlowResultType.MENU
+    assert "menu_options" in result
     assert list(result["menu_options"]) == (
         (["existing"] if existing else []) + ["place_search", "coordinates", "zone"]
     )
@@ -395,15 +421,16 @@ async def test_setup_coordinate_selection(entry_data, monkeypatch):
     flow = ConfigFlow()
     flow.hass = options.hass
     result = await flow.async_step_user()
-    assert result["type"] == FlowResultType.MENU
+    assert result.get("type") == FlowResultType.MENU
+    assert "menu_options" in result
     assert "existing" not in result["menu_options"]
     result = await flow.async_step_coordinates()
-    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    defaults = {key.schema: key.default() for key in form_schema(result).schema}
     assert defaults == {CONF_LATITUDE: -35.0, CONF_LONGITUDE: 139.0}
     result = await flow.async_step_coordinates(
         {CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.2}
     )
-    assert result["step_id"] == "weather_name"
+    assert result.get("step_id") == "weather_name"
     assert flow.data[CONF_LATITUDE] == -35.1
     assert flow.data[CONF_LONGITUDE] == 139.2
     assert flow.data[CONF_FORECAST_LOCATION] == COORDINATE_GRID
@@ -412,7 +439,7 @@ async def test_setup_coordinate_selection(entry_data, monkeypatch):
     result = await flow.async_step_weather_name(
         {CONF_WEATHER_NAME: "Home", CONF_OBSERVATION_STATION: "456"}
     )
-    assert result["step_id"] == "sensors_create"
+    assert result.get("step_id") == "sensors_create"
     assert flow.data[CONF_OBSERVATION_STATION] == "456"
     result = await flow.async_step_sensors_create(
         {
@@ -421,7 +448,8 @@ async def test_setup_coordinate_selection(entry_data, monkeypatch):
             CONF_WARNINGS_CREATE: False,
         }
     )
-    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert "data" in result
     assert result["data"][CONF_OBSERVATION_STATION] == "456"
 
 
@@ -438,7 +466,7 @@ async def test_existing_coordinates_grid_and_preference(entry_data, monkeypatch)
     client = mock_location_client(flow, monkeypatch, place_id="old-place")
     await flow.async_step_init()
     result = await flow.async_step_existing()
-    assert result["step_id"] == "weather_name"
+    assert result.get("step_id") == "weather_name"
     assert flow.data[CONF_LATITUDE] == -35.2
     assert flow.data[CONF_LONGITUDE] == 139.3
     assert flow.data[CONF_FORECAST_LOCATION] == COORDINATE_GRID
@@ -461,7 +489,7 @@ async def test_zone_coordinates_snapshotted(entry_data, monkeypatch):
     flow.hass.states.async_all.return_value = [zone]
     await flow.async_step_init()
     result = await flow.async_step_zone({"location_zone": "zone.home"})
-    assert result["step_id"] == "weather_name"
+    assert result.get("step_id") == "weather_name"
     zone.attributes[CONF_LATITUDE] = -36.0
     assert flow.data[CONF_LATITUDE] == -35.5
     assert "location_zone" not in flow.data
@@ -478,7 +506,7 @@ async def test_confirmed_404_excluded_from_new_station_choices(entry_data, monke
     result = await flow.async_step_coordinates(
         {CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.2}
     )
-    assert result["step_id"] == "weather_name"
+    assert result.get("step_id") == "weather_name"
     assert list(flow._station_choices()) == ["auto", "456"]
     assert flow.data[CONF_AUTOMATIC_STATION] == "456"
     assert flow.data[CONF_OBSERVATION_STATION] == "auto"
@@ -489,22 +517,34 @@ async def test_confirmed_404_excluded_from_new_station_choices(entry_data, monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("endpoint", ["daily_forecasts", "latest_observations_list"])
+@pytest.mark.parametrize("is_options", [False, True])
+@pytest.mark.parametrize(
+    "error",
+    [
+        BoMApiError(503, "unavailable"),
+        aiohttp.ClientError("offline"),
+        TimeoutError("timed out"),
+    ],
+)
 async def test_failed_validation_does_not_save_entry(
-    entry_data, monkeypatch, endpoint, caplog
+    entry_data, monkeypatch, endpoint, is_options, error, caplog
 ):
-    flow = make_flow(entry_data, {})
-    client = mock_location_client(flow, monkeypatch)
-    getattr(client, endpoint).side_effect = BoMApiError(503, "unavailable")
-    await flow.async_step_init()
+    options = make_flow(entry_data, {})
+    client = mock_location_client(options, monkeypatch)
+    getattr(client, endpoint).side_effect = error
+    flow = options if is_options else ConfigFlow()
+    flow.hass = options.hass
+    await getattr(flow, "async_step_init" if is_options else "async_step_user")()
     result = await flow.async_step_coordinates(
         {CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.2}
     )
-    assert result["step_id"] == "coordinates"
-    assert result["errors"] == {"base": "cannot_connect"}
-    assert "BoM API request to unavailable returned HTTP 503" in caplog.text
+    assert result.get("step_id") == "coordinates"
+    assert result.get("errors") == {"base": "cannot_connect"}
+    assert f"Unable to fetch BoM data: {error}" in caplog.text
     assert flow.data == {}
-    assert flow._config_entry.data == entry_data
-    assert flow._config_entry.options == {}
+    assert options._config_entry is not None
+    assert options._config_entry.data == entry_data
+    assert options._config_entry.options == {}
 
 
 @pytest.mark.asyncio
@@ -515,9 +555,9 @@ async def test_invalid_coordinates_and_zone_do_not_call_api(entry_data, monkeypa
     flow.hass.states.async_all.return_value = []
     await flow.async_step_init()
     result = await flow.async_step_coordinates({CONF_LATITUDE: 91, CONF_LONGITUDE: 0})
-    assert result["errors"] == {"base": "bad_coordinates"}
+    assert result.get("errors") == {"base": "bad_coordinates"}
     result = await flow.async_step_zone()
-    assert result["errors"] == {"base": "no_zones"}
+    assert result.get("errors") == {"base": "no_zones"}
     assert client.mock_calls == []
 
 
@@ -531,7 +571,7 @@ async def test_existing_grid_404_uses_canonical_grid(entry_data, monkeypatch):
     ]
     await flow.async_step_init()
     result = await flow.async_step_existing()
-    assert result["step_id"] == "weather_name"
+    assert result.get("step_id") == "weather_name"
     assert flow.data[CONF_FORECAST_LOCATION] == GRID
     assert flow.data[CONF_LATITUDE] == entry_data[CONF_LATITUDE]
     assert flow.data[CONF_LONGITUDE] == entry_data[CONF_LONGITUDE]
@@ -544,7 +584,7 @@ async def test_new_place_does_not_inherit_old_station(entry_data, monkeypatch):
     await flow.async_step_init()
     await flow.async_step_place_search({CONF_PLACE_SEARCH: "Location"})
     result = await flow.async_step_place({CONF_PLACE_ID: "new-place"})
-    assert result["step_id"] == "weather_name"
+    assert result.get("step_id") == "weather_name"
     assert flow.data[CONF_OBSERVATION_STATION] == "auto"
     assert "999" not in flow._station_choices()
 
@@ -558,11 +598,11 @@ async def test_unknown_station_is_not_saved(entry_data, monkeypatch):
     result = await flow.async_step_weather_name(
         {CONF_WEATHER_NAME: "Changed weather name", CONF_OBSERVATION_STATION: "999"}
     )
-    assert result["step_id"] == "weather_name"
-    assert result["errors"] == {CONF_OBSERVATION_STATION: "bad_station"}
+    assert result.get("step_id") == "weather_name"
+    assert result.get("errors") == {CONF_OBSERVATION_STATION: "bad_station"}
     assert flow.data[CONF_OBSERVATION_STATION] == "auto"
     assert CONF_WEATHER_NAME not in flow.data
-    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    defaults = {key.schema: key.default() for key in form_schema(result).schema}
     assert defaults[CONF_WEATHER_NAME] == "Changed weather name"
     assert defaults[CONF_OBSERVATION_STATION] == "auto"
 
@@ -577,9 +617,10 @@ async def test_all_stations_404_prevents_configuration(entry_data, monkeypatch):
     result = await flow.async_step_coordinates(
         {CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.2}
     )
-    assert result["step_id"] == "coordinates"
-    assert result["errors"] == {"base": "bad_location"}
+    assert result.get("step_id") == "coordinates"
+    assert result.get("errors") == {"base": "bad_location"}
     assert flow.data == {}
+    assert flow._config_entry is not None
     assert flow._config_entry.data == entry_data
 
 
@@ -594,7 +635,7 @@ async def test_automatic_station_label_shows_nearest_availability(
     result = await flow.async_step_coordinates(
         {CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.2}
     )
-    assert result["step_id"] == "weather_name"
+    assert result.get("step_id") == "weather_name"
     choices = flow._station_choices()
     assert choices["auto"] == f"Automatic — {choices['123']}"
     assert "Nearest (123)" in choices["auto"]
@@ -638,20 +679,20 @@ async def test_warning_enrichment_opt_in_saved(entry_data, is_options, enabled):
             CONF_WARNINGS_CREATE: True,
         }
     )
-    assert result["step_id"] == "warnings_basename"
-    schema = result["data_schema"]
-    user_input = schema({CONF_WARNINGS_BASENAME: "Alerts"})
+    assert result.get("step_id") == "warnings_basename"
+    user_input = form_values(form_schema(result), {CONF_WARNINGS_BASENAME: "Alerts"})
     assert user_input[CONF_WARNING_ENRICHMENT] is False
     assert CONF_WARNING_IMAGE_CACHE not in user_input
     user_input[CONF_WARNING_ENRICHMENT] = enabled
     result = await flow.async_step_warnings_basename(user_input)
     if enabled:
-        assert result["step_id"] == "warning_images"
-        cache_input = result["data_schema"]({})
+        assert result.get("step_id") == "warning_images"
+        cache_input = form_values(form_schema(result), {})
         assert cache_input[CONF_WARNING_IMAGE_CACHE] is False
         result = await flow.async_step_warning_images(cache_input)
+    assert "data" in result
     assert result["data"][CONF_WARNING_IMAGE_CACHE] is False
-    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_WARNING_ENRICHMENT] is enabled
     assert result["data"][CONF_WARNINGS_BASENAME] == "Alerts"
     assert CONF_WARNING_ENRICHMENT not in entry_data
@@ -672,15 +713,16 @@ async def test_warning_enrichment_options_precedence(
     entry_data[CONF_WARNING_ENRICHMENT] = saved
     flow = make_flow(entry_data, override)
     result = await flow.async_step_warnings_basename()
-    defaults = {key.schema: key.default() for key in result["data_schema"].schema}
+    defaults = {key.schema: key.default() for key in form_schema(result).schema}
     assert defaults[CONF_WARNING_ENRICHMENT] is expected
     # Saving a new preference must not mutate the original entry data.
     result = await flow.async_step_warnings_basename(
         {CONF_WARNINGS_BASENAME: "Warnings", CONF_WARNING_ENRICHMENT: not expected}
     )
     if not expected:
-        assert result["step_id"] == "warning_images"
+        assert result.get("step_id") == "warning_images"
         result = await flow.async_step_warning_images({CONF_WARNING_IMAGE_CACHE: True})
+    assert "data" in result
     assert result["data"][CONF_WARNING_IMAGE_CACHE] is (not expected)
     assert result["data"][CONF_WARNING_ENRICHMENT] is not expected
     assert entry_data[CONF_WARNING_ENRICHMENT] is saved
@@ -706,7 +748,8 @@ async def test_no_warning_sensor_disables_enrichment(entry_data, is_options):
             CONF_WARNINGS_CREATE: False,
         }
     )
-    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert "data" in result
     assert result["data"][CONF_WARNING_ENRICHMENT] is False
     assert result["data"][CONF_WARNING_IMAGE_CACHE] is False
     assert result["data"][CONF_SYNTHETIC_CAP_ALERTS_CREATE] is False
@@ -766,7 +809,7 @@ async def test_station_picker_offers_stations_dropped_by_bom_filter(
         {CONF_LATITUDE: -37.8, CONF_LONGITUDE: 144.7}
     )
 
-    assert result["step_id"] == "weather_name"
+    assert result.get("step_id") == "weather_name"
     # Automatic selection still mirrors BoM's website; the picker is nearest-first.
     assert list(flow._station_choices()) == ["auto", "87031", "123", "87185", "456"]
     assert flow.data[CONF_AUTOMATIC_STATION] == "auto"
@@ -799,7 +842,7 @@ async def test_station_picker_keeps_filtered_stations_when_unfiltered_lookup_fai
         {CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.2}
     )
 
-    assert result["step_id"] == "weather_name"
+    assert result.get("step_id") == "weather_name"
     assert list(flow._station_choices()) == ["auto", "123", "456"]
     assert "unfiltered" in caplog.text
 
@@ -813,16 +856,18 @@ async def test_warning_image_cache_options_default(entry_data, override):
     result = await flow.async_step_warnings_basename(
         {CONF_WARNINGS_BASENAME: "Warnings", CONF_WARNING_ENRICHMENT: True}
     )
-    assert result["step_id"] == "warning_images"
-    assert result["data_schema"]({})[CONF_WARNING_IMAGE_CACHE] is (
+    assert result.get("step_id") == "warning_images"
+    assert form_values(form_schema(result), {})[CONF_WARNING_IMAGE_CACHE] is (
         True if override is None else override
     )
     result = await flow.async_step_warning_images({CONF_WARNING_IMAGE_CACHE: True})
+    assert "data" in result
     assert result["data"][CONF_WARNING_IMAGE_CACHE] is True
     result = await flow.async_step_warnings_basename(
         {CONF_WARNINGS_BASENAME: "Warnings", CONF_WARNING_ENRICHMENT: False}
     )
-    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert "data" in result
     assert result["data"][CONF_WARNING_IMAGE_CACHE] is False
 
 
@@ -845,17 +890,18 @@ async def test_synthetic_cap_independent_of_enrichment(
             CONF_WARNINGS_CREATE: True,
         }
     )
-    assert result["step_id"] == "warnings_basename"
-    values = result["data_schema"]({CONF_WARNINGS_BASENAME: "Home"})
+    assert result.get("step_id") == "warnings_basename"
+    values = form_values(form_schema(result), {CONF_WARNINGS_BASENAME: "Home"})
     assert values[CONF_SYNTHETIC_CAP_ALERTS_CREATE] is False
     assert CONF_WARNING_IMAGE_CACHE not in values
     values[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = True
     values[CONF_WARNING_ENRICHMENT] = enrichment
     result = await flow.async_step_warnings_basename(values)
     if enrichment:
-        assert result["step_id"] == "warning_images"
+        assert result.get("step_id") == "warning_images"
         result = await flow.async_step_warning_images({CONF_WARNING_IMAGE_CACHE: False})
-    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert "data" in result
     assert result["data"][CONF_SYNTHETIC_CAP_ALERTS_CREATE] is True
     assert result["data"][CONF_WARNING_ENRICHMENT] is enrichment
     assert result["data"][CONF_WARNING_IMAGE_CACHE] is False
@@ -868,11 +914,12 @@ async def test_synthetic_cap_options_precedence(entry_data, override):
     options = {} if override is None else {CONF_SYNTHETIC_CAP_ALERTS_CREATE: override}
     flow = make_flow(entry_data, options)
     form = await flow.async_step_warnings_basename()
-    values = form["data_schema"]({})
+    values = form_values(form_schema(form), {})
     assert values[CONF_SYNTHETIC_CAP_ALERTS_CREATE] is (override is not False)
     values[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = False
     result = await flow.async_step_warnings_basename(values)
-    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert "data" in result
     assert result["data"][CONF_SYNTHETIC_CAP_ALERTS_CREATE] is False
     assert entry_data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] is True
 
@@ -889,3 +936,167 @@ def test_synthetic_cap_translations():
             == (translated["data"][CONF_SYNTHETIC_CAP_ALERTS_CREATE])
         )
         assert step["description"] == translated["description"]
+
+
+def sensor_form(result: FlowResult, section, step):
+    """Check that the form's actual fields have labels in both translation files."""
+    assert result.get("step_id") == step
+    assert not result.get("errors")
+    schema = form_schema(result)
+    root = ROOT / "custom_components" / "bureau_of_meteorology"
+    for filename in ("strings.json", "translations/en.json"):
+        translations = json.loads((root / filename).read_text())
+        labels = translations[section]["step"][step]["data"]
+        assert {field.schema for field in schema.schema} == labels.keys()
+    return schema
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("section", ["config", "options"])
+@pytest.mark.parametrize("observations", [False, True])
+@pytest.mark.parametrize("forecasts", [False, True])
+@pytest.mark.parametrize("warnings", [False, True])
+async def test_sensor_step_combinations(
+    entry_data, monkeypatch, section, observations, forecasts, warnings
+):
+    """Skip disabled families in order and retain the user's chosen station."""
+    saved = {
+        CONF_OBSERVATIONS_BASENAME: "My station",
+        CONF_FORECASTS_DAYS: 0,
+        CONF_WARNING_ENRICHMENT: True,
+        CONF_WARNING_IMAGE_CACHE: True,
+    }
+    options = make_flow(entry_data, saved)
+    mock_location_client(options, monkeypatch)
+    configuring = section == "options"
+    flow = options if configuring else ConfigFlow()
+    flow.hass = options.hass
+    await getattr(flow, "async_step_init" if configuring else "async_step_user")()
+    await flow.async_step_coordinates({CONF_LATITUDE: -35.1, CONF_LONGITUDE: 139.2})
+    result = await flow.async_step_weather_name(
+        {CONF_WEATHER_NAME: "Home", CONF_OBSERVATION_STATION: "456"}
+    )
+    schema = sensor_form(result, section, "sensors_create")
+    assert all(form_values(schema, {}).values())
+    families = {
+        CONF_OBSERVATIONS_CREATE: observations,
+        CONF_FORECASTS_CREATE: forecasts,
+        CONF_WARNINGS_CREATE: warnings,
+    }
+    result = await flow.async_step_sensors_create(form_values(schema, families))
+    if observations:
+        schema = sensor_form(result, section, "observations_monitored")
+        if not configuring:
+            with pytest.raises(Invalid):
+                schema({})
+        values = form_values(
+            schema, {} if configuring else {CONF_OBSERVATIONS_MONITORED: ["temp"]}
+        )
+        assert values[CONF_OBSERVATIONS_BASENAME] == (
+            "My station" if configuring else "Alternative"
+        )
+        result = await flow.async_step_observations_monitored(values)
+    if forecasts:
+        schema = sensor_form(result, section, "forecasts_monitored")
+        values = form_values(
+            schema,
+            {}
+            if configuring
+            else {CONF_FORECASTS_MONITORED: ["temp_max"], CONF_FORECASTS_DAYS: "7"},
+        )
+        assert values[CONF_FORECASTS_DAYS] == (0 if configuring else 7)
+        result = await flow.async_step_forecasts_monitored(values)
+    if warnings:
+        schema = sensor_form(result, section, "warnings_basename")
+        values = form_values(
+            schema, {} if configuring else {CONF_WARNING_ENRICHMENT: True}
+        )
+        result = await flow.async_step_warnings_basename(values)
+        schema = sensor_form(result, section, "warning_images")
+        assert form_values(schema, {})[CONF_WARNING_IMAGE_CACHE] is configuring
+        result = await flow.async_step_warning_images(
+            form_values(schema, {CONF_WARNING_IMAGE_CACHE: True})
+        )
+
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    assert result.get("title") == "Location"
+    data = result.get("data")
+    assert data is not None
+    assert data[CONF_OBSERVATION_STATION] == "456"
+    assert (CONF_OBSERVATIONS_MONITORED in data) is observations
+    assert (CONF_FORECASTS_MONITORED in data) is forecasts
+    assert (CONF_WARNINGS_BASENAME in data) is warnings
+    assert data[CONF_WARNING_ENRICHMENT] is warnings
+    assert data[CONF_WARNING_IMAGE_CACHE] is warnings
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_options", [False, True])
+async def test_forecast_selection_and_day_limits(entry_data, is_options):
+    flow = make_flow(entry_data, {}) if is_options else ConfigFlow()
+    flow.location = {"name": "Location"}
+    result = await flow.async_step_forecasts_monitored()
+    schema = form_schema(result)
+    if not is_options:
+        with pytest.raises(Invalid):
+            schema({CONF_FORECASTS_DAYS: 0})
+        with pytest.raises(Invalid):
+            schema({CONF_FORECASTS_MONITORED: ["temp_min"]})
+    for days in (0, 7):
+        values = form_values(
+            schema, {CONF_FORECASTS_MONITORED: ["temp_min"], CONF_FORECASTS_DAYS: days}
+        )
+        assert values[CONF_FORECASTS_DAYS] == days
+    for days in (-1, 8):
+        with pytest.raises(Invalid):
+            schema({CONF_FORECASTS_MONITORED: ["temp_min"], CONF_FORECASTS_DAYS: days})
+
+
+@pytest.mark.asyncio
+async def test_loaded_options_use_only_the_update_listener(entry_data):
+    flow = make_flow(entry_data, {})
+    entry = flow._config_entry
+    assert entry is not None
+    flow.handler = entry.entry_id
+    entries = MagicMock(async_reload=AsyncMock())
+    entries.async_get_entry.return_value = entry
+    entries.async_get_known_entry.return_value = entry
+    flow.hass.config_entries = entries
+    flow.data = {CONF_WARNING_ENRICHMENT: True}
+
+    result = await flow.async_step_warning_images({CONF_WARNING_IMAGE_CACHE: True})
+    assert result.get("type") == FlowResultType.CREATE_ENTRY
+    await OptionsFlowManager(flow.hass).async_finish_flow(flow, result)
+    entries.async_update_entry.assert_called_once_with(
+        entry, options=result.get("data")
+    )
+    entries.async_schedule_reload.assert_not_called()
+    entries.async_reload.assert_not_called()
+
+    # A loaded entry has the update listener registered by async_setup_entry.
+    await async_update_options(flow.hass, entry)
+    entries.async_reload.assert_awaited_once_with(entry.entry_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_options", [False, True])
+async def test_sensor_transition_reports_unexpected_error(
+    entry_data, is_options, monkeypatch, caplog
+):
+    flow = make_flow(entry_data, {}) if is_options else ConfigFlow()
+    flow.data = {}
+    monkeypatch.setattr(
+        flow,
+        "async_step_observations_monitored",
+        AsyncMock(side_effect=RuntimeError("broken form")),
+    )
+    result = await flow.async_step_sensors_create(
+        {
+            CONF_OBSERVATIONS_CREATE: True,
+            CONF_FORECASTS_CREATE: False,
+            CONF_WARNINGS_CREATE: False,
+        }
+    )
+    assert result.get("step_id") == "sensors_create"
+    assert result.get("errors") == {"base": "unknown"}
+    assert "broken form" in caplog.text

@@ -142,7 +142,7 @@ Queues new triggers to run after current run completes.
 automation:
   - alias: "Garage door controller"
     mode: queued
-    max: 5  # Maximum queue size
+    max: 5  # Running run plus queued runs
     triggers:
       - trigger: state
         entity_id: input_boolean.garage_door_trigger
@@ -196,7 +196,7 @@ automation:
 
 ## Continue on Error
 
-Any automation action can be set to continue execution even if it fails, using the `continue_on_error` key. Since 2026.3, this is also configurable in the visual editor (three-dots menu on any action).
+Any automation action can be set to continue execution even if it fails, using the `continue_on_error` key. Since 2026.3, this is also configurable in the visual editor (three-dots menu on any action). It does not cover a missing action (`action not found`) or invalid action data: those still stop the run.
 
 ```yaml
 actions:
@@ -221,7 +221,7 @@ Some actions refuse a non-admin caller — since 2026.9 these include `update.in
 | An admin (UI, dashboard button, their long-lived token) | Runs |
 | A non-admin user (dashboard button, their long-lived token) | Fails with `Unauthorized` |
 
-`continue_on_error: true` does not fix the non-admin row: it swallows `Unauthorized` like any other runtime error, so the script carries on without the update installed. To let non-admins start it on purpose, have the button call `automation.trigger` on an automation that runs the action (a helper change that triggers the automation also works) — this deliberately grants every user who can press the button that admin-only action.
+`continue_on_error: true` does not fix the non-admin row: it swallows `Unauthorized` like any other runtime error, so the script carries on without the update installed. By default, have an admin start the script. An automation can run the action for non-admins (the button calls `automation.trigger` on it, or changes a helper that triggers it), but this grants the admin-only action to every user who can control that automation or helper, with or without the button. By default that is every non-admin user, except those in the read-only group. Tell the user that and get their OK before you set it up.
 
 ---
 
@@ -232,7 +232,7 @@ Some actions refuse a non-admin caller — since 2026.9 these include `update.in
 ```yaml
 - stop: "reason shown in the trace"
 
-# Mark the run as failed (red in the trace, propagates to callers):
+# Mark this run as aborted. A script or automation that called this one still continues:
 - stop: "unexpected state"
   error: true
 
@@ -447,6 +447,8 @@ actions:
                 entity_id: binary_sensor.motion
                 to: "on"
           - action: notify.person2
+            data:
+              message: "Motion detected"
 ```
 
 ---
@@ -456,7 +458,7 @@ actions:
 Two fields document *intent* (the why, not the what):
 
 - **`description:`** — a top-level automation/script field for the overall purpose.
-- **`note:`** (2026.6) — a per-block annotation on any individual trigger, condition, or action (including `wait_*`, `choose` branches, `if`/`then`/`else`, `parallel`, `repeat`, and nested `sequence` steps). Scripts have no triggers, so notes there apply to sequence steps and conditions only. The YAML key is the **singular `note:`** (not `notes:`) — the editor surfaces it as a "Notes" field, but the docs never show the key string, so don't guess the plural.
+- **`note:`** (2026.6) — a per-block annotation on any individual trigger, condition, or action (including `wait_*`, `choose` branches, `if`/`then`/`else`, `parallel`, `repeat`, and nested `sequence` steps). Scripts have no triggers, so notes there apply to sequence steps and conditions only. The YAML key is the **singular `note:`** (not `notes:`) — the editor surfaces it as a "Note" field, but the docs never show the key string, so don't guess the plural.
 
 ```yaml
 description: "Turn on the porch light at dusk; skip if already on."
@@ -495,7 +497,7 @@ Home Assistant provides two distinct ways to disable an automation, with differe
 | --- | --- |
 | `stop_actions` | Optional. Stops currently active action runs. **Defaults to `true`.** |
 | Survives reload? | Yes — state is stored in `core.restore_state` |
-| Survives restart? | Only if the automation has an `id:` field — `core.restore_state` matches by `entity_id`, which is derived from `alias:` without `id:` and is unstable if automations are added, removed, or have conflicting aliases |
+| Survives restart? | Yes, as long as the `entity_id` stays the same. Without an `id:` it comes from `alias:`, so a changed or conflicting alias loses the state |
 | Entity in state machine? | Yes — state is `off` |
 | Re-enable via | `automation.turn_on` |
 
@@ -539,7 +541,11 @@ Disabling an automation via *Settings → Automations → open automation → �
 
 ### `enabled:` on individual triggers, conditions, and actions
 
-While `enabled:` is not valid as a *top-level* automation key (above), it **is** valid on any individual trigger, condition, or action — as a boolean or a blueprint `!input`. A disabled element is skipped without disabling the whole automation. It also accepts a **limited template** (variables / blueprint inputs only — no `states()`), evaluated **once when the automation loads**.
+While `enabled:` is not valid as a *top-level* automation key (above), it **is** valid on any individual trigger, condition, or action — as a boolean or a blueprint `!input`. A disabled element is skipped without disabling the whole automation. It also accepts a template, with different rules for each:
+
+- **Trigger:** a limited template (no `states()`) that sees only `trigger_variables:` and `!input`, rendered when the triggers attach
+- **Condition** (in `conditions:`, or inside `if`, `choose` and `and`/`or`/`not`): limited, and it sees no variables. Use only a boolean or `!input`: an undefined name there silently disables the condition
+- **Action**, including a condition used as a step under `actions:`: since 2026.11 a full template with the run's variables, rendered each time the step runs. Before, limited and without variables
 
 ```yaml
 triggers:
@@ -548,7 +554,7 @@ triggers:
     enabled: false                       # statically disabled
   - trigger: time
     at: "15:30:00"
-    enabled: "{{ enable_afternoon }}"    # limited template over a variable/!input; evaluated once at load
+    enabled: "{{ enable_afternoon }}"    # must be in trigger_variables: or come from !input
 actions:
   - action: notify.notify
     enabled: false

@@ -31,6 +31,6 @@ with file and line references.
    `tests/test_config_flow.py`, `tests/test_setup_entry.py`,
    `tests/test_device_registry_remove_empty.py`, `tests/test_entity_payloads.py`,
    or `tests/test_condition_fallback.py`, with
-   `uv run --locked pytest -q <test paths>`. For fixes, add regression tests for
+   `uv run --locked python -m pytest -q <test paths>`. For fixes, add regression tests for
    the affected upgrade or reload path and run changed-file Ruff checks per
    `AGENTS.md`. Report checks not run and any compatibility uncertainty.
