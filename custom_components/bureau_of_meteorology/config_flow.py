@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import aiohttp
 import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
-from homeassistant import config_entries, exceptions
+from homeassistant import config_entries
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import FlowHandler, FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
@@ -37,8 +40,10 @@ from .const import (
     FORECAST_SENSOR_TYPES,
     OBSERVATION_SENSOR_TYPES,
 )
+from .entry_settings import entry_setting
 from .PyBoM.api_client import PICKER_STATION_FILTER, BoMApiError, NewApiClient
 from .PyBoM.observation_stations import (
+    StationCandidate,
     normalize_station_id,
     observation_stations,
     validate_observation_stations,
@@ -72,40 +77,47 @@ def _station_name(location, station_id="auto"):
     return station.get("name") or location["name"]
 
 
-class _LocationSelection:
-    """Share location selection and validation between setup and Configure."""
+def _required(key: str, default: Any = vol.UNDEFINED) -> vol.Required:
+    """Supply Voluptuous with a runtime default or its UNDEFINED sentinel.
 
-    async def async_step_warning_images(self, user_input=None):
-        """Configure image caching only after enrichment is enabled."""
-        entry = getattr(self, "_config_entry", None)
-        if self.data.get(CONF_WARNING_ENRICHMENT) is True:
-            if user_input is None:
-                default = False
-                if entry is not None:
-                    default = (
-                        entry.options.get(
-                            CONF_WARNING_IMAGE_CACHE,
-                            entry.data.get(CONF_WARNING_IMAGE_CACHE, False),
-                        )
-                        is True
-                    )
-                return self.async_show_form(
-                    step_id="warning_images",
-                    data_schema=vol.Schema(
-                        {vol.Required(CONF_WARNING_IMAGE_CACHE, default=default): bool}
-                    ),
-                )
-            self.data[CONF_WARNING_IMAGE_CACHE] = (
-                user_input.get(CONF_WARNING_IMAGE_CACHE) is True
-            )
-        else:
-            self.data[CONF_WARNING_IMAGE_CACHE] = False
-        if entry is not None:
-            return self._async_finish()
+    The version used by Home Assistant 2023.9 leaves the parameter untyped
+    and type checkers infer only the sentinel from the constructor.
+    """
+    return vol.Required(key, default=default)
+
+
+class _FlowSteps(FlowHandler):
+    """Share location and sensor settings between setup and Configure."""
+
+    _config_entry: config_entries.ConfigEntry | None = None
+    data: dict[str, Any]
+    location: dict[str, Any]
+    _api_client: NewApiClient
+    _place_query: str
+    _place_candidates: list[dict[str, Any]]
+    _station_candidates: dict[str, StationCandidate]
+
+    def _default(self, key: str, fallback: Any) -> Any:
+        """Prefer saved options to original data for non-location fields."""
+        if self._config_entry is None:
+            return fallback
+        return entry_setting(self._config_entry, key, fallback)
+
+    def _sensor_field(
+        self, key: str, fallback: Any, *, ask_on_setup: bool = False
+    ) -> vol.Required:
+        """Leave the initial sensor lists and forecast range without defaults."""
+        if ask_on_setup and self._config_entry is None:
+            return _required(key)
+        return _required(key, self._default(key, fallback))
+
+    @callback
+    def _async_finish(self) -> FlowResult:
+        """Save the completed setup or options form."""
         return self.async_create_entry(title=self.location["name"], data=self.data)
 
     def _saved_location(self):
-        entry = getattr(self, "_config_entry", None)
+        entry = self._config_entry
         if entry is None:
             return {}
         # Mirror setup's existing complete-location precedence.
@@ -147,7 +159,7 @@ class _LocationSelection:
                 _log_connection_error(err)
                 errors["base"] = "cannot_connect"
         schema = vol.Schema(
-            {vol.Required(CONF_PLACE_SEARCH, default=self._place_query): str}
+            {_required(CONF_PLACE_SEARCH, default=self._place_query): str}
         )
         return self.async_show_form(
             step_id="place_search", data_schema=schema, errors=errors
@@ -159,7 +171,7 @@ class _LocationSelection:
             candidate["id"]: candidate_label(candidate)
             for candidate in self._place_candidates
         }
-        schema = vol.Schema({vol.Required(CONF_PLACE_ID): vol.In(choices)})
+        schema = vol.Schema({_required(CONF_PLACE_ID): vol.In(choices)})
         errors = {}
         if user_input is not None:
             try:
@@ -222,8 +234,8 @@ class _LocationSelection:
                 errors["base"] = "bad_coordinates"
         schema = vol.Schema(
             {
-                vol.Required(CONF_LATITUDE, default=latitude): vol.Coerce(float),
-                vol.Required(CONF_LONGITUDE, default=longitude): vol.Coerce(float),
+                _required(CONF_LATITUDE, default=latitude): vol.Coerce(float),
+                _required(CONF_LONGITUDE, default=longitude): vol.Coerce(float),
             }
         )
         return self.async_show_form(
@@ -265,7 +277,7 @@ class _LocationSelection:
             else:
                 errors["base"] = "bad_coordinates"
         schema = vol.Schema(
-            {vol.Required("location_zone", default=default): vol.In(choices)}
+            {_required("location_zone", default=default): vol.In(choices)}
         )
         return self.async_show_form(step_id="zone", data_schema=schema, errors=errors)
 
@@ -386,7 +398,7 @@ class _LocationSelection:
         return with_additional_stations(place, additional)
 
     def _station_choices(self):
-        def distance(item):
+        def station_distance(item: tuple[str, StationCandidate]) -> float:
             value = item[1].station.get("distance")
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 return value
@@ -394,7 +406,7 @@ class _LocationSelection:
 
         choices = {"auto": "Automatic (BoM station)"}
         for station_id, candidate in sorted(
-            self._station_candidates.items(), key=distance
+            self._station_candidates.items(), key=station_distance
         ):
             station = candidate.station
             label = f"{station.get('name') or station_id} ({station_id})"
@@ -419,15 +431,19 @@ class _LocationSelection:
             choices[saved] = f"{saved} (saved station, unavailable or not listed)"
         return choices
 
-    async def _async_weather_name(self, user_input, weather_name):
+    async def async_step_weather_name(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Choose the weather entity name and preferred station."""
+        weather_name = self._default(CONF_WEATHER_NAME, self.location["name"])
         choices = self._station_choices()
         saved = self.data.get(CONF_OBSERVATION_STATION, "auto")
         if user_input is not None:
             weather_name = user_input[CONF_WEATHER_NAME]
         schema = vol.Schema(
             {
-                vol.Required(CONF_WEATHER_NAME, default=weather_name): str,
-                vol.Required(CONF_OBSERVATION_STATION, default=saved): vol.In(choices),
+                _required(CONF_WEATHER_NAME, default=weather_name): str,
+                _required(CONF_OBSERVATION_STATION, default=saved): vol.In(choices),
             }
         )
         errors = {}
@@ -448,8 +464,146 @@ class _LocationSelection:
             station = self.data.get(CONF_AUTOMATIC_STATION, "auto")
         return _station_name(self.location, station)
 
+    async def _async_sensor_form(
+        self,
+        step_id: str,
+        schema: vol.Schema,
+        user_input: dict[str, Any] | None,
+        next_step: Callable[[], Awaitable[FlowResult]],
+    ) -> FlowResult:
+        """Keep the current form available when advancing unexpectedly fails."""
+        errors = {}
+        if user_input is not None:
+            try:
+                self.data.update(user_input)
+                return await next_step()
+            except Exception:
+                _LOGGER.exception("Unexpected exception advancing from %s", step_id)
+                errors["base"] = "unknown"
+        return self.async_show_form(step_id=step_id, data_schema=schema, errors=errors)
 
-class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
+    async def async_step_sensors_create(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Choose the sensor families to configure."""
+        schema = vol.Schema(
+            {
+                self._sensor_field(key, True): bool
+                for key in (
+                    CONF_OBSERVATIONS_CREATE,
+                    CONF_FORECASTS_CREATE,
+                    CONF_WARNINGS_CREATE,
+                )
+            }
+        )
+        return await self._async_sensor_form(
+            "sensors_create", schema, user_input, self._async_apply_sensor_choices
+        )
+
+    async def _async_apply_sensor_choices(self) -> FlowResult:
+        """Clear disabled warning options before skipping any sensor steps."""
+        if not self.data[CONF_WARNINGS_CREATE]:
+            self.data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = False
+            self.data[CONF_WARNING_ENRICHMENT] = False
+            self.data[CONF_WARNING_IMAGE_CACHE] = False
+        if self.data[CONF_OBSERVATIONS_CREATE]:
+            return await self.async_step_observations_monitored()
+        return await self._async_select_forecasts()
+
+    async def async_step_observations_monitored(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Choose observation sensors for the selected station."""
+        monitored = {sensor.key: sensor.name for sensor in OBSERVATION_SENSOR_TYPES}
+        schema = vol.Schema(
+            {
+                self._sensor_field(
+                    CONF_OBSERVATIONS_BASENAME, self._selected_station_name()
+                ): str,
+                self._sensor_field(
+                    CONF_OBSERVATIONS_MONITORED, None, ask_on_setup=True
+                ): cv.multi_select(monitored),
+            }
+        )
+        return await self._async_sensor_form(
+            "observations_monitored", schema, user_input, self._async_select_forecasts
+        )
+
+    async def _async_select_forecasts(self) -> FlowResult:
+        if self.data[CONF_FORECASTS_CREATE]:
+            return await self.async_step_forecasts_monitored()
+        return await self._async_select_warnings()
+
+    async def async_step_forecasts_monitored(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Choose the forecast sensors and day range."""
+        monitored = {sensor.key: sensor.name for sensor in FORECAST_SENSOR_TYPES}
+        schema = vol.Schema(
+            {
+                self._sensor_field(CONF_FORECASTS_BASENAME, self.location["name"]): str,
+                self._sensor_field(
+                    CONF_FORECASTS_MONITORED, None, ask_on_setup=True
+                ): cv.multi_select(monitored),
+                self._sensor_field(CONF_FORECASTS_DAYS, 0, ask_on_setup=True): vol.All(
+                    vol.Coerce(int), vol.Range(0, 7)
+                ),
+            }
+        )
+        return await self._async_sensor_form(
+            "forecasts_monitored", schema, user_input, self._async_select_warnings
+        )
+
+    async def _async_select_warnings(self) -> FlowResult:
+        if self.data[CONF_WARNINGS_CREATE]:
+            return await self.async_step_warnings_basename()
+        return self._async_finish()
+
+    async def async_step_warnings_basename(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Configure the warnings sensor and optional extended information."""
+        schema = vol.Schema(
+            {
+                self._sensor_field(CONF_WARNINGS_BASENAME, self.location["name"]): str,
+                self._sensor_field(CONF_WARNING_ENRICHMENT, False): bool,
+                self._sensor_field(CONF_SYNTHETIC_CAP_ALERTS_CREATE, False): bool,
+            }
+        )
+        if user_input is not None:
+            user_input = {
+                **user_input,
+                CONF_SYNTHETIC_CAP_ALERTS_CREATE: (
+                    user_input.get(CONF_SYNTHETIC_CAP_ALERTS_CREATE) is True
+                ),
+                CONF_WARNING_IMAGE_CACHE: False,
+            }
+        return await self._async_sensor_form(
+            "warnings_basename", schema, user_input, self.async_step_warning_images
+        )
+
+    async def async_step_warning_images(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Configure image caching only after enrichment is enabled."""
+        if self.data.get(CONF_WARNING_ENRICHMENT) is True:
+            if user_input is None:
+                default = self._default(CONF_WARNING_IMAGE_CACHE, False) is True
+                return self.async_show_form(
+                    step_id="warning_images",
+                    data_schema=vol.Schema(
+                        {_required(CONF_WARNING_IMAGE_CACHE, default=default): bool}
+                    ),
+                )
+            self.data[CONF_WARNING_IMAGE_CACHE] = (
+                user_input.get(CONF_WARNING_IMAGE_CACHE) is True
+            )
+        else:
+            self.data[CONF_WARNING_IMAGE_CACHE] = False
+        return self._async_finish()
+
+
+class ConfigFlow(_FlowSteps, config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for BOM."""
 
     VERSION = 3
@@ -465,176 +619,6 @@ class ConfigFlow(_LocationSelection, config_entries.ConfigFlow, domain=DOMAIN):
         """Choose how to configure the weather location."""
         return self._location_menu("user")
 
-    async def async_step_weather_name(self, user_input=None):
-        """Choose the weather entity name and preferred station."""
-        return await self._async_weather_name(user_input, self.location["name"])
-
-    async def async_step_sensors_create(self, user_input=None):
-        """Handle the observations step."""
-        # Voluptuous infers its untyped default parameter as the UNDEFINED sentinel.
-        data_schema = vol.Schema(
-            {
-                vol.Required(CONF_OBSERVATIONS_CREATE, default=True): bool,  # pyright: ignore[reportArgumentType]
-                vol.Required(CONF_FORECASTS_CREATE, default=True): bool,  # pyright: ignore[reportArgumentType]
-                vol.Required(CONF_WARNINGS_CREATE, default=True): bool,  # pyright: ignore[reportArgumentType]
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                # Save the user input into self.data so it's retained
-                self.data.update(user_input)
-                if not self.data[CONF_WARNINGS_CREATE]:
-                    self.data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = False
-                    self.data[CONF_WARNING_ENRICHMENT] = False
-                    self.data[CONF_WARNING_IMAGE_CACHE] = False
-
-                # Move onto the next step of the config flow
-                if self.data[CONF_OBSERVATIONS_CREATE]:
-                    return await self.async_step_observations_monitored()
-                elif self.data[CONF_FORECASTS_CREATE]:
-                    return await self.async_step_forecasts_monitored()
-                elif self.data[CONF_WARNINGS_CREATE]:
-                    return await self.async_step_warnings_basename()
-                else:
-                    return self.async_create_entry(
-                        title=self.location["name"],
-                        data=self.data,
-                    )
-
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="sensors_create", data_schema=data_schema, errors=errors
-        )
-
-    async def async_step_observations_monitored(self, user_input=None):
-        """Handle the observations monitored step."""
-        monitored = {}
-        for sensor in OBSERVATION_SENSOR_TYPES:
-            monitored[sensor.key] = sensor.name
-
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_OBSERVATIONS_BASENAME,
-                    default=self._selected_station_name(),
-                ): str,
-                vol.Required(CONF_OBSERVATIONS_MONITORED): cv.multi_select(monitored),
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                self.data.update(user_input)
-
-                # Move onto the next step of the config flow
-                if self.data[CONF_FORECASTS_CREATE]:
-                    return await self.async_step_forecasts_monitored()
-                elif self.data[CONF_WARNINGS_CREATE]:
-                    return await self.async_step_warnings_basename()
-                else:
-                    return self.async_create_entry(
-                        title=self.location["name"],
-                        data=self.data,
-                    )
-
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="observations_monitored", data_schema=data_schema, errors=errors
-        )
-
-    async def async_step_forecasts_monitored(self, user_input=None):
-        """Handle the forecasts monitored step."""
-        monitored = {}
-        for sensor in FORECAST_SENSOR_TYPES:
-            monitored[sensor.key] = sensor.name
-
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_FORECASTS_BASENAME,
-                    default=self.location["name"],
-                ): str,
-                vol.Required(CONF_FORECASTS_MONITORED): cv.multi_select(monitored),
-                vol.Required(CONF_FORECASTS_DAYS): vol.All(
-                    vol.Coerce(int), vol.Range(0, 7)
-                ),
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                self.data.update(user_input)
-
-                if self.data[CONF_WARNINGS_CREATE]:
-                    return await self.async_step_warnings_basename()
-                return self.async_create_entry(
-                    title=self.location["name"], data=self.data
-                )
-
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="forecasts_monitored", data_schema=data_schema, errors=errors
-        )
-
-    async def async_step_warnings_basename(self, user_input=None):
-        """Configure the warnings sensor and optional extended information."""
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_WARNINGS_BASENAME,
-                    default=self.location["name"],
-                ): str,
-                vol.Required(CONF_WARNING_ENRICHMENT, default=False): bool,  # pyright: ignore[reportArgumentType]
-                vol.Required(CONF_SYNTHETIC_CAP_ALERTS_CREATE, default=False): bool,
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                self.data.update(user_input)
-                self.data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = (
-                    user_input.get(CONF_SYNTHETIC_CAP_ALERTS_CREATE) is True
-                )
-                self.data[CONF_WARNING_IMAGE_CACHE] = False
-                if self.data.get(CONF_WARNING_ENRICHMENT) is True:
-                    return await self.async_step_warning_images()
-                return self.async_create_entry(
-                    title=self.location["name"], data=self.data
-                )
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="warnings_basename", data_schema=data_schema, errors=errors
-        )
-
 
 # Entry states where saving options should load the entry. Other states are
 # either loaded (the update listener reloads it) or cannot be reloaded.
@@ -645,7 +629,7 @@ RELOAD_WHEN_NOT_LOADED = (
 )
 
 
-class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
+class BomOptionsFlow(_FlowSteps, config_entries.OptionsFlow):
     """Handle options."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
@@ -655,7 +639,7 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
         self.data = {}
 
     @callback
-    def _async_finish(self):
+    def _async_finish(self) -> FlowResult:
         """Save the options, reloading the entry if it is not loaded.
 
         The update listener that reloads the entry on option changes is only
@@ -664,248 +648,15 @@ class BomOptionsFlow(_LocationSelection, config_entries.OptionsFlow):
         waiting for its next retry instead of using the new options.
         """
         entry = self._config_entry
-        if entry.state in RELOAD_WHEN_NOT_LOADED:
+        if entry is not None and entry.state in RELOAD_WHEN_NOT_LOADED:
             self.hass.config_entries.async_update_entry(entry, options=self.data)
             # Cancel a pending retry now so it cannot race with the reload.
             entry.async_cancel_retry_setup()
             self.hass.async_create_task(
                 self.hass.config_entries.async_reload(entry.entry_id)
             )
-        return self.async_create_entry(title=self.location["name"], data=self.data)
+        return super()._async_finish()
 
     async def async_step_init(self, user_input=None):
         """Choose how to configure the weather location."""
         return self._location_menu("init")
-
-    async def async_step_weather_name(self, user_input=None):
-        """Choose the weather entity name and preferred station."""
-        name = self._config_entry.options.get(
-            CONF_WEATHER_NAME,
-            self._config_entry.data.get(CONF_WEATHER_NAME, self.location["name"]),
-        )
-        return await self._async_weather_name(user_input, name)
-
-    async def async_step_sensors_create(self, user_input=None):
-        """Handle the observations step."""
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_OBSERVATIONS_CREATE,
-                    default=self._config_entry.options.get(
-                        CONF_OBSERVATIONS_CREATE,
-                        self._config_entry.data.get(CONF_OBSERVATIONS_CREATE, True),
-                    ),
-                ): bool,
-                vol.Required(
-                    CONF_FORECASTS_CREATE,
-                    default=self._config_entry.options.get(
-                        CONF_FORECASTS_CREATE,
-                        self._config_entry.data.get(CONF_FORECASTS_CREATE, True),
-                    ),
-                ): bool,
-                vol.Required(
-                    CONF_WARNINGS_CREATE,
-                    default=self._config_entry.options.get(
-                        CONF_WARNINGS_CREATE,
-                        self._config_entry.data.get(CONF_WARNINGS_CREATE, True),
-                    ),
-                ): bool,
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                # Save the user input into self.data so it's retained
-                self.data.update(user_input)
-                if not self.data[CONF_WARNINGS_CREATE]:
-                    self.data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = False
-                    self.data[CONF_WARNING_ENRICHMENT] = False
-                    self.data[CONF_WARNING_IMAGE_CACHE] = False
-
-                # Move onto the next step of the config flow
-                if self.data[CONF_OBSERVATIONS_CREATE]:
-                    return await self.async_step_observations_monitored()
-                elif self.data[CONF_FORECASTS_CREATE]:
-                    return await self.async_step_forecasts_monitored()
-                elif self.data[CONF_WARNINGS_CREATE]:
-                    return await self.async_step_warnings_basename()
-                else:
-                    return self._async_finish()
-
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="sensors_create", data_schema=data_schema, errors=errors
-        )
-
-    async def async_step_observations_monitored(self, user_input=None):
-        """Handle the observations monitored step."""
-        monitored = {}
-        for sensor in OBSERVATION_SENSOR_TYPES:
-            monitored[sensor.key] = sensor.name
-
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_OBSERVATIONS_BASENAME,
-                    default=self._config_entry.options.get(
-                        CONF_OBSERVATIONS_BASENAME,
-                        self._config_entry.data.get(
-                            CONF_OBSERVATIONS_BASENAME,
-                            self._selected_station_name(),
-                        ),
-                    ),
-                ): str,
-                vol.Required(
-                    CONF_OBSERVATIONS_MONITORED,
-                    default=self._config_entry.options.get(
-                        CONF_OBSERVATIONS_MONITORED,
-                        self._config_entry.data.get(CONF_OBSERVATIONS_MONITORED, None),
-                    ),
-                ): cv.multi_select(monitored),
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                self.data.update(user_input)
-
-                # Move onto the next step of the config flow
-                if self.data[CONF_FORECASTS_CREATE]:
-                    return await self.async_step_forecasts_monitored()
-                elif self.data[CONF_WARNINGS_CREATE]:
-                    return await self.async_step_warnings_basename()
-                else:
-                    return self._async_finish()
-
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="observations_monitored", data_schema=data_schema, errors=errors
-        )
-
-    async def async_step_forecasts_monitored(self, user_input=None):
-        """Handle the forecasts monitored step."""
-        monitored = {}
-        for sensor in FORECAST_SENSOR_TYPES:
-            monitored[sensor.key] = sensor.name
-
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_FORECASTS_BASENAME,
-                    default=self._config_entry.options.get(
-                        CONF_FORECASTS_BASENAME,
-                        self._config_entry.data.get(
-                            CONF_FORECASTS_BASENAME,
-                            self.location["name"],
-                        ),
-                    ),
-                ): str,
-                vol.Required(
-                    CONF_FORECASTS_MONITORED,
-                    default=self._config_entry.options.get(
-                        CONF_FORECASTS_MONITORED,
-                        self._config_entry.data.get(CONF_FORECASTS_MONITORED, None),
-                    ),
-                ): cv.multi_select(monitored),
-                vol.Required(
-                    CONF_FORECASTS_DAYS,
-                    default=self._config_entry.options.get(
-                        CONF_FORECASTS_DAYS,
-                        self._config_entry.data.get(CONF_FORECASTS_DAYS, 0),
-                    ),
-                ): vol.All(vol.Coerce(int), vol.Range(0, 7)),
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                self.data.update(user_input)
-
-                if self.data[CONF_WARNINGS_CREATE]:
-                    return await self.async_step_warnings_basename()
-                return self._async_finish()
-
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="forecasts_monitored", data_schema=data_schema, errors=errors
-        )
-
-    async def async_step_warnings_basename(self, user_input=None):
-        """Configure the warnings sensor and optional extended information."""
-        data_schema = vol.Schema(
-            {
-                vol.Required(
-                    CONF_WARNINGS_BASENAME,
-                    default=self._config_entry.options.get(
-                        CONF_WARNINGS_BASENAME,
-                        self._config_entry.data.get(
-                            CONF_WARNINGS_BASENAME,
-                            self.location["name"],
-                        ),
-                    ),
-                ): str,
-                vol.Required(
-                    CONF_WARNING_ENRICHMENT,
-                    default=self._config_entry.options.get(
-                        CONF_WARNING_ENRICHMENT,
-                        self._config_entry.data.get(CONF_WARNING_ENRICHMENT, False),
-                    ),
-                ): bool,
-                vol.Required(
-                    CONF_SYNTHETIC_CAP_ALERTS_CREATE,
-                    default=self._config_entry.options.get(
-                        CONF_SYNTHETIC_CAP_ALERTS_CREATE,
-                        self._config_entry.data.get(
-                            CONF_SYNTHETIC_CAP_ALERTS_CREATE, False
-                        ),
-                    ),
-                ): bool,
-            }
-        )
-
-        errors = {}
-        if user_input is not None:
-            try:
-                self.data.update(user_input)
-                self.data[CONF_SYNTHETIC_CAP_ALERTS_CREATE] = (
-                    user_input.get(CONF_SYNTHETIC_CAP_ALERTS_CREATE) is True
-                )
-                self.data[CONF_WARNING_IMAGE_CACHE] = False
-                if self.data.get(CONF_WARNING_ENRICHMENT) is True:
-                    return await self.async_step_warning_images()
-                return self._async_finish()
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-
-        # If there is no user input or there were errors, show the form again, including any errors that were found with the input.
-        return self.async_show_form(
-            step_id="warnings_basename", data_schema=data_schema, errors=errors
-        )
-
-
-class CannotConnect(exceptions.HomeAssistantError):
-    """Error to indicate we cannot connect."""
