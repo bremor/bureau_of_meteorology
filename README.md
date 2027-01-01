@@ -126,9 +126,7 @@ response_variable: bom_forecast
 > **Deprecation of separate hourly weather entities**
 > 
 >Support for separate hourly weather entities is expected to be removed on 30 June 2027.
->
 > The existing daily weather entity now supports both daily and hourly forecasts.
->
 > Update your dashboards, automations, scripts, templates and external integrations to use the combined weather entity before this date.
 
 Maintenance notices are separate from BoM weather warnings. Future releases
