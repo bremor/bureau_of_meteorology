@@ -15,6 +15,79 @@ Skills are maintained using [apm](https://microsoft.github.io/apm/). Custom skil
 Create feature branches from `main`, push them to your fork, and open a PR
 targeting `main`.
 
+## Reproducible local development
+
+The primary environment uses Python 3.11 and Home Assistant 2023.9.0.
+Run these commands from the repository root on a clean checkout:
+
+```bash
+uv python install 3.11
+./scripts/setup
+./scripts/test
+```
+
+Setup uses `uv sync --locked --python 3.11 --group dev` and tests use
+`uv run --locked python -m pytest -q`. For a direct pytest invocation (including
+failure when no tests are collected), use the latter command. Routine setup,
+testing and linting must not regenerate the lockfile. To verify a clean install
+and complete test run, use a fresh checkout without an existing `.venv`:
+
+```bash
+./scripts/setup
+uv run --locked python -m pytest -q
+git diff --exit-code HEAD -- uv.lock
+```
+
+The newer-HA compatibility job intentionally uses a separate `.venv-modern`
+environment (Python 3.14 / HA 2026.11.0 at present) and installs with `uv pip`
+using the constraints in `.github/workflows/test.yml`. Its Python and dependency
+constraints are separate from the primary project lockfile; do not change
+`pyproject.toml` or `uv.lock` to resolve that experimental environment.
+
+### Intentional dependency updates
+
+Change `pyproject.toml` when dependency requirements need to change, then run
+`uv lock --python 3.11`. To upgrade an existing locked dependency intentionally,
+use `uv lock --python 3.11 --upgrade-package <package>`; use `--upgrade` only
+when a deliberate full dependency refresh is required. Review the resulting
+`uv.lock` diff, run the locked setup and full tests, and commit the dependency
+changes and lockfile together. Do not use an unlocked sync to bypass an
+out-of-date lockfile during routine development.
+
+### Lint and type checking
+
+Use non-mutating checks with the locked tool versions:
+
+```bash
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked pyright --pythonpath .venv/bin/python custom_components/bureau_of_meteorology
+```
+
+For routine PRs, scope Ruff checks to changed files as described in `AGENTS.md`.
+`./scripts/lint` applies formatting and automatic lint fixes to the whole tree;
+use it only when those edits are intended. Recheck the baseline on current
+`main` before addressing outstanding Ruff or Pyright findings, and fix them in
+the relevant modules rather than adding blanket suppressions. These checks
+are not a claim that the current whole-tree baseline is clean.
+
+### Config entry migration
+
+The current config entry version is 3 (distinct from the integration release
+version). `async_migrate_entry` in `custom_components/bureau_of_meteorology/__init__.py`
+performs both steps for a v1 entry:
+
+- v1 → v2: copy `forecasts_basename` to `weather_name` when present, preserving
+  the remaining entry data and existing options.
+- v2 → v3: advance the schema version without rewriting the saved settings.
+
+The migration helper supports both older Home Assistant (direct entry version
+assignment) and newer Home Assistant (`async_update_entry` with `version`).
+Entries without a saved BoM place ID are resolved separately during setup from
+saved coordinates and an unambiguous place match; ambiguous matches require
+user selection. Existing entity identifiers and user settings must be retained.
+Regression coverage is in `tests/test_setup_entry.py`.
+
 ## Preparing a release
 
 1. Merge the changes into `main`.

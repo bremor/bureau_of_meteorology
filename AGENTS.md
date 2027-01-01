@@ -14,8 +14,10 @@
   ask for one if it is unavailable.
 
 - The locked development environment uses Python 3.11 and Home Assistant
-  2023.9.0; `uv sync --locked --group dev` installs it. `./scripts/setup`
-  bootstraps `uv` if needed and syncs dependencies.
+  2023.9.0; `uv sync --locked --python 3.11 --group dev` installs it.
+  `./scripts/setup` bootstraps `uv` if needed and installs the locked
+  dependencies. Routine commands must not update `uv.lock`; see
+  `DEVELOPMENT.md` for intentional dependency updates.
 - Run all tests with `./scripts/test`, or a single test with
   `uv run --locked python -m pytest -q tests/test_setup_entry.py::test_setup_entry_raises_not_ready_when_bom_unreachable`.
   Tests use pytest, pytest-asyncio, and mocked Home Assistant objects and HTTP
@@ -27,7 +29,10 @@
 - `./scripts/lint` runs Ruff formatting and lint fixes across the repository and
   **modifies files**. Do not run it during routine changes because it can
   reformat unrelated files. Run `uv run --locked ruff format --check <paths>`
-  and `uv run --locked ruff check <paths>` on changed files instead. Changed
+  and `uv run --locked ruff check <paths>` on changed files instead. Run
+  `uv run --locked pyright --pythonpath .venv/bin/python custom_components/bureau_of_meteorology`
+  for integration type checking. Compare with the baseline before editing
+  unrelated code; do not suppress existing type errors. Changed
   files must not introduce new Ruff failures; fix any failures you introduced,
   and report (but do not fix) pre-existing failures even in files you touched.
   The whole-tree Ruff baseline is not clean; do not fix unrelated pre-existing
@@ -51,7 +56,11 @@
   The config flow validates coordinates against BoM, then collects entity names
   and sensor choices. Options flow defaults to saved options before original
   entry data; option changes reload the entry. Config entry version 1 migrates
-  to version 2 in `__init__.py`.
+  to version 2 in `__init__.py`, copying the existing forecast basename into
+  `weather_name` when present. Version 2 then advances to version 3 without
+  rewriting saved settings; v1 entries pass through both steps. Place
+  resolution for entries without a saved place ID occurs during setup, not
+  during the version migration.
 - `async_setup_entry` creates a per-entry `NewApiCollector` and
   `BomDataUpdateCoordinator`, stores them in `hass.data[DOMAIN][entry_id]`, and
   forwards setup to the sensor, weather and binary_sensor platforms. Missing

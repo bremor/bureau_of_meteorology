@@ -11,5 +11,5 @@ if ! command -v uv >/dev/null 2>&1; then
     export PATH="$HOME/.local/bin:$PATH"
 fi
 
-# Sync the project environment and lockfile with the dev dependency group.
-uv sync --group dev
+# Install the locked development environment without updating the lockfile.
+uv sync --locked --python 3.11 --group dev
