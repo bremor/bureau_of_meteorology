@@ -80,6 +80,30 @@ def setup_env(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_integration_setup_publishes_global_notices_once(setup_env, monkeypatch):
+    from custom_components.bureau_of_meteorology import user_notices
+
+    hass, _ = setup_env
+    monkeypatch.setattr(
+        user_notices,
+        "GLOBAL_NOTICES",
+        {"future_change": user_notices.ir.IssueSeverity.WARNING},
+    )
+    create_issue = MagicMock()
+    monkeypatch.setattr(user_notices.ir, "async_create_issue", create_issue)
+    assert await integration.async_setup(hass, {}) is True
+    create_issue.assert_called_once_with(
+        hass,
+        DOMAIN,
+        "global_future_change",
+        is_fixable=False,
+        severity=user_notices.ir.IssueSeverity.WARNING,
+        translation_key="future_change",
+        translation_placeholders=None,
+    )
+
+
+@pytest.mark.asyncio
 async def test_setup_entry_raises_not_ready_when_bom_unreachable(
     setup_env, monkeypatch
 ):
@@ -411,8 +435,12 @@ async def test_unload_preserves_configured_unique_ids_and_removes_deselected(
             entity_id="sensor.today_label", unique_id="Forecast_now_now_label"
         ),
         SimpleNamespace(entity_id="sensor.alerts", unique_id="Alerts_warnings"),
-        SimpleNamespace(entity_id="weather.custom", unique_id="Home"),
-        SimpleNamespace(entity_id="weather.custom_hourly", unique_id="Home_hourly"),
+        SimpleNamespace(entity_id="weather.custom", unique_id="Home", platform=DOMAIN),
+        SimpleNamespace(
+            entity_id="weather.custom_hourly",
+            unique_id="Home_hourly",
+            platform=DOMAIN,
+        ),
         SimpleNamespace(entity_id="sensor.old_humidity", unique_id="Station_humidity"),
         SimpleNamespace(entity_id="sensor.old_day", unique_id="Forecast_2_temp_max"),
     ]
@@ -674,7 +702,9 @@ async def test_unload_preserves_enabled_cache_and_cleans_when_disabled(
 
 
 @pytest.mark.asyncio
-async def test_remove_entry_cleans_cache_even_when_enabled(setup_env, tmp_path):
+async def test_remove_entry_cleans_cache_even_when_enabled(
+    setup_env, tmp_path, monkeypatch
+):
     from custom_components.bureau_of_meteorology.PyBoM.warning_images import (
         WarningImageCache,
     )
@@ -683,9 +713,16 @@ async def test_remove_entry_cleans_cache_even_when_enabled(setup_env, tmp_path):
     hass.config = SimpleNamespace(media_dirs={"local": str(tmp_path)})
     cache = WarningImageCache(tmp_path, "local", entry.entry_id, None)
     cache._store(b"\x89PNG\r\n\x1a\nexample")
+    from custom_components.bureau_of_meteorology import user_notices
+
+    delete_issue = MagicMock()
+    monkeypatch.setattr(user_notices.ir, "async_delete_issue", delete_issue)
 
     await integration.async_remove_entry(hass, entry)
     assert not cache.root.exists()
+    delete_issue.assert_called_once_with(
+        hass, DOMAIN, f"hourly_weather_deprecated_{entry.entry_id}"
+    )
 
 
 @pytest.mark.asyncio

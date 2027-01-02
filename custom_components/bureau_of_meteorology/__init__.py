@@ -46,6 +46,12 @@ from .PyBoM.new_collector import NewApiCollector
 from .PyBoM.places import find_unambiguous_nearby_place, search_places
 from .PyBoM.warning_activity import active_warnings
 from .PyBoM.warning_cap import map_warnings_to_cap
+from .user_notices import async_setup_global_notices
+from .weather_deprecation import (
+    WEATHER_IDENTITY,
+    async_clear_hourly_deprecation,
+    async_weather_unique_ids,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,6 +66,7 @@ DEBOUNCE_TIME = 60  # in seconds
 async def async_setup(hass: HomeAssistant, config: dict):
     """Set up the BOM component."""
     hass.data.setdefault(DOMAIN, {})
+    async_setup_global_notices(hass)
     return True
 
 
@@ -255,8 +262,9 @@ async def _async_remove_warning_image_cache(hass: HomeAssistant, entry: ConfigEn
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove entry-owned image files when the config entry is deleted."""
+    """Remove entry-owned image files and the migration notice."""
     await _async_remove_warning_image_cache(hass, entry)
+    async_clear_hourly_deprecation(hass, entry)
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry):
@@ -273,6 +281,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
 
     entities_to_keep = expected_entity_keys(entry)
     entity_registry = er.async_get(hass)
+    entry_data = hass.data[DOMAIN][entry.entry_id]
+    daily_id, hourly_id = async_weather_unique_ids(
+        entity_registry, entry, preferred_name=entry_data.get(WEATHER_IDENTITY)
+    )
+    entities_to_keep = {key for key in entities_to_keep if key[0] != "weather"}
+    entities_to_keep.add(("weather", daily_id))
+    if hourly_id is not None:
+        entities_to_keep.add(("weather", hourly_id))
     for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
         domain = entity.entity_id.partition(".")[0]
         if (domain, entity.unique_id) not in entities_to_keep:
@@ -285,7 +301,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
             entity_registry.async_remove(entity_id=entity.entity_id)
             _LOGGER.debug("Removing %s from entity registry", entity.entity_id)
 
-    entry_data = hass.data[DOMAIN][entry.entry_id]
     coordinator = entry_data.get(COORDINATOR)
     if coordinator is not None:
         if hasattr(coordinator, "async_unregister_entity_registry_listener"):
