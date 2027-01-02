@@ -1,7 +1,10 @@
 {
-    "name": "flcdrg/bureau_of_meteorology",
+    "name": "Bureau of Meteorology (HA 2026.12)",
     "image": "mcr.microsoft.com/devcontainers/base:debian",
-    "postCreateCommand": "scripts/setup",
+    "containerEnv": {
+        "BOM_DEVCONTAINER": "modern"
+    },
+    "postCreateCommand": "bash .devcontainer/modern/setup.sh",
     "forwardPorts": [
         8123
     ],
@@ -18,7 +21,8 @@
                 "github.vscode-pull-request-github",
                 "ms-python.python",
                 "ms-python.vscode-pylance",
-                "ryanluker.vscode-coverage-gutters"
+                "ryanluker.vscode-coverage-gutters",
+                "github.vscode-github-actions"
             ],
             "settings": {
                 "files.eol": "\n",
@@ -27,7 +31,7 @@
                 "editor.formatOnSave": true,
                 "editor.formatOnType": false,
                 "files.trimTrailingWhitespace": true,
-                "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv",
+                "python.defaultInterpreterPath": "/home/vscode/.venv-bom-2026/bin/python",
                 "python.analysis.typeCheckingMode": "basic",
                 "python.analysis.autoImportCompletions": true,
                 "[python]": {
@@ -39,7 +43,7 @@
     "remoteUser": "vscode",
     "features": {
         "ghcr.io/devcontainers/features/python:1": {
-            "version": "3.11"
+            "version": "3.14"
         },
         "ghcr.io/devcontainers-extra/features/apt-packages:1": {
             "packages": "ffmpeg,libturbojpeg0,libpcap-dev"

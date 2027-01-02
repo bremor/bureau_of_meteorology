@@ -4,6 +4,10 @@ set -e
 
 cd "$(dirname "$0")/.."
 
+if [[ "${BOM_DEVCONTAINER:-}" == "modern" ]]; then
+    exec bash "${PWD}/.devcontainer/modern/develop.sh" "$@"
+fi
+
 # Bootstrap dependencies when running develop directly.
 python_executable="${PWD}/.venv/bin/python"
 if [[ ! -x "${python_executable}" ]]; then

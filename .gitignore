@@ -4,6 +4,7 @@ __pycache__/
 .python_version
 .venv/
 .venv-modern/
+.config-ha-2026/
 .coverage
 coverage.xml
 .ruff_cache

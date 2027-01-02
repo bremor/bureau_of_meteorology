@@ -26,7 +26,8 @@ uv python install 3.11
 ./scripts/test
 ```
 
-Setup uses `uv sync --locked --python 3.11 --group dev` and tests use
+In the primary environment, setup uses
+`uv sync --locked --python 3.11 --group dev` and tests use
 `uv run --locked python -m pytest -q`. For a direct pytest invocation (including
 failure when no tests are collected), use the latter command. Routine setup,
 testing and linting must not regenerate the lockfile. To verify a clean install
@@ -43,6 +44,40 @@ environment (Python 3.14 / HA 2026.11.0 at present) and installs with `uv pip`
 using the constraints in `.github/workflows/test.yml`. Its Python and dependency
 constraints are separate from the primary project lockfile; do not change
 `pyproject.toml` or `uv.lock` to resolve that experimental environment.
+
+### Dev containers
+
+In VS Code, use **Dev Containers: Reopen in Container** and select either
+**Bureau of Meteorology (HA 2023.9)** or **Bureau of Meteorology (HA 2026.12)**.
+The first uses the locked development environment and `./scripts/develop`.
+
+The second installs Home Assistant 2026.12.4 with Python 3.14 in
+`~/.venv-bom-2026` inside the container. `./scripts/setup`,
+`./scripts/develop`, and `./scripts/test` automatically use the modern
+environment in that container.
+Start Home Assistant with:
+
+```bash
+./scripts/develop
+```
+
+Rebuild an existing modern container to enable this detection. Until then, run
+`bash .devcontainer/modern/develop.sh` or `bash .devcontainer/modern/setup.sh`
+directly.
+
+It uses the separate, gitignored `.config-ha-2026` directory, initialized with
+a copy of the minimal `config/configuration.yaml`. Existing data is not copied
+from or written to `config/`. Open the forwarded port 8123 to set up Home
+Assistant and add the integration. Run tests with `./scripts/test`, or invoke
+pytest directly:
+
+```bash
+~/.venv-bom-2026/bin/python -m pytest -q
+```
+
+`uv run --locked` still uses the original Python 3.11 environment. The modern
+container's dependencies are resolved separately from `uv.lock`, like the
+experimental CI job.
 
 ### Intentional dependency updates
 
