@@ -4,4 +4,15 @@ set -e
 
 cd "$(dirname "$0")/.."
 
-uv run --locked python -m pytest -q || { status=$?; [[ $status -eq 5 ]] || exit $status; }
+if [[ "${BOM_DEVCONTAINER:-}" == "modern" ]]; then
+    python_executable="$HOME/.venv-bom-2026/bin/python"
+    if [[ ! -x "$python_executable" ]]; then
+        echo "Missing Home Assistant environment; run ./scripts/setup first." >&2
+        exit 1
+    fi
+    test_command=("$python_executable" -m pytest -q)
+else
+    test_command=(uv run --locked python -m pytest -q)
+fi
+
+"${test_command[@]}" || { status=$?; [[ $status -eq 5 ]] || exit $status; }
