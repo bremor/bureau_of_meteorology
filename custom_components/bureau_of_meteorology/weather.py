@@ -22,6 +22,7 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -39,7 +40,11 @@ from .const import (
 from .entry_settings import weather_name
 from .PyBoM.new_collector import NewApiCollector
 from .PyBoM.weather_mapping import resolve_weather
-from .weather_deprecation import async_setup_hourly_deprecation
+from .weather_deprecation import (
+    WEATHER_IDENTITY,
+    async_setup_hourly_deprecation,
+    async_weather_unique_ids,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,25 +57,35 @@ async def async_setup_entry(
     """Add combined weather and existing compatibility entities."""
     hass_data = hass.data[DOMAIN][config_entry.entry_id]
     location_name = weather_name(config_entry)
-    new_entities: list[WeatherBase] = [WeatherDaily(hass_data, location_name)]
-    if async_setup_hourly_deprecation(hass, config_entry, location_name):
-        new_entities.append(WeatherHourly(hass_data, location_name))
+    daily_id, hourly_id = async_weather_unique_ids(er.async_get(hass), config_entry)
+    hass_data[WEATHER_IDENTITY] = daily_id
+    new_entities: list[WeatherBase] = [
+        WeatherDaily(hass_data, location_name, identity_name=daily_id)
+    ]
+    if hourly_id is not None:
+        new_entities.append(
+            WeatherHourly(hass_data, location_name, identity_name=daily_id)
+        )
+    async_setup_hourly_deprecation(hass, config_entry, daily_id, hourly_id)
     async_add_entities(new_entities, update_before_add=False)
 
 
 class WeatherBase(WeatherEntity):
     """Base representation of a BOM weather entity."""
 
-    def __init__(self, hass_data, location_name) -> None:
+    def __init__(
+        self, hass_data, location_name, *, identity_name: str | None = None
+    ) -> None:
         """Initialize the sensor."""
         self.collector: NewApiCollector = hass_data[COLLECTOR]
         self.coordinator: BomDataUpdateCoordinator = hass_data[COORDINATOR]
         self.location_name: str = location_name
+        self._identity_name = location_name if identity_name is None else identity_name
         self._last_state_signature = None
         self._forecast_update: asyncio.Task[None] | None = None
         self._attr_device_info = DeviceInfo(
             entry_type=DeviceEntryType.SERVICE,
-            identifiers={(DOMAIN, self.location_name)},
+            identifiers={(DOMAIN, self._identity_name)},
             manufacturer=SHORT_ATTRIBUTION,
             model=MODEL_NAME,
             name=self.location_name,
@@ -309,15 +324,11 @@ class WeatherDaily(WeatherBase):
     @property
     def unique_id(self):
         """Return Unique ID string."""
-        return self.location_name
+        return self._identity_name
 
 
 class WeatherHourly(WeatherBase):
     """Deprecated hourly-only entity retained for existing installations."""
-
-    def __init__(self, hass_data, location_name):
-        """Initialize the sensor."""
-        super().__init__(hass_data, location_name)
 
     async def async_forecast_daily(self) -> list[Forecast]:
         # Don't implement this feature for this entity
@@ -335,4 +346,4 @@ class WeatherHourly(WeatherBase):
     @property
     def unique_id(self):
         """Return Unique ID string."""
-        return self.location_name + "_hourly"
+        return f"{self._identity_name}_hourly"

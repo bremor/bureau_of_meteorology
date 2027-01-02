@@ -65,6 +65,7 @@ def _registry_entry(entity_id: str, unique_id: str, disabled_by=None):
     return SimpleNamespace(
         entity_id=entity_id,
         unique_id=unique_id,
+        platform=DOMAIN,
         disabled_by=disabled_by,
     )
 

@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -19,7 +19,7 @@ from custom_components.bureau_of_meteorology import (
     weather,
     weather_deprecation,
 )
-from custom_components.bureau_of_meteorology.const import DOMAIN
+from custom_components.bureau_of_meteorology.const import DOMAIN, UPDATE_LISTENER
 
 
 def _registered(entry_id, unique_id, entity_id, *, platform=DOMAIN, disabled_by=None):
@@ -284,3 +284,110 @@ async def test_new_location_clears_stale_notice(env):
     env.issues[DOMAIN, "hourly_weather_deprecated_existing"] = {}
     assert len(await env.setup(entry)) == 1
     assert not env.issues
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disabled_by", [None, "user", "integration"])
+@pytest.mark.parametrize("new_name", ["New name", "Perth_hourly"])
+async def test_configured_name_change_preserves_registry_and_notice(
+    env, monkeypatch, disabled_by, new_name
+):
+    # The previous name may already have come from options, not entry.data.
+    entry = env.config("existing", "Original name", weather_name="Perth")
+    daily = _registered("existing", "Perth", "weather.custom_daily")
+    hourly = _registered(
+        "existing", "Perth_hourly", "weather.custom_hourly", disabled_by=disabled_by
+    )
+    env.entries.extend([daily, hourly])
+    before = await env.setup(entry)
+    original_data = env.hass.data[DOMAIN][entry.entry_id]
+    original_device = before[0]._attr_device_info["identifiers"]
+    env.registry.async_remove.side_effect = lambda entity_id: env.entries.remove(
+        next(row for row in env.entries if row.entity_id == entity_id)
+    )
+    monkeypatch.setattr(integration, "_async_remove_warning_image_cache", AsyncMock())
+    env.hass.config_entries = SimpleNamespace(
+        async_unload_platforms=AsyncMock(return_value=True)
+    )
+
+    async def reload(name):
+        entry.options["weather_name"] = name
+        env.hass.data[DOMAIN][entry.entry_id] = {
+            **original_data,
+            UPDATE_LISTENER: MagicMock(),
+        }
+        assert await integration.async_unload_entry(env.hass, entry)
+        # HA invokes config-entry unload callbacks as part of the reload.
+        for unsubscribe in entry.unload:
+            unsubscribe()
+        entry.unload.clear()
+        env.hass.data[DOMAIN][entry.entry_id] = original_data
+        return await env.setup(entry)
+
+    for name in (new_name, "Another name"):
+        combined, legacy = await reload(name)
+        assert combined.name == name
+        assert legacy.name == f"{name} Hourly"
+        assert [combined.unique_id, legacy.unique_id] == ["Perth", "Perth_hourly"]
+        assert combined._attr_device_info["identifiers"] == original_device
+        assert combined._attr_device_info == legacy._attr_device_info
+        assert hourly.disabled_by == disabled_by
+        assert _notice(env, entry)["translation_placeholders"] == {
+            "hourly_entity_id": "weather.custom_hourly",
+            "replacement_entity_id": "weather.custom_daily",
+        }
+        assert len(env.listeners) == 1
+        assert (await legacy.async_forecast_hourly())[0]["native_temperature"] == 25
+
+    # Removing the deprecated entity must not also replace the combined entity.
+    env.entries.remove(hourly)
+    env.fire(hourly.entity_id)
+    (combined,) = await reload("Another name")
+    assert combined.unique_id == "Perth"
+    assert not env.issues
+    assert not env.listeners
+    env.registry.async_remove.assert_not_called()
+    assert env.entries == [daily]
+
+
+@pytest.mark.asyncio
+async def test_registered_daily_name_ending_in_hourly_is_not_a_legacy_entity(env):
+    entry = env.config("existing", "Original name", weather_name="Perth")
+    daily = _registered("existing", "Perth_hourly", "weather.custom_daily")
+    daily.supported_features = WeatherEntityFeature.FORECAST_DAILY
+    env.entries.append(daily)
+    (combined,) = await env.setup(entry)
+    assert combined.unique_id == daily.unique_id
+    assert not env.issues
+
+
+@pytest.mark.asyncio
+async def test_unload_prefers_loaded_identity_over_new_name_collision(env, monkeypatch):
+    entry = env.config("existing", "Perth")
+    daily = _registered("existing", "Perth", "weather.custom_daily")
+    hourly = _registered("existing", "Perth_hourly", "weather.custom_hourly")
+    stale = _registered("existing", "New name", "weather.stale")
+    env.entries.extend([daily, hourly, stale])
+    await env.setup(entry)
+    data = env.hass.data[DOMAIN][entry.entry_id]
+    data[UPDATE_LISTENER] = MagicMock()
+    entry.options["weather_name"] = "New name"
+    env.hass.config_entries = SimpleNamespace(
+        async_unload_platforms=AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(integration, "_async_remove_warning_image_cache", AsyncMock())
+    env.registry.async_remove.side_effect = lambda entity_id: env.entries.remove(
+        next(row for row in env.entries if row.entity_id == entity_id)
+    )
+    assert await integration.async_unload_entry(env.hass, entry)
+    env.registry.async_remove.assert_called_once_with(entity_id=stale.entity_id)
+    for unsubscribe in entry.unload:
+        unsubscribe()
+    entry.unload.clear()
+    env.hass.data[DOMAIN][entry.entry_id] = data
+    combined, legacy = await env.setup(entry)
+    assert (combined.unique_id, legacy.unique_id) == ("Perth", "Perth_hourly")
+    assert _notice(env, entry)["translation_placeholders"] == {
+        "hourly_entity_id": hourly.entity_id,
+        "replacement_entity_id": daily.entity_id,
+    }

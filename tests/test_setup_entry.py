@@ -413,8 +413,12 @@ async def test_unload_preserves_configured_unique_ids_and_removes_deselected(
             entity_id="sensor.today_label", unique_id="Forecast_now_now_label"
         ),
         SimpleNamespace(entity_id="sensor.alerts", unique_id="Alerts_warnings"),
-        SimpleNamespace(entity_id="weather.custom", unique_id="Home"),
-        SimpleNamespace(entity_id="weather.custom_hourly", unique_id="Home_hourly"),
+        SimpleNamespace(entity_id="weather.custom", unique_id="Home", platform=DOMAIN),
+        SimpleNamespace(
+            entity_id="weather.custom_hourly",
+            unique_id="Home_hourly",
+            platform=DOMAIN,
+        ),
         SimpleNamespace(entity_id="sensor.old_humidity", unique_id="Station_humidity"),
         SimpleNamespace(entity_id="sensor.old_day", unique_id="Forecast_2_temp_max"),
     ]

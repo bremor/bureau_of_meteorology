@@ -79,3 +79,15 @@ def test_notice_translations_match():
     assert strings["hourly_weather_deprecated"] == english["hourly_weather_deprecated"]
     for key in notices.GLOBAL_NOTICES:
         assert strings[key] == english[key]
+
+
+def test_hourly_removal_date_is_conditional():
+    root = Path(notices.__file__).parent
+    strings = json.loads((root / "strings.json").read_text())["issues"]
+    message = strings["hourly_weather_deprecated"]["description"]
+    readme = (root.parents[1] / "README.md").read_text()
+    for text in (message, " ".join(readme.replace(">", "").split())):
+        assert "30 June 2027" in text
+        assert "proposed earliest removal date" in text
+        assert "six calendar months' notice" in text
+        assert "will be postponed" in text
