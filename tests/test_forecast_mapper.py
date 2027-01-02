@@ -170,3 +170,59 @@ def test_shared_speed_rounding(speed, expected):
 )
 def test_uv_display_preserves_unknown_strings(category, expected):
     assert format_uv_category(category) == expected
+
+
+@pytest.mark.parametrize(
+    ("hour_time", "bucket_start", "bucket_end"),
+    [
+        (
+            "2026-12-30T12:00:00+00:00",
+            "2026-12-30T12:00:00Z",
+            "2026-12-30T15:00:00Z",
+        ),
+        (
+            "2026-12-30T22:00:00+10:00",
+            "2026-12-30T12:00:00Z",
+            "2026-12-30T15:00:00Z",
+        ),
+        (
+            "2026-12-30T12:00:00.000Z",
+            "2026-12-30T12:00:00Z",
+            "2026-12-30T15:00:00Z",
+        ),
+        (
+            "2026-12-30T12:00:00Z",
+            "2026-12-30T22:00:00+10:00",
+            "2026-12-31T01:00:00+10:00",
+        ),
+    ],
+)
+def test_hourly_bucket_matches_equivalent_utc_instants(
+    hour_time, bucket_start, bucket_end
+):
+    hourly = {
+        "meta": {"local_timezone": "Australia/Brisbane"},
+        "fcst": [{"1hourly": [{"time_utc": hour_time}]}],
+    }
+    buckets = {
+        "fcst": [
+            {
+                "3hourly": [
+                    {
+                        "start_time_utc": bucket_start,
+                        "end_time_utc": bucket_end,
+                        "atm": {
+                            "surf_air": {
+                                "weather": {"icon_code": 3},
+                                "precip": {"precip_any_probability_percent": 40},
+                            }
+                        },
+                    }
+                ]
+            }
+        ]
+    }
+    mapped = map_forecasts(None, hourly, buckets, None, None)
+    hour = mapped["hourly_forecasts_data"]["data"][0]
+    assert hour["icon_descriptor"] == "partly_cloudy"
+    assert hour["rain_chance"] == 40

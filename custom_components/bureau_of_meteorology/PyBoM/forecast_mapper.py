@@ -548,18 +548,20 @@ def _hourly_forecasts_to_legacy(
         first_astro_date = min(astronomy) if astronomy else None
         missing_astronomy_dates = set()
         three_hourly_buckets = [
-            bucket
+            (start, end, bucket)
             for day in (three_hourly_payload or {}).get("fcst", [])
             for bucket in day.get("3hourly", [])
+            if (start := parse_utc_timestamp(bucket.get("start_time_utc"))) is not None
+            and (end := parse_utc_timestamp(bucket.get("end_time_utc"))) is not None
         ]
         converted_hourly = []
         for day in hourly_items:
             for item in day.get("1hourly", []):
                 surf_air = (item.get("atm") or {}).get("surf_air") or {}
                 time_utc = item.get("time_utc")
+                hour = parse_utc_timestamp(time_utc)
                 is_night = None
                 if local_timezone is not None:
-                    hour = parse_utc_timestamp(time_utc)
                     if hour is None:
                         _LOGGER.warning("Invalid hourly forecast time %r", time_utc)
                     else:
@@ -589,15 +591,12 @@ def _hourly_forecasts_to_legacy(
                                 )
                             missing_astronomy_dates.add(local_date)
                 bucket = None
-                if time_utc is not None:
+                if hour is not None:
                     bucket = next(
                         (
                             candidate
-                            for candidate in three_hourly_buckets
-                            if candidate.get("start_time_utc") is not None
-                            and candidate.get("end_time_utc") is not None
-                            and candidate.get("start_time_utc") <= time_utc
-                            and candidate.get("end_time_utc") > time_utc
+                            for start, end, candidate in three_hourly_buckets
+                            if start <= hour < end
                         ),
                         None,
                     )
