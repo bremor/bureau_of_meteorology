@@ -5,7 +5,7 @@ import sys
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -42,13 +42,8 @@ from custom_components.bureau_of_meteorology.sensor import (
     ForecastSensor,
     NowLaterSensor,
     ObservationSensor,
-    WarningsSensor,
-    calculate_dew_point,
-)
-from custom_components.bureau_of_meteorology.sensor import (
-    ForecastSensor,
-    ObservationSensor,
     SensorBase,
+    WarningsSensor,
     calculate_dew_point,
 )
 from custom_components.bureau_of_meteorology.weather import WeatherDaily, WeatherHourly
@@ -121,7 +116,10 @@ def test_calculate_dew_point_matches_tetens_formula(temperature, humidity, expec
     assert calculate_dew_point(temperature, humidity) == expected
 
 
-def test_sensor_coordinator_callback_ignores_response_timestamp_only_changes():
+@pytest.mark.parametrize("read_only", [False, True])
+def test_sensor_coordinator_callback_ignores_response_timestamp_only_changes(
+    read_only,
+):
     class TimestampSensor(SensorBase):
         timestamp = "2026-01-20T12:02:18+11:00"
         issue_time = "2026-01-20T11:00:12+11:00"
@@ -137,10 +135,11 @@ def test_sensor_coordinator_callback_ignores_response_timestamp_only_changes():
 
         @property
         def extra_state_attributes(self):
-            return {
+            attributes = {
                 "response_timestamp": self.timestamp,
                 "issue_time": self.issue_time,
             }
+            return MappingProxyType(attributes) if read_only else attributes
 
         def async_write_ha_state(self):
             self.writes += 1
