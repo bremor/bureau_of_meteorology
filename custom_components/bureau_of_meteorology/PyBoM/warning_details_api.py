@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import json
-import re
-from urllib.parse import urlsplit
 
 import aiohttp
 
 from .api_common import API_BASE, DEFAULT_HEADERS, BoMApiError
+from .warning_common import (
+    is_valid_warning_image_url,
+    is_valid_warning_product_id,
+    read_bounded_response,
+)
 from .warning_images import IMAGE_DOWNLOAD_TIMEOUT_SECONDS, MAX_IMAGE_BYTES
 
 WARNING_DETAILS_TIMEOUT = aiohttp.ClientTimeout(total=15)
 WARNING_DETAILS_MAX_BYTES = 4 * 1024 * 1024
-_WARNING_PRODUCT_ID = re.compile(r"ID[A-Z][0-9]{5}")
 
 
 class WarningDetailsApiError(BoMApiError):
@@ -40,7 +42,7 @@ async def fetch_warning_details(
     or redirects. The caller must enforce access restrictions, Retry-After,
     request budgets and revision validation before enabling live use.
     """
-    if not isinstance(product_id, str) or not _WARNING_PRODUCT_ID.fullmatch(product_id):
+    if not is_valid_warning_product_id(product_id):
         raise ValueError("Invalid warning product ID")
 
     url = f"{API_BASE}/warnings/warning/{product_id}"
@@ -68,17 +70,11 @@ async def fetch_warning_details(
             != "identity"
         ):
             raise ValueError("Unsupported warning details content encoding")
-        if (
-            response.content_length is not None
-            and response.content_length > WARNING_DETAILS_MAX_BYTES
-        ):
-            raise ValueError("Warning details response exceeds size limit")
-
-        body = bytearray()
-        async for chunk in response.content.iter_chunked(64 * 1024):
-            if len(body) + len(chunk) > WARNING_DETAILS_MAX_BYTES:
-                raise ValueError("Warning details response exceeds size limit")
-            body.extend(chunk)
+        body = await read_bounded_response(
+            response,
+            max_bytes=WARNING_DETAILS_MAX_BYTES,
+            size_error="Warning details response exceeds size limit",
+        )
 
     try:
         payload = json.loads(body, parse_constant=_reject_json_constant)
@@ -91,17 +87,7 @@ async def fetch_warning_details(
 
 async def fetch_warning_image(session: aiohttp.ClientSession, url: str) -> bytes:
     """Retrieve only approved PNG product routes, without redirects."""
-    base = urlsplit(API_BASE)
-    target = urlsplit(url)
-    if (
-        target.scheme != base.scheme
-        or target.netloc != base.netloc
-        or target.query
-        or target.fragment
-        or not re.fullmatch(
-            re.escape(base.path) + r"/products/ID[A-Z][0-9]{5}", target.path
-        )
-    ):
+    if not is_valid_warning_image_url(url, API_BASE):
         raise ValueError("Invalid image product URL")
     async with session.get(
         url,
@@ -121,9 +107,8 @@ async def fetch_warning_image(session: aiohttp.ClientSession, url: str) -> bytes
             != "identity"
         ):
             raise ValueError("Invalid image response")
-        body = bytearray()
-        async for chunk in response.content.iter_chunked(65536):
-            if len(body) + len(chunk) > MAX_IMAGE_BYTES:
-                raise ValueError("Image too large")
-            body.extend(chunk)
-        return bytes(body)
+        return await read_bounded_response(
+            response,
+            max_bytes=MAX_IMAGE_BYTES,
+            size_error="Image too large",
+        )

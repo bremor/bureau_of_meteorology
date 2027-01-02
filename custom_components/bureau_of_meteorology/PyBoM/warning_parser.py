@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 from .api_common import API_BASE
+from .warning_common import is_valid_warning_product_path
 from .warning_images import MAX_IMAGES_PER_WARNING
 from .warning_river_heights import RiverHeight, parse_river_heights
 
@@ -372,8 +373,7 @@ def parse_warning_details(payload: object) -> WarningFields:
     for section in sections:
         path = section.get("link_image")
         if (
-            isinstance(path, str)
-            and re.fullmatch(r"/products/ID[A-Z][0-9]{5}", path)
+            is_valid_warning_product_path(path)
             and path not in seen
             and len(images) < MAX_IMAGES_PER_WARNING
         ):
